@@ -16,9 +16,12 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
 | 2 | Parser: expressions and statements | f5d1c16, 148935f |
 | 3 | Parser: declarations, action headers, tests and mocks | 16b6b45, c12a475 |
 | 4 | Types, runtime values, program loader (`use`) | 9e16736, 1824d94 |
+| 5 | Interpreter core (pure code, par, try/catch, scrubbing) | 4da4d5d, 9f3dd63 |
 
 ### Current state
-- **Task 5 (interpreter core) has not started.** Its brief is already written: `.superpowers/sdd/2026-12-19-actum-v1/task-5-brief.md`.
+- **Task 6 (host, permissions, I/O modules) was dispatched to a Sonnet builder in the old session** (base 9f3dd63, brief `task-6-brief.md`, report `task-6-report.md`).
+  - If `git log` shows a commit after 9f3dd63 and the report exists, review it with Opus (`reviewer-rules.md`).
+  - Otherwise re-dispatch Task 6 from its brief.
 - Task 4 rulings to carry forward:
   - paths in Actum code are written with `/`
   - a file pulled in by `use` may hold only declarations; its top-level `let`s become constants, and anything else is a `use_script` error
@@ -48,4 +51,4 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
 - Stop at the usage limit the user gives for the session, and update this file before reaching it.
 
 ## Next session: start here
-Prompt: "Continue Actum. Read actum/HANDOFF.md and the ledger at actum/.superpowers/sdd/2026-12-19-actum-v1/progress.md. Resume superpowers:subagent-driven-development on docs/superpowers/plans/2026-12-19-actum-v1.md from Task 5 (brief already written). internal/guide/guide.md and evals/tasks.md are finished but uncommitted: leave them for Tasks 15 and 16. Ask me for today's usage limit, check usage between tasks, and update HANDOFF.md before reaching it."
+Prompt: "Continue Actum. Read actum/HANDOFF.md and the ledger at actum/.superpowers/sdd/2026-12-19-actum-v1/progress.md. Resume superpowers:subagent-driven-development on docs/superpowers/plans/2026-12-19-actum-v1.md from Task 6 (see Current state). internal/guide/guide.md and evals/tasks.md are finished but uncommitted: leave them for Tasks 15 and 16. Ask me for today's usage limit, check usage between tasks, and update HANDOFF.md before reaching it."
