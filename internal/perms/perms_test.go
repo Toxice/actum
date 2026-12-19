@@ -40,12 +40,19 @@ func TestPermsPaths(t *testing.T) {
 }
 
 func TestPermsCmd(t *testing.T) {
-	s := FromAllows([]ast.Allow{{Kind: "run", Values: []string{"python", "git"}}}, t.TempDir())
-	if !s.Cmd("python") || !s.Cmd("/usr/bin/python") || !s.Cmd(`C:\Python\python`) || s.Cmd("pythonx") || s.Cmd("node") {
-		t.Error("plain program names do not match as expected")
+	s := FromAllows([]ast.Allow{{Kind: "run", Values: []string{"python", "git", "tools/runner"}}}, t.TempDir())
+	for c, want := range map[string]bool{
+		"python": true, "git": true, "pythonx": false, "node": false,
+		"tools/runner": true, "./tools/../tools/runner": true, `tools\runner`: true, // an allowed path
+		"other/runner": false, "out/python.bat": false, "/usr/bin/python": false, `C:\Python\python`: false, // a path never matches a bare name
+		"runner": false, // and a bare name never matches a path
+	} {
+		if got := s.Cmd(c); got != want {
+			t.Errorf("Cmd(%q) = %v, want %v", c, got, want)
+		}
 	}
-	if runtime.GOOS == "windows" && (!s.Cmd("python.exe") || !s.Cmd("GIT.EXE")) {
-		t.Error("python.exe must match python on Windows")
+	if runtime.GOOS == "windows" && (!s.Cmd("python.exe") || !s.Cmd("GIT.EXE") || !s.Cmd("python.bat") || !s.Cmd("TOOLS/RUNNER")) {
+		t.Error("on Windows a bare name ignores .exe/.bat and case, and paths ignore case")
 	}
 }
 

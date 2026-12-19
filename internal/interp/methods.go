@@ -87,7 +87,7 @@ func (f *frame) callMethod(recv any, name string, args []any, named []namedVal) 
 	case *value.Object:
 		table = objMethods
 		if o := recv.(*value.Object); o.Kind == "run" && name == "json" {
-			return runJSON(o)
+			return f.runJSON(o)
 		}
 	}
 	m, ok := table[name]
