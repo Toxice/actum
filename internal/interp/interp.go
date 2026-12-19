@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/actum/internal/perms"
 	"github.com/toxice/actum/internal/program"
 	"github.com/toxice/actum/internal/types"
 	"github.com/toxice/actum/internal/value"
@@ -42,21 +44,55 @@ type Runtime struct {
 }
 
 func New(p *program.Program, h host.Host) *Runtime {
-	return &Runtime{Prog: p, Host: h, Secrets: map[string]string{}, Log: os.Stderr}
+	rt := &Runtime{Prog: p, Host: h, Secrets: map[string]string{}, Log: os.Stderr}
+	if h != nil {
+		rt.LoadSecrets()
+	}
+	return rt
+}
+
+// LoadSecrets fills Secrets for every declared secret that the host's environment (then .env) has.
+// A missing one stays out of the map and raises missing_secret at its first use.
+func (rt *Runtime) LoadSecrets() {
+	if rt.Host == nil {
+		return
+	}
+	for name := range rt.Prog.Secrets {
+		if v, ok := rt.Host.Getenv(name); ok {
+			rt.Secrets[name] = v
+		}
+	}
 }
 
 // frame is the state of one action call (or script). Copies made for fns, lambdas and par share loops.
 type frame struct {
 	rt      *Runtime
 	ctx     context.Context
-	action  *ast.Action // the action we are inside; Task 6 reads its permissions from here
+	action  *ast.Action // the action we are inside (nil in a script)
+	perms   perms.Set   // what this frame may do: the action's allows, or the script's; a fn shares its caller's
 	timeout time.Duration
 	loops   *int64
 	depth   int
 }
 
 func (rt *Runtime) newFrame(ctx context.Context, a *ast.Action, timeout time.Duration) *frame {
-	return &frame{rt: rt, ctx: ctx, action: a, timeout: timeout, loops: new(int64)}
+	f := &frame{rt: rt, ctx: ctx, action: a, timeout: timeout, loops: new(int64)}
+	if a != nil {
+		f.perms = perms.FromAllows(a.Allows, rt.fileDir(a.Pos.File))
+	}
+	return f
+}
+
+// fileDir is the folder of a source file, whose name is as the loader shows it: relative to the entry file's folder.
+func (rt *Runtime) fileDir(name string) string {
+	if name == "" {
+		return rt.Prog.Dir
+	}
+	n := filepath.FromSlash(name)
+	if !filepath.IsAbs(n) {
+		n = filepath.Join(rt.Prog.Dir, n)
+	}
+	return filepath.Dir(n)
 }
 
 // guard turns a Go panic into an internal_error, so one bad call never crashes the process.
@@ -140,6 +176,7 @@ func (rt *Runtime) RunScript(ctx context.Context, file *ast.File) (any, *errs.Er
 			return nil, e
 		}
 		f := rt.newFrame(ctx, nil, 0)
+		f.perms = perms.FromAllows(file.Allows, rt.fileDir(file.Path))
 		fl, err := f.execStmts(file.Stmts, value.NewEnv(rt.root))
 		if err != nil {
 			return nil, err

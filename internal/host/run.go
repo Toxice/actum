@@ -1,0 +1,69 @@
+package host
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"time"
+
+	"github.com/toxice/actum/internal/errs"
+)
+
+// capBuf keeps at most MaxBody bytes. Past that it stops the process and remembers that it overflowed.
+type capBuf struct {
+	buf    bytes.Buffer
+	over   bool
+	cancel context.CancelFunc
+}
+
+func (c *capBuf) Write(p []byte) (int, error) {
+	if room := MaxBody - c.buf.Len(); len(p) <= room {
+		c.buf.Write(p)
+	} else {
+		if room > 0 {
+			c.buf.Write(p[:room])
+		}
+		if !c.over {
+			c.over = true
+			c.cancel()
+		}
+	}
+	return len(p), nil // keep draining so the process is never blocked on a full pipe
+}
+
+// Run starts the program directly (no shell). A non-zero exit is not an error here: it is in RunResult.
+func (r *Real) Run(ctx context.Context, q RunRequest) (*RunResult, error) {
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, q.Cmd, q.Args...)
+	cmd.Dir = q.Cwd
+	if len(q.Env) > 0 {
+		cmd.Env = os.Environ()
+		for k, v := range q.Env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+	}
+	if q.Stdin != nil {
+		cmd.Stdin = bytes.NewReader(q.Stdin)
+	}
+	out, errb := &capBuf{cancel: cancel}, &capBuf{cancel: cancel}
+	cmd.Stdout, cmd.Stderr = out, errb
+	cmd.WaitDelay = 2 * time.Second // a grandchild holding the pipes open must not hang Wait
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if out.over || errb.over {
+		return nil, tooLarge("the output of " + q.Cmd)
+	}
+	res := &RunResult{Out: out.buf.Bytes(), Err: errb.buf.Bytes()}
+	if err == nil {
+		return res, nil
+	}
+	if ee, ok := err.(*exec.ExitError); ok {
+		res.Code = ee.ExitCode()
+		return res, nil
+	}
+	return nil, errs.New("run_failed", "cannot start "+q.Cmd+": "+err.Error(), "check that the program is installed and on PATH")
+}

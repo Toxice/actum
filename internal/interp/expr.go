@@ -113,7 +113,7 @@ func (f *frame) ident(n *ast.Ident, env *value.Env) (any, *errs.Error) {
 	if p.Secrets[n.Name] {
 		s, ok := f.rt.Secrets[n.Name]
 		if !ok {
-			return nil, errs.New("missing_secret", "the secret "+n.Name+" is not set", "set the variable "+n.Name+" in the environment, or in a .env file next to the entry file")
+			return nil, errs.New("missing_secret", "the secret "+n.Name+" is not set", "set "+n.Name+" in the environment or in .env next to "+entryName(p))
 		}
 		return value.NewSecret(n.Name, s), nil
 	}
