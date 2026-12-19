@@ -147,3 +147,18 @@ func TestLexError(t *testing.T) {
 		}
 	}
 }
+
+func TestLexAngleNotContinuation(t *testing.T) {
+	wantKinds(t, "x as list<Row>\ny", Ident, As, Ident, Lt, Ident, Gt, Newline, Ident, Newline, EOF)
+	wantKinds(t, "-> list<Row>\n\"desc\"", Arrow, Ident, Lt, Ident, Gt, Newline, Str, Newline, EOF)
+}
+
+func TestLexBOM(t *testing.T) {
+	toks, err := Lex("t.act", []byte("\xEF\xBB\xBFlet x = 1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := kinds(toks); !reflect.DeepEqual(got, []Kind{Let, Ident, Assign, Int, Newline, EOF}) || toks[0].Pos.Col != 1 {
+		t.Fatalf("got %v col %d", got, toks[0].Pos.Col)
+	}
+}

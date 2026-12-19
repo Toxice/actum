@@ -135,7 +135,7 @@ test "add_note returns the id" {
 ### 5.2 Lexical rules
 
 - UTF-8 source. Comments: `// to end of line`. No block comments.
-- Blocks use `{ }`. Newlines end statements; no semicolons. A line continues when it ends inside an open `(` or `[`, or ends with a binary operator, `,` or `|>`. Inside a record or map literal `{...}` newlines are ignored; inside a block `{...}` they end statements. **[call]**
+- Blocks use `{ }`. Newlines end statements; no semicolons. A line continues when it ends inside an open `(` or `[`, or ends with a binary operator other than `<` and `>` (they also close generic types like `list<Row>`), `,` or `|>`. A leading UTF-8 byte-order mark is ignored. Inside a record or map literal `{...}` newlines are ignored; inside a block `{...}` they end statements. **[call]**
 - A lambda that returns a record literal wraps it in parentheses: `(x) => ({name: x})`, as in JavaScript. (braces, not indentation: agents edit by search-and-replace, which breaks indentation)
 - Identifiers: `[a-zA-Z_][a-zA-Z0-9_]*`. Names of actions and params must be `snake_case` (MCP tool names). Types are `PascalCase`. Secrets are `UPPER_CASE`.
 - Strings: `"..."` with `{expr}` interpolation and escapes `\n \t \" \\ \{`. Triple-quoted `"""..."""` for multi-line text, same interpolation.
