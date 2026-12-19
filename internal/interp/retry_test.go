@@ -299,3 +299,107 @@ func TestRetryLogHasNoSecret(t *testing.T) {
 		t.Errorf("err=%+v logs=%q: the log must hold the code only", err, logs)
 	}
 }
+
+// ---- fix round 1 ----
+
+func TestRetryAfterCapped(t *testing.T) {
+	l := &reqLog{status: []int{429, 200}, hdr: map[int]http.Header{0: {"Retry-After": {"120"}}}}
+	srv := l.server(t)
+	_, err, slept, _ := runRetry(t, act(`allow net "127.0.0.1"`+"\nretry 2", fmt.Sprintf(`return http.get("%s/x")`, srv.URL)))
+	if err != nil || len(slept) != 1 || slept[0] != 30*time.Second {
+		t.Errorf("err=%+v slept=%v, want [30s]", err, slept)
+	}
+}
+
+func TestRetryUnknownMethodIsAWrite(t *testing.T) {
+	l := &reqLog{status: []int{503}}
+	srv := l.server(t)
+	call := fmt.Sprintf(`return http.request("PURGE", "%s/x")`, srv.URL)
+	runRetry(t, act(`allow net "127.0.0.1"`+"\nretry 2", call))
+	if l.count() != 1 {
+		t.Errorf("without safe: requests = %d, want 1", l.count())
+	}
+	l.keys, l.method = nil, nil
+	runRetry(t, act(`allow net "127.0.0.1"`+"\nretry 2 safe", call))
+	if l.count() != 3 || l.keys[0] == "" || l.keys[0] != l.keys[2] {
+		t.Errorf("with safe: requests = %d keys=%q, want 3 with one key", l.count(), l.keys)
+	}
+}
+
+func TestRetryRawRequestStatus(t *testing.T) {
+	l := &reqLog{status: []int{503, 503, 200}}
+	srv := l.server(t)
+	out, err, _, _ := runRetry(t, act(`allow net "127.0.0.1"`+"\nretry 3", fmt.Sprintf(`return http.request("GET", "%s/x")`, srv.URL)))
+	if err != nil || l.count() != 3 || !strings.Contains(out, `"status":200`) {
+		t.Errorf("out=%s err=%+v requests=%d", out, err, l.count())
+	}
+	l2 := &reqLog{status: []int{503}}
+	srv2 := l2.server(t)
+	out, err, _, _ = runRetry(t, act(`allow net "127.0.0.1"`+"\nretry 1", fmt.Sprintf(`return http.request("GET", "%s/x")`, srv2.URL)))
+	if err != nil || l2.count() != 2 || !strings.Contains(out, `"status":503`) {
+		t.Errorf("out=%s err=%+v requests=%d, want the last 503 record after 2 requests", out, err, l2.count())
+	}
+	l3 := &reqLog{status: []int{503}}
+	srv3 := l3.server(t)
+	_, err, _, _ = runRetry(t, act(`allow net "127.0.0.1"`+"\nretry 3", fmt.Sprintf(`return http.request("POST", "%s/x", {a: 1})`, srv3.URL)))
+	if err != nil || l3.count() != 1 {
+		t.Errorf("unsafe raw POST: err=%+v requests=%d, want 1", err, l3.count())
+	}
+}
+
+// runExitHost answers every run with one exit code.
+type runExitHost struct {
+	host.Host
+	code  int
+	calls int
+}
+
+func (h *runExitHost) Run(context.Context, host.RunRequest) (*host.RunResult, error) {
+	h.calls++
+	return &host.RunResult{Code: h.code, Err: []byte("boom")}, nil
+}
+
+func TestRetryRunExitCodes(t *testing.T) {
+	for _, c := range []struct{ code, calls int }{{137, 3}, {1, 1}, {125, 1}, {126, 3}} {
+		h := &runExitHost{Host: host.NewReal(t.TempDir(), nil), code: c.code}
+		p, el := program.Load(writeAct(t, act(`allow run "tool"`+"\nretry 2 safe", `return run("tool")`)))
+		if len(el) > 0 {
+			t.Fatal(el[0])
+		}
+		rt := New(p, h)
+		rt.Log = &bytes.Buffer{}
+		rt.retrySleep = func(time.Duration) {}
+		_, err := rt.CallAction(context.Background(), "t", nil)
+		if err == nil || err.Code != "run_failed" || h.calls != c.calls {
+			t.Errorf("exit %d: err=%+v calls=%d, want run_failed after %d", c.code, err, h.calls, c.calls)
+		}
+	}
+}
+
+func TestBackoffJitterAfterCap(t *testing.T) {
+	for _, j := range []float64{0, 0.5, 1} {
+		pol := retryPolicy{Jitter: func() float64 { return j }}
+		d := pol.backoff(9)
+		want := time.Duration(float64(30*time.Second) * (1 + 0.2*(2*j-1)))
+		if d != want || d < 24*time.Second || d > 36*time.Second {
+			t.Errorf("jitter %v: backoff(9) = %v, want %v", j, d, want)
+		}
+	}
+	if pol := (retryPolicy{Jitter: func() float64 { return 0 }}); pol.backoff(100) != 24*time.Second {
+		t.Errorf("backoff(100) = %v, want 24s and no overflow", pol.backoff(100))
+	}
+}
+
+func TestRetryKeysDifferPerCall(t *testing.T) {
+	l := &reqLog{status: []int{503, 200, 503, 200}}
+	srv := l.server(t)
+	_, err, _, _ := runRetry(t, act(`allow net "127.0.0.1"`+"\nretry 2 safe", fmt.Sprintf(`
+http.post("%[1]s/a", {a: 1})
+return http.post("%[1]s/b", {b: 2})`, srv.URL)))
+	if err != nil || l.count() != 4 {
+		t.Fatalf("err=%+v requests=%d", err, l.count())
+	}
+	if l.keys[0] == "" || l.keys[0] != l.keys[1] || l.keys[2] != l.keys[3] || l.keys[0] == l.keys[2] {
+		t.Errorf("keys = %q, want two different keys, each reused by its own retry", l.keys)
+	}
+}

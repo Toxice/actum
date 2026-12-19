@@ -275,9 +275,7 @@ func fnLog(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
 		return nil, errs.New("type_error", "log fields cannot be turned into JSON: "+err.Error(), "log plain values only")
 	}
 	s := f.rt.scrubText(string(b))
-	f.rt.logMu.Lock()
-	defer f.rt.logMu.Unlock()
-	fmt.Fprintln(f.rt.Log, s)
+	f.rt.logLine(s)
 	return nil, nil
 }
 
