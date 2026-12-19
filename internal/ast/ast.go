@@ -359,7 +359,7 @@ type File struct {
 	Types     []TypeDecl
 	Secrets   []SecretDecl
 	MCPs      []MCPDecl
-	Consts    []Let // top-level `let` with an UPPER_CASE name; any other top-level let is in Stmts
+	Consts    []Let // top-level `let` in a file with a server line; in a script (no server line) a top-level let is in Stmts
 	Fns       []Fn
 	Actions   []Action
 	Schedules []Schedule
