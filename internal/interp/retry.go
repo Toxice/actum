@@ -55,7 +55,7 @@ func withRetry(ctx context.Context, pol retryPolicy, kind callKind, do func(atte
 		d := pol.backoff(attempt)
 		var ra *afterErr
 		if errors.As(err, &ra) && ra.after > 0 {
-			d = ra.after
+			d = min(ra.after, backoffCap)
 		}
 		if pol.Log != nil {
 			var ee *errs.Error
@@ -83,17 +83,17 @@ func (p retryPolicy) allows(k callKind) bool {
 	return p.Safe || k == httpRead || k == llmCall
 }
 
-// backoff is 0.5s x 2^n with +-20% jitter, at most 30s.
+// backoff is 0.5s x 2^n, capped at 30s, then +-20% jitter (so late waits spread over 24s..36s).
 func (p retryPolicy) backoff(n int) time.Duration {
-	if n > 6 {
-		return backoffCap
+	d := backoffCap // 0.5s << 6 is already past the cap; stopping there keeps the shift from overflowing
+	if n < 6 {
+		d = backoffBase << n
 	}
 	j := rand.Float64
 	if p.Jitter != nil {
 		j = p.Jitter
 	}
-	d := time.Duration(float64(backoffBase<<n) * (1 + 0.2*(2*j()-1)))
-	return min(d, backoffCap)
+	return time.Duration(float64(d) * (1 + 0.2*(2*j()-1)))
 }
 
 // transient is a failure that may go away by itself: network errors, call timeouts, 408/425/429/5xx

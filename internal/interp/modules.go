@@ -301,10 +301,11 @@ func (f *frame) doHTTP(method string, urlv any, body []any, n map[string]any, ra
 	if err != nil {
 		return nil, err
 	}
-	kind := httpRead
+	kind := httpWrite // only GET and HEAD are known to be safe to repeat
 	switch method {
-	case "POST", "PUT", "PATCH", "DELETE":
-		kind = httpWrite
+	case "GET", "HEAD":
+		kind = httpRead
+	default:
 		if f.action != nil && f.action.RetrySafe && !hasHeader(headers, "Idempotency-Key") {
 			headers["Idempotency-Key"] = h.UUID() // once per logical call, so every retry reuses it
 		}
@@ -321,6 +322,9 @@ func (f *frame) doHTTP(method string, urlv any, body []any, n map[string]any, ra
 		}
 		return nil
 	})
+	if rerr != nil && rerr.Status != 0 && out != nil { // raw: out of retries on a transient status, so give back the last response
+		return out, nil
+	}
 	return out, rerr
 }
 
@@ -356,17 +360,22 @@ func (f *frame) httpAttempt(h host.Host, method string, u *url.URL, headers map[
 		}
 		u = next
 	}
-	if raw {
+	transientStatus := resp.Status == 408 || resp.Status == 425 || resp.Status == 429 || resp.Status >= 500
+	if raw && !transientStatus {
 		v, e := httpRecord(resp)
 		return v, e, 0
 	}
-	if resp.Status < 200 || resp.Status > 299 {
+	if resp.Status < 200 || resp.Status > 299 || raw {
 		e := errs.New("http_error", fmt.Sprintf("%s %s returned %d: %s", method, u.Hostname(), resp.Status, snippet(resp.Body, snippetMax)), httpFix(resp.Status))
 		e.Status = resp.Status
-		e.Retryable = resp.Status == 408 || resp.Status == 425 || resp.Status == 429 || resp.Status >= 500
+		e.Retryable = transientStatus
 		var after time.Duration
 		if s, err := strconv.Atoi(strings.TrimSpace(resp.Headers["retry-after"])); err == nil && s > 0 {
 			after = time.Duration(s) * time.Second
+		}
+		if raw { // the caller gets the response itself once the retries are used up
+			v, _ := httpRecord(resp)
+			return v, e, after
 		}
 		return nil, e, after
 	}
@@ -516,16 +525,18 @@ func fnRun(f *frame, a []any, n map[string]any) (any, *errs.Error) {
 			return f.hostErr(e)
 		}
 		res = r
-		return nil
-	}); rerr != nil {
-		return nil, rerr
-	}
-	if res.Code != 0 {
-		tail := res.Err
+		if r.Code == 0 {
+			return nil
+		}
+		tail := r.Err
 		if len(tail) > snippetMax {
 			tail = tail[len(tail)-snippetMax:]
 		}
-		return nil, errs.New("run_failed", fmt.Sprintf("%s exited with code %d: %s", filepath.Base(cmd), res.Code, strings.ToValidUTF8(strings.TrimSpace(string(tail)), "?")), "read the program's error text above, then check its arguments and input")
+		fe := errs.New("run_failed", fmt.Sprintf("%s exited with code %d: %s", filepath.Base(cmd), r.Code, strings.ToValidUTF8(strings.TrimSpace(string(tail)), "?")), "read the program's error text above, then check its arguments and input")
+		fe.Retryable = r.Code > 125 // 1-125 is the program's own verdict; above that it was killed or could not start
+		return fe
+	}); rerr != nil {
+		return nil, rerr
 	}
 	o := value.NewObject()
 	o.Kind = "run"
