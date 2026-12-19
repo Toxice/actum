@@ -1,0 +1,303 @@
+// Package interp is the tree-walking interpreter of Actum (spec 5.5 to 5.8, 5.16).
+package interp
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/toxice/actum/internal/ast"
+	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/actum/internal/types"
+	"github.com/toxice/actum/internal/value"
+)
+
+const (
+	loopLimit      = 1_000_000
+	maxDepth       = 1000
+	defaultTimeout = 60 * time.Second
+)
+
+// Runtime runs the actions of one Program. Host may be nil until Task 6.
+type Runtime struct {
+	Prog    *program.Program
+	Host    host.Host
+	Secrets map[string]string // secret name -> value
+	Log     io.Writer         // stderr by default; log() writes here, never to stdout
+
+	logMu    sync.Mutex
+	initOnce sync.Once
+	root     *value.Env // module constants, read-only
+	initErr  *errs.Error
+}
+
+func New(p *program.Program, h host.Host) *Runtime {
+	return &Runtime{Prog: p, Host: h, Secrets: map[string]string{}, Log: os.Stderr}
+}
+
+// frame is the state of one action call (or script). Copies made for fns, lambdas and par share loops.
+type frame struct {
+	rt      *Runtime
+	ctx     context.Context
+	action  *ast.Action // the action we are inside; Task 6 reads its permissions from here
+	timeout time.Duration
+	loops   *int64
+	depth   int
+}
+
+func (rt *Runtime) newFrame(ctx context.Context, a *ast.Action, timeout time.Duration) *frame {
+	return &frame{rt: rt, ctx: ctx, action: a, timeout: timeout, loops: new(int64)}
+}
+
+// guard turns a Go panic into an internal_error, so one bad call never crashes the process.
+func guard(fn func() (any, *errs.Error)) (v any, err *errs.Error) {
+	defer func() {
+		if r := recover(); r != nil {
+			v, err = nil, errs.New("internal_error", fmt.Sprintf("internal panic: %v", r), "this is a bug in actum; report it together with the code that caused it")
+		}
+	}()
+	return fn()
+}
+
+func (rt *Runtime) scrub(e *errs.Error) *errs.Error {
+	if e == nil || len(rt.Secrets) == 0 {
+		return e
+	}
+	vals := make([]string, 0, len(rt.Secrets))
+	for _, v := range rt.Secrets {
+		vals = append(vals, v)
+	}
+	return errs.Scrub(e, vals)
+}
+
+// init evaluates the module constants once, in file order (dependencies first).
+func (rt *Runtime) init() *errs.Error {
+	rt.initOnce.Do(func() {
+		rt.root = value.NewEnv(nil)
+		f := rt.newFrame(context.Background(), nil, 0)
+		for _, c := range rt.Prog.Consts {
+			v, err := f.eval(c.Value, rt.root)
+			if err != nil {
+				rt.initErr = err
+				break
+			}
+			rt.root.Declare(c.Name, v)
+		}
+		rt.root.RO = true
+	})
+	return rt.initErr
+}
+
+// CallAction validates args, runs the action under its timeout, and validates the result.
+func (rt *Runtime) CallAction(ctx context.Context, name string, args *value.Object) (any, *errs.Error) {
+	v, err := guard(func() (any, *errs.Error) {
+		if e := rt.init(); e != nil {
+			return nil, e
+		}
+		a, ok := rt.Prog.Actions[name]
+		if !ok {
+			return nil, unknown("action", name, mapKeys(rt.Prog.Actions))
+		}
+		return rt.runAction(ctx, a, args)
+	})
+	return v, rt.scrub(err)
+}
+
+// RunScript runs the top-level statements of a script file and returns its last `return` value, or nil.
+func (rt *Runtime) RunScript(ctx context.Context, file *ast.File) (any, *errs.Error) {
+	v, err := guard(func() (any, *errs.Error) {
+		if e := rt.init(); e != nil {
+			return nil, e
+		}
+		f := rt.newFrame(ctx, nil, 0)
+		fl, err := f.execStmts(file.Stmts, value.NewEnv(rt.root))
+		if err != nil {
+			return nil, err
+		}
+		return fl.val, nil
+	})
+	return v, rt.scrub(err)
+}
+
+// CallValue calls a lambda, fn or action value with positional arguments.
+func (rt *Runtime) CallValue(ctx context.Context, fn any, args []any) (any, *errs.Error) {
+	v, err := guard(func() (any, *errs.Error) {
+		if e := rt.init(); e != nil {
+			return nil, e
+		}
+		fv, ok := fn.(*value.Func)
+		if !ok {
+			return nil, errs.New("type_error", "cannot call a value of type "+typeOf(fn), "call a lambda, fn or action")
+		}
+		return rt.newFrame(ctx, nil, 0).callFunc(fv, args, nil)
+	})
+	return v, rt.scrub(err)
+}
+
+func (rt *Runtime) runAction(ctx context.Context, a *ast.Action, args *value.Object) (any, *errs.Error) {
+	timeout := a.Timeout
+	if timeout <= 0 {
+		timeout = defaultTimeout
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	f := rt.newFrame(cctx, a, timeout)
+	env := value.NewEnv(rt.root)
+	if err := f.bindObject("action", a.Name, a.Params, args, env); err != nil {
+		return nil, err
+	}
+	return f.runBody(a.Body, a.Ret, env)
+}
+
+// runBody runs a body block and validates what it returns against ret (nil ret: no check).
+func (f *frame) runBody(body *ast.Block, ret ast.TypeExpr, env *value.Env) (any, *errs.Error) {
+	fl, err := f.execBlock(body, env)
+	if err != nil {
+		return nil, err
+	}
+	if ret == nil {
+		return fl.val, nil
+	}
+	t, terr := types.FromAST(ret, f.rt.Prog.Types)
+	if terr != nil {
+		return nil, terr
+	}
+	v, verr := types.Validate(t, fl.val, "$")
+	if verr != nil {
+		verr.Message = "return value: " + verr.Message
+	}
+	return v, verr
+}
+
+// bindObject checks args against params (types, defaults, unknown names) and declares them in env.
+func (f *frame) bindObject(kind, name string, params []ast.Param, args *value.Object, env *value.Env) *errs.Error {
+	if args == nil {
+		args = value.NewObject()
+	}
+	names := make([]string, len(params))
+	for i, p := range params {
+		names[i] = p.Name
+	}
+	for _, k := range args.Keys {
+		if !contains(names, k) {
+			e := unknown("param", k, names)
+			e.Message = kind + " " + name + " has no param " + k
+			return e
+		}
+	}
+	for _, p := range params {
+		v, ok := args.Get(p.Name)
+		if !ok {
+			if _, optional := p.Type.(*ast.OptionalType); optional && p.Default == nil {
+				env.Declare(p.Name, nil) // a T? param may be left out
+				continue
+			}
+			if p.Default == nil {
+				return errs.New("validation_error", fmt.Sprintf("%s %s: missing argument %q", kind, name, p.Name), fmt.Sprintf("pass %s: <value>", p.Name))
+			}
+			d, err := f.eval(p.Default, f.rt.root)
+			if err != nil {
+				return err
+			}
+			v = d
+		}
+		if p.Type != nil {
+			t, terr := types.FromAST(p.Type, f.rt.Prog.Types)
+			if terr != nil {
+				return terr
+			}
+			c, verr := types.Validate(t, v, "$."+p.Name)
+			if verr != nil {
+				return verr
+			}
+			v = c
+		}
+		env.Declare(p.Name, v)
+	}
+	return nil
+}
+
+// check stops a call whose context ended: timeout for a deadline, internal_error for a cancel.
+func (f *frame) check() *errs.Error {
+	err := f.ctx.Err()
+	if err == nil {
+		return nil
+	}
+	if err == context.DeadlineExceeded {
+		who, lim := "the script", ""
+		if f.action != nil {
+			who = "action " + f.action.Name
+			lim = " (limit " + value.FormatDuration(f.timeout) + ")"
+		}
+		return errs.New("timeout", who+" ran out of time"+lim, "raise the limit with a timeout clause, for example timeout 2m, or make the work smaller")
+	}
+	return errs.New("internal_error", "the call was cancelled", "run it again")
+}
+
+// turn counts one loop turn.
+func (f *frame) turn() *errs.Error {
+	if atomic.AddInt64(f.loops, 1) > loopLimit {
+		return errs.New("loop_limit", fmt.Sprintf("more than %d loop turns in one action call", loopLimit), "make sure the while condition becomes false, or loop over a smaller list")
+	}
+	return f.check()
+}
+
+func unknown(what, name string, cands []string) *errs.Error {
+	sort.Strings(cands) // map order is random; keep messages stable
+	fix := "check the spelling, or declare it first"
+	if c := types.Closest(name, cands); c != "" {
+		fix = `did you mean "` + c + `"?`
+	}
+	return errs.New("unknown_name", "unknown "+what+" "+name, fix)
+}
+
+func mapKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+func contains(xs []string, s string) bool {
+	for _, x := range xs {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// typeOf names the runtime type of v, as type_name() shows it.
+func typeOf(v any) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case bool:
+		return "bool"
+	case int64:
+		return "int"
+	case float64:
+		return "float"
+	case string:
+		return "str"
+	case []any:
+		return "list"
+	case *value.Object:
+		return "record"
+	case time.Duration:
+		return "duration"
+	case value.Secret:
+		return "secret"
+	case *value.Func:
+		return "fn"
+	}
+	return fmt.Sprintf("%T", v)
+}
