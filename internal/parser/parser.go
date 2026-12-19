@@ -16,6 +16,8 @@ type parser struct {
 	file string
 	toks []lexer.Token
 	i    int
+
+	inTest bool // inside a test body, where mock lines are allowed
 }
 
 func newParser(file, src string) (*parser, *errs.Error) {

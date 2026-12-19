@@ -348,3 +348,123 @@ func (*Return) stmtNode()   {}
 func (*Fail) stmtNode()     {}
 func (*Try) stmtNode()      {}
 func (*Expect) stmtNode()   {}
+
+// ---- declarations (spec 5.4 to 5.17) ----
+
+// File is one parsed .act file. Stmts and Allows are the top level of a script.
+type File struct {
+	Path      string
+	Server    *Server
+	Uses      []Use
+	Types     []TypeDecl
+	Secrets   []SecretDecl
+	MCPs      []MCPDecl
+	Consts    []Let // top-level `let` with an UPPER_CASE name; any other top-level let is in Stmts
+	Fns       []Fn
+	Actions   []Action
+	Schedules []Schedule
+	Webhooks  []Webhook
+	Tests     []Test
+	Allows    []Allow
+	Stmts     []Stmt
+}
+
+type Server struct {
+	Pos      errs.Pos
+	Name     string
+	Desc     string
+	CodeMode bool
+}
+
+type Use struct {
+	Pos  errs.Pos
+	Path string
+}
+
+type TypeDecl struct {
+	Pos  errs.Pos
+	Name string
+	Type TypeExpr
+}
+
+type SecretDecl struct {
+	Pos  errs.Pos
+	Name string
+}
+
+// MCPDecl Kind is "stdio" or "http"; Target is the command line or the URL; Auth is a secret name or "".
+type MCPDecl struct {
+	Pos    errs.Pos
+	Name   string
+	Kind   string
+	Target string
+	Auth   string
+}
+
+type Fn struct {
+	Pos    errs.Pos
+	Name   string
+	Params []Param
+	Ret    TypeExpr
+	Body   *Block
+}
+
+// Allow Kind is net run read write mcp llm or store. llm and store have no Values.
+type Allow struct {
+	Pos    errs.Pos
+	Kind   string
+	Values []string
+}
+
+// Action Timeout 0 means the default. Desc is "" when the header has no description (the checker reports it).
+type Action struct {
+	Pos       errs.Pos
+	Name      string
+	Params    []Param
+	Ret       TypeExpr
+	Desc      string
+	Allows    []Allow
+	Retry     int
+	RetrySafe bool
+	Timeout   time.Duration
+	Body      *Block
+}
+
+// Schedule Spec is "5m" for a duration (then IsDuration is true and Dur is set) or the decoded text of a quoted spec.
+type Schedule struct {
+	Pos        errs.Pos
+	Spec       string
+	IsDuration bool
+	Dur        time.Duration
+	Call       *Call
+}
+
+// Webhook Token is the secret name, "" when the clause is missing (the checker reports it).
+type Webhook struct {
+	Pos    errs.Pos
+	Path   string
+	Action string
+	Token  string
+}
+
+type Test struct {
+	Pos  errs.Pos
+	Name string
+	Body *Block
+}
+
+// Mock is a statement allowed only inside a test body (spec 5.17).
+// Target is http.<method>, run, mcp, llm, secret, time, uuid, env or fs.read.
+// Pattern is the glob, command, "server.tool", secret/env name or path; "" for llm, time and uuid.
+// Values holds the mocked value (one expression, or the list for uuid). When the mock fails instead, FailCode and FailMsg are set.
+type Mock struct {
+	Pos      errs.Pos
+	Target   string
+	Pattern  string
+	Values   []Expr
+	FailCode Expr
+	FailMsg  Expr
+}
+
+func (n *Mock) P() errs.Pos { return n.Pos }
+func (*Mock) stmtNode()     {}
