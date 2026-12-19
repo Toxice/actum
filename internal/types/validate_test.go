@@ -171,7 +171,7 @@ func TestAssignable(t *testing.T) {
 		{Int, Int, true}, {Int, Float, true}, {Float, Int, false}, {Str, Int, false},
 		{Any, Int, true}, {Int, Any, true}, {Any, Any, true},
 		{Secret, Secret, true}, {Secret, Any, false}, {Secret, Str, false}, {Str, Secret, false}, {Any, Secret, true},
-		{Null, &Optional{Int}, true}, {Int, &Optional{Int}, true}, {&Optional{Int}, Int, false},
+		{Null, &Optional{Int}, true}, {Int, &Optional{Int}, true}, {&Optional{Int}, Int, true}, {&Optional{Int}, Str, false},
 		{&Optional{Int}, &Optional{Float}, true}, {Null, Int, false},
 		{&List{Elem: Int}, &List{Elem: Float}, true}, {&List{Elem: Str}, &List{Elem: Int}, false},
 		{&Map{Elem: Int}, &Map{Elem: Any}, true}, {&List{Elem: Int}, &Map{Elem: Int}, false},
@@ -183,12 +183,26 @@ func TestAssignable(t *testing.T) {
 		{rec(Field{Name: "a", T: Int}), rec(Field{Name: "a", T: Int}, Field{Name: "b", T: Str}), false},
 		{rec(Field{Name: "a", T: Int}), rec(Field{Name: "a", T: Int}, Field{Name: "b", T: &Optional{Str}, Optional: true}), true},
 		{rec(Field{Name: "a", T: &Optional{Int}, Optional: true}), rec(Field{Name: "a", T: Int}), false},
+		// a record literal and a map literal are both {...}, so a record fits a map when every field fits the element
+		{rec(Field{Name: "a", T: Int}, Field{Name: "b", T: Float}), &Map{Elem: Float}, true},
+		{rec(Field{Name: "a", T: Int}, Field{Name: "b", T: Str}), &Map{Elem: Int}, false},
+		{rec(Field{Name: "a", T: Int}), &Map{Elem: Any}, true},
+		{&Map{Elem: Int}, rec(Field{Name: "a", T: Int}), false},
 		{&Func{Params: []Type{Int}, Ret: Int}, &Func{Params: []Type{Int}, Ret: Float}, true},
 		{&Func{Params: []Type{Int}, Ret: Int}, &Func{Params: []Type{Int, Int}, Ret: Int}, false},
 	}
 	for _, c := range cases {
 		if got := Assignable(c.from, c.to); got != c.want {
 			t.Errorf("Assignable(%s, %s) = %v, want %v", c.from, c.to, got, c.want)
+		}
+	}
+}
+
+func TestDurationRoundTrip(t *testing.T) {
+	for _, d := range []time.Duration{30 * time.Second, 90 * time.Minute, 48 * time.Hour, 1500 * time.Millisecond, 0} {
+		got, err := Validate(Duration, value.FormatDuration(d), "$")
+		if err != nil || got != d {
+			t.Fatalf("%v -> %q -> %v %v", d, value.FormatDuration(d), got, err)
 		}
 	}
 }

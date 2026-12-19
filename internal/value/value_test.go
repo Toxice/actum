@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestObjectOrder(t *testing.T) {
@@ -40,12 +41,33 @@ func TestSecretMarshal(t *testing.T) {
 	if string(got) != `{"k":"***"}` {
 		t.Fatalf("got %s", got)
 	}
-	for _, out := range []string{s.String(), fmt.Sprint(s), fmt.Sprintf("%v %+v %#v %s", s, s, s, s)} {
+	all := []any{s, s, s, s, s, s, s, s} // not spelled out, so vet does not reject %d on a Secret
+	for _, out := range []string{s.String(), fmt.Sprint(s), fmt.Sprintf("%v %+v %#v %s %d %t %x %q", all...)} {
 		if out == "" || strings.Contains(out, "hunter2") {
 			t.Fatalf("secret leaked in %q", out)
 		}
 	}
 	if s.Reveal() != "hunter2" {
 		t.Fatal("Reveal lost the value")
+	}
+}
+
+func TestDurationMarshal(t *testing.T) {
+	o := NewObject()
+	o.Set("a", 30*time.Second)
+	o.Set("b", []any{90 * time.Second, 36 * time.Hour, 1500 * time.Millisecond, time.Duration(0)})
+	got, err := json.Marshal(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"a":"30s","b":["90s","36h","1500ms","0s"]}`; string(got) != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+	top, err := Marshal(2 * time.Minute)
+	if err != nil || string(top) != `"2m"` {
+		t.Fatalf("top level: %s %v", top, err)
+	}
+	if FormatDuration(24*time.Hour) != "1d" {
+		t.Fatal(FormatDuration(24 * time.Hour))
 	}
 }

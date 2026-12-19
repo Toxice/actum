@@ -193,7 +193,8 @@ func parseDuration(s string) (time.Duration, bool) {
 	unit, ok := durUnits[s[i:]]
 	n, err := strconv.ParseInt(s[:i], 10, 64)
 	if !ok || err != nil || n > math.MaxInt64/int64(unit) {
-		return 0, false
+		d, err := time.ParseDuration(s) // the Go text FormatDuration falls back to
+		return d, err == nil
 	}
 	return time.Duration(n) * unit, true
 }
@@ -219,6 +220,8 @@ func Assignable(from, to Type) bool {
 	switch f := from.(type) {
 	case *basic:
 		return f == Int && to == Float
+	case *Optional: // using a T? without a null check is not a check error (spec 5.3); the runtime validates
+		return Assignable(f.Inner, to)
 	case *List:
 		t, ok := to.(*List)
 		return ok && Assignable(f.Elem, t.Elem)
@@ -240,6 +243,14 @@ func Assignable(from, to Type) bool {
 		}
 		return true
 	case *Record:
+		if m, ok := to.(*Map); ok { // a record literal and a map literal are both {...}
+			for _, ff := range f.Fields {
+				if !Assignable(ff.T, m.Elem) {
+					return false
+				}
+			}
+			return true
+		}
 		t, ok := to.(*Record)
 		if !ok {
 			return false

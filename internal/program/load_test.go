@@ -173,3 +173,22 @@ func TestLoadErrors(t *testing.T) {
 		t.Fatalf("syntax error in use: %+v", es)
 	}
 }
+
+func TestLoadUseScript(t *testing.T) {
+	// top-level lets of a used file are constants; any other statement or allow is an error
+	p, es := load(t, map[string]string{
+		"a.act": "server s \"S\"\nuse \"./b.act\"\nlet B_CONST = 2\n",
+		"b.act": "allow net \"x.com\"\nlet B_CONST = 1\nlet OK = 1\nlog(\"hi\")\n",
+	})
+	if codes(es) != "use_script,use_script,duplicate_name" {
+		t.Fatalf("got %v", es)
+	}
+	for _, e := range es[:2] {
+		if e.Fix == "" || !strings.HasPrefix(e.Where, "b.act:") {
+			t.Fatalf("bad error %+v", e)
+		}
+	}
+	if len(p.Consts) != 2 || p.Consts[0].Name != "B_CONST" || p.Consts[1].Name != "OK" {
+		t.Fatalf("consts %+v", p.Consts)
+	}
+}

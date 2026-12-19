@@ -118,7 +118,7 @@ func (l *loader) load(abs string, stack []string, usedAt errs.Pos, decls *[]ast.
 	if len(stack) == 1 {
 		l.p.Entry = f
 	}
-	l.declare(f, decls)
+	l.declare(f, len(stack) == 1, decls)
 }
 
 func indexOf(xs []string, s string) int {
@@ -143,7 +143,23 @@ func (l *loader) declareValue(pos errs.Pos, kind, name string) bool {
 	return true
 }
 
-func (l *loader) declare(f *ast.File, decls *[]ast.TypeDecl) {
+// declare adds the symbols of one file. In a used file (not the entry) a top-level let is a constant, and
+// any other top-level statement or allow is an error, because nothing would run it.
+func (l *loader) declare(f *ast.File, entry bool, decls *[]ast.TypeDecl) {
+	if !entry {
+		const fix = "move this into an action or fn; a used file may only declare types, secrets, mcp, let, fn and action"
+		for _, a := range f.Allows {
+			l.add(errs.At(a.Pos, "use_script", "allow is not allowed at the top level of a used file", fix))
+		}
+		for _, s := range f.Stmts {
+			if let, ok := s.(*ast.Let); ok {
+				f.Consts = append(f.Consts, *let)
+			} else {
+				l.add(errs.At(s.P(), "use_script", "a used file cannot hold top-level statements", fix))
+			}
+		}
+		f.Stmts = nil
+	}
 	for _, t := range f.Types {
 		if first, ok := l.typeAt[t.Name]; ok {
 			l.dup(t.Pos, "type", t.Name, first)
