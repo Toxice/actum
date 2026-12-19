@@ -2,7 +2,7 @@
 
 Actum is a small language that AI agents write and run, for MCP servers, automation actions, pipelines and Code Mode. The interpreter is written in Go.
 
-## Status (2026-12-19, stopped at 64% of the 5-hour usage limit, at the user's request)
+## Status (2026-12-19, second stop at 79% of the 5-hour usage limit; the user's limit was 85%)
 
 - Spec (approved): `docs/superpowers/specs/2026-12-19-actum-language-design.md`
 - Plan (16 tasks): `docs/superpowers/plans/2026-12-19-actum-v1.md`
@@ -15,9 +15,16 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
 | 1 | Scaffold, error record, lexer | 78e92e5, a56bb3b |
 | 2 | Parser: expressions and statements | f5d1c16, 148935f |
 | 3 | Parser: declarations, action headers, tests and mocks | 16b6b45, c12a475 |
+| 4 | Types, runtime values, program loader (`use`) | 9e16736, 1824d94 |
 
 ### Current state
-- **Task 4 (types and program loader) has not started.** Its brief is already written: `.superpowers/sdd/2026-12-19-actum-v1/task-4-brief.md`.
+- **Task 5 (interpreter core) has not started.** Its brief is already written: `.superpowers/sdd/2026-12-19-actum-v1/task-5-brief.md`.
+- Task 4 rulings to carry forward:
+  - paths in Actum code are written with `/`
+  - a file pulled in by `use` may hold only declarations; its top-level `let`s become constants, and anything else is a `use_script` error
+  - a secret is stored behind a pointer, so no Go formatting path can print it
+  - durations turn into text like `"30s"` in JSON
+  - `T?` is assignable to `T`, and a record is assignable to a map when every field fits
 - **Untracked `internal/guide/guide.md` and `evals/tasks.md`.** A side-chat Opus agent wrote both, and they are finished: the guide is exactly 1,500 words and there are 5 eval tasks. Neither is committed.
   - Do not let a builder commit them, and do not dispatch new agents to write them.
   - Review and commit them in Task 15 (guide) and Task 16 (eval tasks).
@@ -38,7 +45,7 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
 - Design and review are done by Opus. Code is written by Sonnet or Haiku subagents.
 - Any syntax change after approval goes back to the user first.
 - Ask before any GitHub push.
-- Stop at 65% usage and update this file.
+- Stop at the usage limit the user gives for the session, and update this file before reaching it.
 
 ## Next session: start here
-Prompt: "Continue Actum. Read actum/HANDOFF.md and the ledger at actum/.superpowers/sdd/2026-12-19-actum-v1/progress.md. Resume superpowers:subagent-driven-development on docs/superpowers/plans/2026-12-19-actum-v1.md from Task 4 (brief already written). First check whether internal/guide/guide.md and evals/tasks.md are complete. Stop at 65% usage and update HANDOFF.md."
+Prompt: "Continue Actum. Read actum/HANDOFF.md and the ledger at actum/.superpowers/sdd/2026-12-19-actum-v1/progress.md. Resume superpowers:subagent-driven-development on docs/superpowers/plans/2026-12-19-actum-v1.md from Task 5 (brief already written). internal/guide/guide.md and evals/tasks.md are finished but uncommitted: leave them for Tasks 15 and 16. Ask me for today's usage limit, check usage between tasks, and update HANDOFF.md before reaching it."
