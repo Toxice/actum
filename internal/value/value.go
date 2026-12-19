@@ -17,6 +17,7 @@ type Object struct {
 	mu   sync.RWMutex
 	Keys []string
 	M    map[string]any
+	Kind string // "" for a plain record; "run" for a run() result (it has .json()), "basic" for basic(user, pass)
 }
 
 func NewObject() *Object { return &Object{M: map[string]any{}} }

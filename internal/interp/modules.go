@@ -1,0 +1,663 @@
+package interp
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/actum/internal/value"
+)
+
+const (
+	snippetMax  = 2048
+	maxRedirect = 5
+	runDefault  = 60 * time.Second
+)
+
+func init() {
+	globals["run"] = builtin{1, 2, []string{"stdin", "env", "cwd", "timeout"}, fnRun}
+	globals["basic"] = builtin{2, 2, nil, fnBasic}
+	httpNamed := []string{"headers", "query", "auth"}
+	modules["http"] = map[string]builtin{"request": {2, 3, httpNamed, func(f *frame, a []any, n map[string]any) (any, *errs.Error) {
+		m, ok := a[0].(string)
+		if !ok {
+			return nil, errs.New("type_error", "http.request needs the method as a str, got "+typeOf(a[0]), `write http.request("GET", url)`)
+		}
+		return f.doHTTP(strings.ToUpper(m), a[1], a[2:], n, true)
+	}}}
+	for _, m := range []string{"get", "put", "post", "patch", "delete"} {
+		method := strings.ToUpper(m)
+		modules["http"][m] = builtin{1, 2, httpNamed, func(f *frame, a []any, n map[string]any) (any, *errs.Error) {
+			return f.doHTTP(method, a[0], a[1:], n, false)
+		}}
+	}
+	modules["fs"] = map[string]builtin{
+		"read":   {1, 1, nil, fnFSRead},
+		"write":  {2, 2, nil, fnFSWrite},
+		"list":   {1, 1, nil, fnFSList},
+		"exists": {1, 1, nil, fnFSExists},
+	}
+	modules["store"] = map[string]builtin{
+		"get":    {1, 2, nil, fnStoreGet},
+		"set":    {2, 2, nil, fnStoreSet},
+		"update": {2, 3, nil, fnStoreUpdate},
+		"delete": {1, 1, nil, fnStoreDelete},
+		"keys":   {0, 1, nil, fnStoreKeys},
+	}
+}
+
+func entryName(p *program.Program) string {
+	if p.Entry == nil {
+		return "the entry file"
+	}
+	return filepath.Base(p.Entry.Path)
+}
+
+// ---- shared helpers ----
+
+func (f *frame) host() (host.Host, *errs.Error) {
+	if f.rt.Host == nil {
+		return nil, errs.New("internal_error", "this run has no host for outside calls", "run the file with the actum command, or give the Runtime a host")
+	}
+	return f.rt.Host, nil
+}
+
+func (f *frame) who() string {
+	if f.action != nil {
+		return "action " + f.action.Name
+	}
+	return "this script"
+}
+
+func (f *frame) denied(what, clause string) *errs.Error {
+	return errs.New("permission_denied", f.who()+" may not "+what, "add: "+clause)
+}
+
+// dirClause is the allow clause to add for a path: its folder, written relative to the .act file when it can be.
+func (f *frame) dirClause(kind, abs string) string {
+	dir := filepath.Dir(abs)
+	if f.perms.Base != "" {
+		if rel, err := filepath.Rel(f.perms.Base, dir); err == nil && !strings.HasPrefix(rel, "..") {
+			dir = "./" + rel
+			if rel == "." {
+				dir = "."
+			}
+		}
+	}
+	return fmt.Sprintf("allow %s %q", kind, filepath.ToSlash(dir))
+}
+
+// hostErr turns what a host call returned into the error record the language shows.
+func (f *frame) hostErr(err error) *errs.Error {
+	var ee *errs.Error
+	switch {
+	case errors.As(err, &ee):
+		if ee.Fix == "" {
+			ee.Fix = "check the call and try again"
+		}
+		return ee
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
+		if e := f.check(); e != nil {
+			return e
+		}
+		return errs.New("timeout", "the call ran out of time", "raise the limit with timeout:, or ask for less")
+	}
+	return errs.New("internal_error", err.Error(), "report this as a bug in actum")
+}
+
+func snippet(b []byte, max int) string {
+	if len(b) <= max {
+		return strings.ToValidUTF8(string(b), "?")
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(b[cut]) {
+		cut--
+	}
+	return strings.ToValidUTF8(string(b[:cut]), "?") + "...[trimmed]"
+}
+
+func strArg(fn, what string, v any) (string, *errs.Error) {
+	s, ok := v.(string)
+	if !ok {
+		return "", errs.New("type_error", fmt.Sprintf("%s needs %s as a str, got %s", fn, what, typeOf(v)), "pass a str")
+	}
+	return s, nil
+}
+
+// revealed is a header or env value: a str or a secret, shown as plain text only to the host.
+func revealed(fn, name string, v any) (string, *errs.Error) {
+	switch x := v.(type) {
+	case value.Secret:
+		return x.Reveal(), nil
+	case string:
+		return x, nil
+	case int64, float64, bool:
+		return toStr(x), nil
+	}
+	return "", errs.New("type_error", fmt.Sprintf("%s: %s must be a str or a secret, got %s", fn, name, typeOf(v)), "pass text")
+}
+
+func stringMap(fn, what string, v any) (map[string]string, *errs.Error) {
+	o, ok := v.(*value.Object)
+	if !ok {
+		return nil, errs.New("type_error", fmt.Sprintf("%s: %s: needs a record, got %s", fn, what, typeOf(v)), `write {"Name": "value"}`)
+	}
+	ks, vs := o.Entries()
+	out := make(map[string]string, len(ks))
+	for i, k := range ks {
+		s, err := revealed(fn, what+"."+k, vs[i])
+		if err != nil {
+			return nil, err
+		}
+		out[k] = s
+	}
+	return out, nil
+}
+
+// ---- http ----
+
+func fnBasic(_ *frame, a []any, _ map[string]any) (any, *errs.Error) {
+	for i, v := range a {
+		switch v.(type) {
+		case string, value.Secret:
+		default:
+			return nil, errs.New("type_error", fmt.Sprintf("basic argument %d must be a str or a secret, got %s", i+1, typeOf(v)), "write auth: basic(USER, PASS)")
+		}
+	}
+	o := value.NewObject()
+	o.Kind = "basic"
+	o.Set("user", a[0])
+	o.Set("pass", a[1])
+	return o, nil
+}
+
+func authHeader(v any) (string, *errs.Error) {
+	switch x := v.(type) {
+	case value.Secret:
+		return "Bearer " + x.Reveal(), nil
+	case *value.Object:
+		if x.Kind == "basic" {
+			u, _ := x.Get("user")
+			p, _ := x.Get("pass")
+			us, _ := revealed("auth", "user", u)
+			ps, _ := revealed("auth", "pass", p)
+			return "Basic " + base64.StdEncoding.EncodeToString([]byte(us+":"+ps)), nil
+		}
+	}
+	return "", errs.New("type_error", "auth: needs a secret or basic(USER, PASS), got "+typeOf(v), "declare `secret NAME` and write auth: NAME")
+}
+
+func encodeBody(body []any, headers map[string]string) ([]byte, *errs.Error) {
+	if len(body) == 0 || body[0] == nil {
+		return nil, nil
+	}
+	ct := "application/json"
+	var b []byte
+	switch x := body[0].(type) {
+	case string:
+		b, ct = []byte(x), "text/plain; charset=utf-8"
+	case *value.Object, []any:
+		var err error
+		if b, err = value.Marshal(x); err != nil {
+			return nil, errs.New("type_error", "the body cannot be turned into JSON: "+err.Error(), "send plain values only")
+		}
+	default:
+		return nil, errs.New("type_error", "the body must be a record, list or str, got "+typeOf(x), "wrap the value in a record")
+	}
+	for k := range headers {
+		if strings.EqualFold(k, "content-type") {
+			return b, nil
+		}
+	}
+	headers["Content-Type"] = ct
+	return b, nil
+}
+
+func (f *frame) doHTTP(method string, urlv any, body []any, n map[string]any, raw bool) (any, *errs.Error) {
+	us, err := strArg("http."+strings.ToLower(method), "the url", urlv)
+	if err != nil {
+		return nil, err
+	}
+	u, perr := url.Parse(us)
+	if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return nil, errs.New("validation_error", "cannot use "+snippet([]byte(us), 80)+" as an http or https URL", "write the full URL, for example https://api.example.com/items")
+	}
+	if !f.perms.Host(u.Hostname()) {
+		return nil, f.denied("call "+u.Hostname(), `allow net "`+u.Hostname()+`"`)
+	}
+	h, herr := f.host()
+	if herr != nil {
+		return nil, herr
+	}
+	headers := map[string]string{}
+	if v, ok := n["headers"]; ok {
+		if headers, err = stringMap("http", "headers", v); err != nil {
+			return nil, err
+		}
+	}
+	if v, ok := n["auth"]; ok {
+		a, err := authHeader(v)
+		if err != nil {
+			return nil, err
+		}
+		headers["Authorization"] = a
+	}
+	if v, ok := n["query"]; ok {
+		o, isObj := v.(*value.Object)
+		if !isObj {
+			return nil, errs.New("type_error", "query: needs a record, got "+typeOf(v), `write query: {"page": 2}`)
+		}
+		q := u.Query()
+		ks, vs := o.Entries()
+		for i, k := range ks {
+			if vs[i] != nil {
+				s, err := revealed("http", "query."+k, vs[i])
+				if err != nil {
+					return nil, err
+				}
+				q.Set(k, s)
+			}
+		}
+		u.RawQuery = q.Encode()
+	}
+	b, err := encodeBody(body, headers)
+	if err != nil {
+		return nil, err
+	}
+	var resp *host.HTTPResponse
+	for hop := 0; ; hop++ {
+		r, e := h.HTTP(f.ctx, host.HTTPRequest{Method: method, URL: u.String(), Headers: headers, Body: b})
+		if e != nil {
+			return nil, f.hostErr(e)
+		}
+		resp = r
+		loc := r.Headers["location"]
+		if r.Status < 300 || r.Status > 399 || r.Status == 304 || loc == "" {
+			break
+		}
+		if hop == maxRedirect {
+			return nil, errs.New("http_error", fmt.Sprintf("%s %s was redirected more than %d times", method, u.Hostname(), maxRedirect), "check the URL; it may redirect in a loop")
+		}
+		next, perr := u.Parse(loc)
+		if perr != nil || (next.Scheme != "http" && next.Scheme != "https") {
+			break
+		}
+		if !f.perms.Host(next.Hostname()) { // a redirect may not leave the allowed hosts
+			return nil, f.denied("follow a redirect to "+next.Hostname(), `allow net "`+next.Hostname()+`"`)
+		}
+		if next.Hostname() != u.Hostname() {
+			headers = copyWithout(headers, "Authorization")
+		}
+		if r.Status != 307 && r.Status != 308 && method != "GET" && method != "HEAD" {
+			method, b = "GET", nil
+			headers = copyWithout(headers, "Content-Type")
+		}
+		u = next
+	}
+	if raw {
+		return httpRecord(resp)
+	}
+	if resp.Status < 200 || resp.Status > 299 {
+		e := errs.New("http_error", fmt.Sprintf("%s %s returned %d: %s", method, u.Hostname(), resp.Status, snippet(resp.Body, snippetMax)), httpFix(resp.Status))
+		e.Status = resp.Status
+		e.Retryable = resp.Status == 408 || resp.Status == 425 || resp.Status == 429 || resp.Status >= 500
+		return nil, e
+	}
+	return parseBody(resp)
+}
+
+func copyWithout(m map[string]string, key string) map[string]string {
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		if !strings.EqualFold(k, key) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func httpFix(status int) string {
+	switch {
+	case status == 401 || status == 403:
+		return "check that the key or token is set and valid, and that it may use this endpoint"
+	case status == 404:
+		return "check the URL and the ids in it"
+	case status == 429 || status >= 500:
+		return "the service is busy or failing; wait and try again, or add retry N to the action"
+	}
+	return "read the response text in the message, then check the URL, the body and the headers"
+}
+
+// parseBody gives a record, list or scalar for a JSON response, else the text.
+func parseBody(r *host.HTTPResponse) (any, *errs.Error) {
+	if !strings.Contains(strings.ToLower(r.ContentType), "json") {
+		return strings.ToValidUTF8(string(r.Body), "?"), nil
+	}
+	if len(strings.TrimSpace(string(r.Body))) == 0 {
+		return nil, nil
+	}
+	v, err := value.Unmarshal(r.Body)
+	if err != nil {
+		return nil, errs.New("validation_error", "the response says it is JSON but is not: "+err.Error()+" (starts: "+snippet(r.Body, 80)+")", "check that the URL is the API endpoint and not a web page")
+	}
+	return v, nil
+}
+
+func httpRecord(r *host.HTTPResponse) (any, *errs.Error) {
+	body, err := parseBody(r)
+	if err != nil {
+		return nil, err
+	}
+	hs := value.NewObject()
+	keys := make([]string, 0, len(r.Headers))
+	for k := range r.Headers {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		hs.Set(k, r.Headers[k])
+	}
+	o := value.NewObject()
+	o.Set("status", int64(r.Status))
+	o.Set("headers", hs)
+	o.Set("body", body)
+	return o, nil
+}
+
+// ---- run ----
+
+func fnRun(f *frame, a []any, n map[string]any) (any, *errs.Error) {
+	cmd, err := strArg("run", "the program", a[0])
+	if err != nil {
+		return nil, err
+	}
+	if !f.perms.Cmd(cmd) {
+		name := filepath.Base(strings.ReplaceAll(cmd, `\`, "/"))
+		return nil, f.denied("run "+name, `allow run "`+strings.TrimSuffix(name, filepath.Ext(name))+`"`)
+	}
+	req := host.RunRequest{Cmd: cmd}
+	if len(a) == 2 {
+		list, ok := a[1].([]any)
+		if !ok {
+			return nil, errs.New("type_error", "run needs the arguments as a list, got "+typeOf(a[1]), `write run("git", ["status"])`)
+		}
+		for _, x := range list {
+			switch x.(type) {
+			case string, int64, float64, bool:
+				req.Args = append(req.Args, toStr(x))
+			default:
+				return nil, errs.New("type_error", "a run argument must be a str or a number, got "+typeOf(x), "a secret can only go to env:")
+			}
+		}
+	}
+	if v, ok := n["stdin"]; ok && v != nil {
+		s, err := strArg("run", "stdin:", v)
+		if err != nil {
+			return nil, err
+		}
+		req.Stdin = []byte(s)
+	}
+	if v, ok := n["env"]; ok {
+		if req.Env, err = stringMap("run", "env", v); err != nil {
+			return nil, err
+		}
+	}
+	if v, ok := n["cwd"]; ok {
+		s, err := strArg("run", "cwd:", v)
+		if err != nil {
+			return nil, err
+		}
+		req.Cwd = f.perms.Abs(s)
+	}
+	limit := runDefault
+	if v, ok := n["timeout"]; ok {
+		if limit, ok = v.(time.Duration); !ok || limit <= 0 {
+			return nil, errs.New("type_error", "timeout: needs a duration such as 30s", "write timeout: 30s")
+		}
+	}
+	h, herr := f.host()
+	if herr != nil {
+		return nil, herr
+	}
+	cctx, cancel := context.WithTimeout(f.ctx, limit)
+	defer cancel()
+	res, e := h.Run(cctx, req)
+	if e != nil {
+		if errors.Is(e, context.DeadlineExceeded) && f.ctx.Err() == nil { // this call's own limit, not the action's
+			return nil, errs.New("timeout", "run "+filepath.Base(cmd)+" ran out of time (limit "+value.FormatDuration(limit)+")", "raise the limit with timeout: 2m, or make the work smaller")
+		}
+		return nil, f.hostErr(e)
+	}
+	if res.Code != 0 {
+		tail := res.Err
+		if len(tail) > snippetMax {
+			tail = tail[len(tail)-snippetMax:]
+		}
+		return nil, errs.New("run_failed", fmt.Sprintf("%s exited with code %d: %s", filepath.Base(cmd), res.Code, strings.ToValidUTF8(strings.TrimSpace(string(tail)), "?")), "read the program's error text above, then check its arguments and input")
+	}
+	o := value.NewObject()
+	o.Kind = "run"
+	o.Set("code", int64(res.Code))
+	o.Set("out", strings.ToValidUTF8(string(res.Out), "?"))
+	o.Set("err", strings.ToValidUTF8(string(res.Err), "?"))
+	return o, nil
+}
+
+func runJSON(o *value.Object) (any, *errs.Error) {
+	out, _ := o.Get("out")
+	s, _ := out.(string)
+	v, err := value.Unmarshal([]byte(s))
+	if err != nil {
+		return nil, errs.New("validation_error", "the program's output is not JSON: "+err.Error()+" (starts: "+snippet([]byte(s), 80)+")", "check that the program prints JSON only, or read .out as text")
+	}
+	return v, nil
+}
+
+// ---- fs ----
+
+func (f *frame) path(fn string, v any, write bool) (string, *errs.Error) {
+	p, err := strArg(fn, "the path", v)
+	if err != nil {
+		return "", err
+	}
+	abs := f.perms.Abs(p)
+	if write && !f.perms.CanWrite(p) {
+		return "", f.denied("write "+filepath.ToSlash(p), f.dirClause("write", abs))
+	}
+	if !write && !f.perms.CanRead(p) {
+		return "", f.denied("read "+filepath.ToSlash(p), f.dirClause("read", abs))
+	}
+	return abs, nil
+}
+
+func fnFSRead(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
+	p, err := f.path("fs.read", a[0], false)
+	if err != nil {
+		return nil, err
+	}
+	h, herr := f.host()
+	if herr != nil {
+		return nil, herr
+	}
+	b, e := h.ReadFile(p)
+	if e != nil {
+		return nil, f.hostErr(e)
+	}
+	return strings.ToValidUTF8(string(b), "?"), nil
+}
+
+func fnFSWrite(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
+	p, err := f.path("fs.write", a[0], true)
+	if err != nil {
+		return nil, err
+	}
+	text, err := strArg("fs.write", "the text", a[1])
+	if err != nil {
+		return nil, err
+	}
+	h, herr := f.host()
+	if herr != nil {
+		return nil, herr
+	}
+	if e := h.WriteFile(p, []byte(text)); e != nil {
+		return nil, f.hostErr(e)
+	}
+	return nil, nil
+}
+
+func fnFSList(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
+	p, err := f.path("fs.list", a[0], false)
+	if err != nil {
+		return nil, err
+	}
+	h, herr := f.host()
+	if herr != nil {
+		return nil, herr
+	}
+	names, e := h.ListDir(p)
+	if e != nil {
+		return nil, f.hostErr(e)
+	}
+	sort.Strings(names)
+	out := make([]any, len(names))
+	for i, s := range names {
+		out[i] = s
+	}
+	return out, nil
+}
+
+func fnFSExists(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
+	p, err := f.path("fs.exists", a[0], false)
+	if err != nil {
+		return nil, err
+	}
+	h, herr := f.host()
+	if herr != nil {
+		return nil, herr
+	}
+	return h.Exists(p), nil
+}
+
+// ---- store ----
+
+func (f *frame) store(fn string, key any) (host.Store, string, *errs.Error) {
+	if !f.perms.Store {
+		return nil, "", f.denied("use the store", "allow store")
+	}
+	h, err := f.host()
+	if err != nil {
+		return nil, "", err
+	}
+	k := ""
+	if key != nil {
+		if k, err = strArg(fn, "the key", key); err != nil {
+			return nil, "", err
+		}
+	}
+	return h.Store(), k, nil
+}
+
+func fnStoreGet(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
+	st, k, err := f.store("store.get", a[0])
+	if err != nil {
+		return nil, err
+	}
+	v, ok, e := st.Get(k)
+	if e != nil {
+		return nil, f.hostErr(e)
+	}
+	if !ok && len(a) == 2 {
+		return a[1], nil
+	}
+	return v, nil
+}
+
+func fnStoreSet(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
+	st, k, err := f.store("store.set", a[0])
+	if err != nil {
+		return nil, err
+	}
+	if e := st.Set(k, a[1]); e != nil {
+		return nil, f.hostErr(e)
+	}
+	return nil, nil
+}
+
+func fnStoreDelete(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
+	st, k, err := f.store("store.delete", a[0])
+	if err != nil {
+		return nil, err
+	}
+	if e := st.Delete(k); e != nil {
+		return nil, f.hostErr(e)
+	}
+	return nil, nil
+}
+
+func fnStoreKeys(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
+	var prefix any
+	if len(a) == 1 {
+		prefix = a[0]
+	}
+	st, p, err := f.store("store.keys", prefix)
+	if err != nil {
+		return nil, err
+	}
+	ks, e := st.Keys(p)
+	if e != nil {
+		return nil, f.hostErr(e)
+	}
+	out := make([]any, len(ks))
+	for i, s := range ks {
+		out[i] = s
+	}
+	return out, nil
+}
+
+// fnStoreUpdate runs the lambda under the store's lock, so two writers never lose an update.
+// The lambda must not call store itself: it would wait for the lock it is already inside.
+func fnStoreUpdate(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
+	st, k, err := f.store("store.update", a[0])
+	if err != nil {
+		return nil, err
+	}
+	fn, err := argFn("update", a[1])
+	if err != nil {
+		return nil, err
+	}
+	var def any
+	if len(a) == 3 {
+		def = a[2]
+	}
+	var result any
+	var inner *errs.Error
+	e := st.Update(k, func(old any, ok bool) (any, error) {
+		if !ok {
+			old = def
+		}
+		nv, ierr := f.callFunc(fn, []any{old}, nil)
+		if ierr != nil {
+			inner = ierr
+			return nil, ierr
+		}
+		result = nv
+		return nv, nil
+	})
+	if inner != nil {
+		return nil, inner
+	}
+	if e != nil {
+		return nil, f.hostErr(e)
+	}
+	return result, nil
+}

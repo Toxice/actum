@@ -1,0 +1,57 @@
+package host
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/toxice/actum/internal/errs"
+)
+
+// Real is the host that touches the machine.
+type Real struct {
+	dataDir string
+	dotenv  map[string]string
+	store   *fileStore
+}
+
+// NewReal makes the real host. dataDir holds store.json; dotenv holds the values of the .env file.
+func NewReal(dataDir string, dotenv map[string]string) Host {
+	return &Real{dataDir: dataDir, dotenv: dotenv, store: &fileStore{dir: dataDir}}
+}
+
+func (r *Real) Store() Store   { return r.store }
+func (r *Real) Now() time.Time { return time.Now() }
+
+func (r *Real) UUID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic("no random numbers available: " + err.Error()) // guard() turns this into internal_error
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+// Getenv reads the process environment first, then .env.
+func (r *Real) Getenv(name string) (string, bool) {
+	if v, ok := os.LookupEnv(name); ok {
+		return v, true
+	}
+	v, ok := r.dotenv[name]
+	return v, ok
+}
+
+func (r *Real) LLM(context.Context, LLMRequest) (string, error) {
+	return "", errs.New("internal_error", "llm is not available in this build yet", "llm arrives in a later build")
+}
+
+func (r *Real) MCP(context.Context, string, string, any) (any, error) {
+	return nil, errs.New("internal_error", "mcp is not available in this build yet", "mcp arrives in a later build")
+}
+
+func tooLarge(what string) *errs.Error {
+	return errs.New("too_large", what+" is larger than 10 MB", "ask for less data (a page, a range, a filter) so it fits in 10 MB")
+}

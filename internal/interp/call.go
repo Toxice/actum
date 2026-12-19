@@ -32,8 +32,8 @@ type builtin struct {
 var (
 	globals = map[string]builtin{}
 	modules = map[string]map[string]builtin{}
-	// hostModules need the Host layer, which Task 6 adds.
-	hostModules = map[string]bool{"http": true, "fs": true, "store": true, "llm": true, "run": true}
+	// hostModules need the llm and mcp host calls, which a later build adds.
+	hostModules = map[string]bool{"llm": true}
 )
 
 func init() {
@@ -143,7 +143,7 @@ func (f *frame) evalCall(c *ast.Call, env *value.Env, pre []any) (any, *errs.Err
 }
 
 func hostUnavailable(name string) *errs.Error {
-	return errs.New("internal_error", name+" is not available in this build yet", "use only json, time, env, log, uuid and par for now")
+	return errs.New("internal_error", name+" is not available in this build yet", "use only the modules that run without llm or mcp for now")
 }
 
 func (f *frame) callBuiltin(name string, b builtin, args []any, named []namedVal) (any, *errs.Error) {
@@ -157,7 +157,8 @@ func (f *frame) callBuiltin(name string, b builtin, args []any, named []namedVal
 		}
 		n[nv.name] = nv.v
 	}
-	return b.fn(f, args, n)
+	v, err := b.fn(f, args, n)
+	return v, f.rt.scrub(err) // an error from a module may quote a response that echoes a secret
 }
 
 func arity(min, max int) string {
@@ -246,7 +247,11 @@ func fnEnv(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
 	if f.rt.Prog.Secrets[name] || name == "ANTHROPIC_API_KEY" {
 		return nil, errs.New("secret_leak", "env("+name+") would turn a secret into plain text", "use the secret "+name+" directly, not env(\""+name+"\")")
 	}
-	if v, ok := os.LookupEnv(name); ok {
+	if f.rt.Host != nil {
+		if v, ok := f.rt.Host.Getenv(name); ok {
+			return v, nil
+		}
+	} else if v, ok := os.LookupEnv(name); ok {
 		return v, nil
 	}
 	if len(a) == 2 {
@@ -276,7 +281,10 @@ func fnLog(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
 	return nil, nil
 }
 
-func fnUUID(*frame, []any, map[string]any) (any, *errs.Error) {
+func fnUUID(f *frame, _ []any, _ map[string]any) (any, *errs.Error) {
+	if f.rt.Host != nil {
+		return f.rt.Host.UUID(), nil
+	}
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return nil, errs.New("internal_error", "no random numbers available: "+err.Error(), "try again")
@@ -364,52 +372,7 @@ func fnJSONParse(_ *frame, a []any, _ map[string]any) (any, *errs.Error) {
 	return v, nil
 }
 
-// decodeJSON reads one value and keeps object keys in order. Whole numbers become int, others float.
-func decodeJSON(dec *json.Decoder, depth int) (any, error) {
-	if depth > value.MaxDepth {
-		return nil, fmt.Errorf("nested more than %d levels deep", value.MaxDepth)
-	}
-	tok, err := dec.Token()
-	if err != nil {
-		return nil, err
-	}
-	switch t := tok.(type) {
-	case json.Delim:
-		if t == '{' {
-			o := value.NewObject()
-			for dec.More() {
-				kt, err := dec.Token()
-				if err != nil {
-					return nil, err
-				}
-				v, err := decodeJSON(dec, depth+1)
-				if err != nil {
-					return nil, err
-				}
-				o.Set(kt.(string), v)
-			}
-			_, err := dec.Token()
-			return o, err
-		}
-		list := []any{}
-		for dec.More() {
-			v, err := decodeJSON(dec, depth+1)
-			if err != nil {
-				return nil, err
-			}
-			list = append(list, v)
-		}
-		_, err := dec.Token()
-		return list, err
-	case json.Number:
-		if i, err := t.Int64(); err == nil {
-			return i, nil
-		}
-		x, err := t.Float64()
-		return x, err
-	}
-	return tok, nil // string, bool, nil
-}
+func decodeJSON(dec *json.Decoder, depth int) (any, error) { return value.DecodeJSON(dec, depth) }
 
 func fnJSONStringify(_ *frame, a []any, n map[string]any) (any, *errs.Error) {
 	b, err := value.Marshal(a[0])
@@ -433,8 +396,11 @@ func fnJSONStringify(_ *frame, a []any, n map[string]any) (any, *errs.Error) {
 
 // ---- time: values are ISO-8601 (RFC 3339) strings in UTC ----
 
-func fnTimeNow(*frame, []any, map[string]any) (any, *errs.Error) {
-	return time.Now().UTC().Format(time.RFC3339), nil // Task 6 reads the clock from the Host when one is set
+func fnTimeNow(f *frame, _ []any, _ map[string]any) (any, *errs.Error) {
+	if f.rt.Host != nil {
+		return f.rt.Host.Now().UTC().Format(time.RFC3339), nil
+	}
+	return time.Now().UTC().Format(time.RFC3339), nil
 }
 
 var timeForms = []string{time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02 15:04:05", "2006-01-02"}
