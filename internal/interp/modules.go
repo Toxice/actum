@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -300,11 +301,36 @@ func (f *frame) doHTTP(method string, urlv any, body []any, n map[string]any, ra
 	if err != nil {
 		return nil, err
 	}
+	kind := httpRead
+	switch method {
+	case "POST", "PUT", "PATCH", "DELETE":
+		kind = httpWrite
+		if f.action != nil && f.action.RetrySafe && !hasHeader(headers, "Idempotency-Key") {
+			headers["Idempotency-Key"] = h.UUID() // once per logical call, so every retry reuses it
+		}
+	}
+	var out any
+	rerr := f.retry(kind, func(int) error { // one attempt is the whole redirect chain
+		v, e, after := f.httpAttempt(h, method, u, headers, secretHdr, b, raw)
+		out = v
+		if e != nil && after > 0 {
+			return &afterErr{e, after}
+		}
+		if e != nil {
+			return e
+		}
+		return nil
+	})
+	return out, rerr
+}
+
+// httpAttempt sends the request and follows its redirects. It returns how long the server asked us to wait, if it did.
+func (f *frame) httpAttempt(h host.Host, method string, u *url.URL, headers map[string]string, secretHdr []string, b []byte, raw bool) (any, *errs.Error, time.Duration) {
 	var resp *host.HTTPResponse
 	for hop := 0; ; hop++ {
 		r, e := h.HTTP(f.ctx, host.HTTPRequest{Method: method, URL: u.String(), Headers: headers, Body: b})
 		if e != nil {
-			return nil, f.hostErr(e)
+			return nil, f.hostErr(e), 0
 		}
 		resp = r
 		loc := r.Headers["location"]
@@ -312,14 +338,14 @@ func (f *frame) doHTTP(method string, urlv any, body []any, n map[string]any, ra
 			break
 		}
 		if hop == maxRedirect {
-			return nil, errs.New("http_error", fmt.Sprintf("%s %s was redirected more than %d times", method, u.Hostname(), maxRedirect), "check the URL; it may redirect in a loop")
+			return nil, errs.New("http_error", fmt.Sprintf("%s %s was redirected more than %d times", method, u.Hostname(), maxRedirect), "check the URL; it may redirect in a loop"), 0
 		}
 		next, perr := u.Parse(loc)
 		if perr != nil || (next.Scheme != "http" && next.Scheme != "https") {
 			break
 		}
 		if !f.perms.Host(next.Hostname()) { // a redirect may not leave the allowed hosts
-			return nil, f.denied("follow a redirect to "+next.Hostname(), `allow net "`+next.Hostname()+`"`)
+			return nil, f.denied("follow a redirect to "+next.Hostname(), `allow net "`+next.Hostname()+`"`), 0
 		}
 		if next.Hostname() != u.Hostname() || (u.Scheme == "https" && next.Scheme == "http") {
 			headers = copyWithout(headers, secretHdr...)
@@ -331,15 +357,30 @@ func (f *frame) doHTTP(method string, urlv any, body []any, n map[string]any, ra
 		u = next
 	}
 	if raw {
-		return httpRecord(resp)
+		v, e := httpRecord(resp)
+		return v, e, 0
 	}
 	if resp.Status < 200 || resp.Status > 299 {
 		e := errs.New("http_error", fmt.Sprintf("%s %s returned %d: %s", method, u.Hostname(), resp.Status, snippet(resp.Body, snippetMax)), httpFix(resp.Status))
 		e.Status = resp.Status
 		e.Retryable = resp.Status == 408 || resp.Status == 425 || resp.Status == 429 || resp.Status >= 500
-		return nil, e
+		var after time.Duration
+		if s, err := strconv.Atoi(strings.TrimSpace(resp.Headers["retry-after"])); err == nil && s > 0 {
+			after = time.Duration(s) * time.Second
+		}
+		return nil, e, after
 	}
-	return parseBody(resp)
+	v, e := parseBody(resp)
+	return v, e, 0
+}
+
+func hasHeader(m map[string]string, name string) bool {
+	for k := range m {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func copyWithout(m map[string]string, keys ...string) map[string]string {
@@ -463,14 +504,21 @@ func fnRun(f *frame, a []any, n map[string]any) (any, *errs.Error) {
 	if herr != nil {
 		return nil, herr
 	}
-	cctx, cancel := context.WithTimeout(f.ctx, limit)
-	defer cancel()
-	res, e := h.Run(cctx, req)
-	if e != nil {
-		if errors.Is(e, context.DeadlineExceeded) && f.ctx.Err() == nil { // this call's own limit, not the action's
-			return nil, errs.New("timeout", "run "+filepath.Base(cmd)+" ran out of time (limit "+value.FormatDuration(limit)+")", "raise the limit with timeout: 2m, or make the work smaller")
+	var res *host.RunResult
+	if rerr := f.retry(runCall, func(int) error {
+		cctx, cancel := context.WithTimeout(f.ctx, limit)
+		defer cancel()
+		r, e := h.Run(cctx, req)
+		if e != nil {
+			if errors.Is(e, context.DeadlineExceeded) && f.ctx.Err() == nil { // this call's own limit, not the action's
+				return errs.New("timeout", "run "+filepath.Base(cmd)+" ran out of time (limit "+value.FormatDuration(limit)+")", "raise the limit with timeout: 2m, or make the work smaller")
+			}
+			return f.hostErr(e)
 		}
-		return nil, f.hostErr(e)
+		res = r
+		return nil
+	}); rerr != nil {
+		return nil, rerr
 	}
 	if res.Code != 0 {
 		tail := res.Err

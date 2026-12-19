@@ -37,6 +37,9 @@ type Runtime struct {
 	Secrets map[string]string // secret name -> value
 	Log     io.Writer         // stderr by default; log() writes here, never to stdout
 
+	retrySleep  func(time.Duration) // tests replace these two; nil means real sleeping and math/rand
+	retryJitter func() float64
+
 	logMu    sync.Mutex
 	scrubMu  sync.Mutex
 	extra    []string // derived forms of secrets (e.g. base64 of basic auth) that scrubText also hides
