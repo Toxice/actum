@@ -18,10 +18,10 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
 
 ### Current state
 - **Task 4 (types and program loader) has not started.** Its brief is already written: `.superpowers/sdd/2026-12-19-actum-v1/task-4-brief.md`.
-- **Untracked `internal/guide/` folder.** A side-chat Opus agent was writing `internal/guide/guide.md` (the agent guide, 1,500 words at most) and `evals/tasks.md` from the spec. Neither is committed.
+- **Untracked `internal/guide/guide.md` and `evals/tasks.md`.** A side-chat Opus agent wrote both, and they are finished: the guide is exactly 1,500 words and there are 5 eval tasks. Neither is committed.
   - Do not let a builder commit them, and do not dispatch new agents to write them.
   - Review and commit them in Task 15 (guide) and Task 16 (eval tasks).
-  - Check that both files are complete before relying on them.
+  - The four spec gaps that agent found are now settled in the spec (commit ea61894). One of them is work for Task 9: the checker must allow a secret in a map written directly as the `headers:` argument.
 
 ### Rulings and deferred minor findings
 - All of them are in the ledger: `.superpowers/sdd/2026-12-19-actum-v1/progress.md`. Read it before dispatching anything.
