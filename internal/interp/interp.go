@@ -3,10 +3,13 @@ package interp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -70,11 +73,31 @@ func (rt *Runtime) scrub(e *errs.Error) *errs.Error {
 	if e == nil || len(rt.Secrets) == 0 {
 		return e
 	}
-	vals := make([]string, 0, len(rt.Secrets))
+	c := *e
+	c.Message, c.Fix, c.Where = rt.scrubText(c.Message), rt.scrubText(c.Fix), rt.scrubText(c.Where)
+	return &c
+}
+
+// scrubText hides every secret value in s, longest first so "abcdef" is not left as "***def".
+// It also hides the JSON-escaped and Go-quoted spellings, which differ for a secret holding " \ < > & or control characters.
+func (rt *Runtime) scrubText(s string) string {
+	var vals []string
 	for _, v := range rt.Secrets {
-		vals = append(vals, v)
+		if v != "" {
+			vals = append(vals, v)
+		}
 	}
-	return errs.Scrub(e, vals)
+	sort.Slice(vals, func(i, j int) bool {
+		return len(vals[i]) > len(vals[j]) || len(vals[i]) == len(vals[j]) && vals[i] < vals[j]
+	})
+	for _, v := range vals {
+		jb, _ := json.Marshal(v)
+		q := strconv.Quote(v)
+		for _, form := range []string{string(jb[1 : len(jb)-1]), q[1 : len(q)-1], v} {
+			s = strings.ReplaceAll(s, form, "***")
+		}
+	}
+	return s
 }
 
 // init evaluates the module constants once, in file order (dependencies first).
@@ -185,7 +208,8 @@ func (f *frame) bindObject(kind, name string, params []ast.Param, args *value.Ob
 	for i, p := range params {
 		names[i] = p.Name
 	}
-	for _, k := range args.Keys {
+	argKeys, _ := args.Entries()
+	for _, k := range argKeys {
 		if !contains(names, k) {
 			e := unknown("param", k, names)
 			e.Message = kind + " " + name + " has no param " + k

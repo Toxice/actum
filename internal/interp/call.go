@@ -243,6 +243,9 @@ func fnEnv(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
 	if !ok {
 		return nil, errs.New("type_error", "env needs the variable name as a str, got "+typeOf(a[0]), `write env("NAME", default)`)
 	}
+	if f.rt.Prog.Secrets[name] || name == "ANTHROPIC_API_KEY" {
+		return nil, errs.New("secret_leak", "env("+name+") would turn a secret into plain text", "use the secret "+name+" directly, not env(\""+name+"\")")
+	}
 	if v, ok := os.LookupEnv(name); ok {
 		return v, nil
 	}
@@ -266,12 +269,7 @@ func fnLog(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
 	if err != nil {
 		return nil, errs.New("type_error", "log fields cannot be turned into JSON: "+err.Error(), "log plain values only")
 	}
-	s := string(b)
-	for _, sec := range f.rt.Secrets {
-		if sec != "" {
-			s = strings.ReplaceAll(s, sec, "***")
-		}
-	}
+	s := f.rt.scrubText(string(b))
 	f.rt.logMu.Lock()
 	defer f.rt.logMu.Unlock()
 	fmt.Fprintln(f.rt.Log, s)
@@ -356,7 +354,7 @@ func fnJSONParse(_ *frame, a []any, _ map[string]any) (any, *errs.Error) {
 	bad := func(err error) *errs.Error {
 		return errs.New("validation_error", "invalid JSON: "+err.Error(), "check the text is complete JSON, for example by looking at its first characters")
 	}
-	v, err := decodeJSON(dec)
+	v, err := decodeJSON(dec, 0)
 	if err != nil {
 		return nil, bad(err)
 	}
@@ -367,7 +365,10 @@ func fnJSONParse(_ *frame, a []any, _ map[string]any) (any, *errs.Error) {
 }
 
 // decodeJSON reads one value and keeps object keys in order. Whole numbers become int, others float.
-func decodeJSON(dec *json.Decoder) (any, error) {
+func decodeJSON(dec *json.Decoder, depth int) (any, error) {
+	if depth > value.MaxDepth {
+		return nil, fmt.Errorf("nested more than %d levels deep", value.MaxDepth)
+	}
 	tok, err := dec.Token()
 	if err != nil {
 		return nil, err
@@ -381,7 +382,7 @@ func decodeJSON(dec *json.Decoder) (any, error) {
 				if err != nil {
 					return nil, err
 				}
-				v, err := decodeJSON(dec)
+				v, err := decodeJSON(dec, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -392,7 +393,7 @@ func decodeJSON(dec *json.Decoder) (any, error) {
 		}
 		list := []any{}
 		for dec.More() {
-			v, err := decodeJSON(dec)
+			v, err := decodeJSON(dec, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -448,7 +449,7 @@ func parseTime(v any, fn string) (time.Time, *errs.Error) {
 			return t.UTC(), nil
 		}
 	}
-	return time.Time{}, errs.New("validation_error", fmt.Sprintf("cannot read %q as a time", s), "use ISO-8601 such as 2026-12-19T10:00:00Z or 2026-12-19")
+	return time.Time{}, errs.New("validation_error", `cannot read "`+s+`" as a time`, "use ISO-8601 such as 2026-12-19T10:00:00Z or 2026-12-19")
 }
 
 var layoutTokens = strings.NewReplacer("YYYY", "2006", "MM", "01", "DD", "02", "HH", "15", "mm", "04", "ss", "05")

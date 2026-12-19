@@ -221,11 +221,11 @@ action caller() -> any "d" {
 action wrong() -> any "d" { return greet(1) }
 action missing() -> any "d" { return greet() }
 action extra() -> any "d" { return greet("a", nope: 1) }
-action inner() -> int "d" timeout 20ms { while true { } }
+action inner() -> int "d" timeout 20ms { while true { let x = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((y) => y * 2) } }
 action outer() -> any "d" {
   try { return inner() } catch e { return "caught " + e.code }
 }
-action spin() -> int "d" timeout 50ms { while true { } }
+action spin() -> int "d" timeout 50ms { while true { let x = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((y) => y * 2) } }
 action slowouter() -> int "d" timeout 50ms { return inner() }
 `
 	o := value.NewObject()
@@ -236,10 +236,13 @@ action slowouter() -> int "d" timeout 50ms { return inner() }
 	if got, err := call(t, src, "caller", nil); err != nil || got != `["ax2","bx3","cx2"]` {
 		t.Errorf("caller: %s %v", got, err)
 	}
-	for name, code := range map[string]string{"wrong": "validation_error", "missing": "validation_error", "extra": "unknown_name", "spin": "timeout", "outer": "timeout", "slowouter": "timeout"} {
+	for name, code := range map[string]string{"wrong": "validation_error", "missing": "validation_error", "extra": "unknown_name", "spin": "timeout", "slowouter": "timeout"} {
 		if _, err := call(t, src, name, nil); err == nil || err.Code != code {
 			t.Errorf("%s: want %s got %v", name, code, err)
 		}
+	}
+	if got, err := call(t, src, "outer", nil); err != nil || got != `"caught timeout"` {
+		t.Errorf("a nested action's timeout must be catchable: %s %v", got, err)
 	}
 	bad := value.NewObject()
 	bad.Set("name", 5)

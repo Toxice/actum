@@ -53,8 +53,9 @@ func Validate(t Type, v any, path string) (any, *errs.Error) {
 			return nil, mismatch(t, v, path, "")
 		}
 		out := value.NewObject()
-		for _, k := range o.Keys {
-			c, err := Validate(t.Elem, o.M[k], path+"."+k)
+		ks, vs := o.Entries()
+		for i, k := range ks {
+			c, err := Validate(t.Elem, vs[i], path+"."+k)
 			if err != nil {
 				return nil, err
 			}
@@ -75,14 +76,15 @@ func validateRecord(t *Record, v any, path string) (any, *errs.Error) {
 	declared := map[string]Field{}
 	for _, f := range t.Fields {
 		declared[f.Name] = f
-		if _, has := o.M[f.Name]; !has && !f.Optional {
+		if _, has := o.Get(f.Name); !has && !f.Optional {
 			return nil, errs.New("validation_error", fmt.Sprintf("%s: missing field %q (%s)", path, f.Name, f.T),
 				fmt.Sprintf("add %q, or declare it optional in the type as %s: %s?", f.Name, f.Name, f.T))
 		}
 	}
 	out := value.NewObject()
-	for _, k := range o.Keys {
-		x := o.M[k]
+	ks, vs := o.Entries()
+	for i, k := range ks {
+		x := vs[i]
 		if f, ok := declared[k]; ok && !(f.Optional && x == nil) {
 			c, err := Validate(f.T, x, path+"."+k)
 			if err != nil {

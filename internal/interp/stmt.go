@@ -1,8 +1,10 @@
 package interp
 
 import (
+	"context"
 	"fmt"
 	"regexp"
+	"sync/atomic"
 
 	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
@@ -95,7 +97,7 @@ func (f *frame) exec1(s ast.Stmt, env *value.Env) (flow, *errs.Error) {
 		return flow{}, f.fail(n, env)
 	case *ast.Try:
 		fl, err := f.execBlock(n.Body, env)
-		if err == nil || err.Code == "timeout" || err.Code == "loop_limit" {
+		if err == nil || f.uncatchable(err) {
 			return fl, err
 		}
 		cenv := value.NewEnv(env)
@@ -153,11 +155,12 @@ func (f *frame) forLoop(n *ast.For, env *value.Env) (flow, *errs.Error) {
 			}
 		}
 	case *value.Object:
-		for _, k := range append([]string(nil), x.Keys...) {
+		ks, vs := x.Entries()
+		for i, k := range ks {
 			var fl flow
 			var err *errs.Error
 			if n.Key != "" {
-				fl, err = body(k, x.M[k])
+				fl, err = body(k, vs[i])
 			} else {
 				fl, err = body(nil, k) // one name over a record walks the keys
 			}
@@ -289,4 +292,16 @@ func errObject(e *errs.Error) *value.Object {
 		o.Set("status", int64(e.Status))
 	}
 	return o
+}
+
+// uncatchable is true for the current action's own deadline and own loop limit (spec 5.16). A nested
+// action's timeout, or a call-level timeout, ends in that call and may be caught by the caller.
+func (f *frame) uncatchable(e *errs.Error) bool {
+	switch e.Code {
+	case "timeout":
+		return f.ctx.Err() == context.DeadlineExceeded
+	case "loop_limit":
+		return atomic.LoadInt64(f.loops) > loopLimit
+	}
+	return false
 }
