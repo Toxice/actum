@@ -17,11 +17,16 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
 | 3 | Parser: declarations, action headers, tests and mocks | 16b6b45, c12a475 |
 | 4 | Types, runtime values, program loader (`use`) | 9e16736, 1824d94 |
 | 5 | Interpreter core (pure code, par, try/catch, scrubbing) | 4da4d5d, 9f3dd63 |
+| 6 | Host, permissions, I/O modules (http, run, fs, store, secrets): **built, NOT yet reviewed** | 4eebda2 |
 
 ### Current state
-- **Task 6 (host, permissions, I/O modules) was dispatched to a Sonnet builder in the old session** (base 9f3dd63, brief `task-6-brief.md`, report `task-6-report.md`).
-  - If `git log` shows a commit after 9f3dd63 and the report exists, review it with Opus (`reviewer-rules.md`).
-  - Otherwise re-dispatch Task 6 from its brief.
+- **Task 6 is built (commit 4eebda2, base 9f3dd63) but not reviewed yet.** The next step is the Opus task review: `reviewer-rules.md`, brief `task-6-brief.md`, report `task-6-report.md`, diff 9f3dd63..4eebda2. Then the fix loop, then Task 7. The builder's concerns, for the reviewer to judge:
+  - **Redirects:** interp follows up to 5 hops, checks `allow net` on each one, and drops the Authorization header when the host changes.
+  - **Path checks:** symlinks are not resolved, and `run`'s `cwd:` is not permission-checked.
+  - **Store:** a `store.update` lambda that calls `store.*` waits on its own lock for 5 s, then fails.
+  - **Secrets in results:** a secret echoed back in a successful HTTP body is not scrubbed, so the serve layer has to do it (Task 12).
+  - **Missing evidence:** failing-test (RED) output was captured only for perms.
+  - **Extra changes:** decodeJSON moved to value.DecodeJSON, value.Object gained a Kind field, and every builtin error is now scrubbed.
 - Task 4 rulings to carry forward:
   - paths in Actum code are written with `/`
   - a file pulled in by `use` may hold only declarations; its top-level `let`s become constants, and anything else is a `use_script` error
@@ -51,4 +56,4 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
 - Stop at the usage limit the user gives for the session, and update this file before reaching it.
 
 ## Next session: start here
-Prompt: "Continue Actum. Read actum/HANDOFF.md and the ledger at actum/.superpowers/sdd/2026-12-19-actum-v1/progress.md. Resume superpowers:subagent-driven-development on docs/superpowers/plans/2026-12-19-actum-v1.md from Task 6 (see Current state). internal/guide/guide.md and evals/tasks.md are finished but uncommitted: leave them for Tasks 15 and 16. Ask me for today's usage limit, check usage between tasks, and update HANDOFF.md before reaching it."
+Prompt: "Continue Actum. Read actum/HANDOFF.md and the ledger at actum/.superpowers/sdd/2026-12-19-actum-v1/progress.md. Resume superpowers:subagent-driven-development on docs/superpowers/plans/2026-12-19-actum-v1.md with the Task 6 review (see Current state). internal/guide/guide.md and evals/tasks.md are finished but uncommitted: leave them for Tasks 15 and 16. Ask me for today's usage limit, check usage between tasks, and update HANDOFF.md before reaching it."
