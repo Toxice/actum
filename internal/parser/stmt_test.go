@@ -192,6 +192,22 @@ func TestStatementErrors(t *testing.T) {
 	}
 }
 
+func TestElseCatchOnNewLine(t *testing.T) {
+	for _, tc := range []struct{ src, word string }{
+		{"if a {\n}\nelse {\n}", "else"},
+		{"try {\n}\ncatch e {\n}", "catch"},
+	} {
+		_, err := ParseBlockBody("t.act", tc.src)
+		if err == nil || err.Code != "parse_error" {
+			t.Fatalf("%q: want parse_error, got %v", tc.src, err)
+		}
+		want := "put '" + tc.word + "' on the same line as the closing }"
+		if !strings.Contains(err.Fix, want) || err.Where != "t.act:3:1" {
+			t.Errorf("%q: fix %q where %q, want fix containing %q", tc.src, err.Fix, err.Where, want)
+		}
+	}
+}
+
 // Every prefix of a program must give a clean result or a parse error, never a crash.
 func TestTruncatedInputNeverPanics(t *testing.T) {
 	src := "let x = {a: [1, 2], \"b\": f(\"s {y.z}\", k: 5s)}\nif x?.a > 1 and not y {\n  for i, v in xs |> g(1) {\n    return (q) => q as list<Row>\n  }\n} else { fail(\"c\", \"\"\"m\n{x}\"\"\") }\ntry { z = 1 } catch e { expect e.code == \"x\" }\n"
