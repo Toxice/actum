@@ -191,7 +191,7 @@ func strToInt(_ *frame, r any, _ []any) (any, *errs.Error) {
 	s := strings.TrimSpace(r.(string))
 	n, err := strconv.ParseInt(s, 10, 64)
 	if err != nil {
-		return nil, errs.New("validation_error", fmt.Sprintf("cannot read %q as an int", s), "check the text with a try/catch, or clean it first with .trim() or .replace()")
+		return nil, errs.New("validation_error", `cannot read "`+s+`" as an int`, "check the text with a try/catch, or clean it first with .trim() or .replace()")
 	}
 	return n, nil
 }
@@ -200,7 +200,7 @@ func strToFloat(_ *frame, r any, _ []any) (any, *errs.Error) {
 	s := strings.TrimSpace(r.(string))
 	x, err := strconv.ParseFloat(s, 64)
 	if err != nil {
-		return nil, errs.New("validation_error", fmt.Sprintf("cannot read %q as a float", s), "check the text with a try/catch, or clean it first with .trim() or .replace()")
+		return nil, errs.New("validation_error", `cannot read "`+s+`" as a float`, "check the text with a try/catch, or clean it first with .trim() or .replace()")
 	}
 	return x, nil
 }
@@ -370,7 +370,7 @@ func listJoin(_ *frame, r any, a []any) (any, *errs.Error) {
 
 func listContains(_ *frame, r any, a []any) (any, *errs.Error) {
 	for _, x := range r.([]any) {
-		if deepEqual(x, a[0]) {
+		if deepEqual(x, a[0], 0) {
 			return true, nil
 		}
 	}
@@ -404,7 +404,7 @@ func listUnique(_ *frame, r any, _ []any) (any, *errs.Error) {
 	for _, x := range r.([]any) {
 		dup := false
 		for _, y := range out {
-			if deepEqual(x, y) {
+			if deepEqual(x, y, 0) {
 				dup = true
 				break
 			}
@@ -433,8 +433,9 @@ func listChunk(_ *frame, r any, a []any) (any, *errs.Error) {
 
 func objKeys(_ *frame, r any, _ []any) (any, *errs.Error) {
 	o := r.(*value.Object)
-	out := make([]any, len(o.Keys))
-	for i, k := range o.Keys {
+	ks, _ := o.Entries()
+	out := make([]any, len(ks))
+	for i, k := range ks {
 		out[i] = k
 	}
 	return out, nil
@@ -442,11 +443,8 @@ func objKeys(_ *frame, r any, _ []any) (any, *errs.Error) {
 
 func objValues(_ *frame, r any, _ []any) (any, *errs.Error) {
 	o := r.(*value.Object)
-	out := make([]any, len(o.Keys))
-	for i, k := range o.Keys {
-		out[i] = o.M[k]
-	}
-	return out, nil
+	_, vs := o.Entries()
+	return vs, nil
 }
 
 func objHas(_ *frame, r any, a []any) (any, *errs.Error) {
@@ -479,11 +477,11 @@ func objMerge(_ *frame, r any, a []any) (any, *errs.Error) {
 	}
 	o := r.(*value.Object)
 	out := value.NewObject()
-	for _, k := range o.Keys {
-		out.Set(k, o.M[k])
-	}
-	for _, k := range other.Keys {
-		out.Set(k, other.M[k])
+	for _, o := range []*value.Object{o, other} {
+		ks, vs := o.Entries()
+		for i, k := range ks {
+			out.Set(k, vs[i])
+		}
 	}
 	return out, nil
 }
@@ -495,9 +493,10 @@ func objWithout(_ *frame, r any, a []any) (any, *errs.Error) {
 	}
 	o := r.(*value.Object)
 	out := value.NewObject()
-	for _, k := range o.Keys {
+	ks, vs := o.Entries()
+	for i, k := range ks {
 		if k != drop {
-			out.Set(k, o.M[k])
+			out.Set(k, vs[i])
 		}
 	}
 	return out, nil

@@ -257,9 +257,9 @@ func (f *frame) binary(n *ast.Binary, env *value.Env) (any, *errs.Error) {
 func binop(op string, l, r any) (any, *errs.Error) {
 	switch op {
 	case "==":
-		return deepEqual(l, r), nil
+		return deepEqual(l, r, 0), nil
 	case "!=":
-		return !deepEqual(l, r), nil
+		return !deepEqual(l, r, 0), nil
 	case "<", "<=", ">", ">=":
 		c, err := compare(l, r)
 		if err != nil {
@@ -388,7 +388,10 @@ func cmpOrd[T int64 | float64 | string | time.Duration](a, b T) int {
 }
 
 // deepEqual is the == of Actum: structural, and 1 == 1.0.
-func deepEqual(a, b any) bool {
+func deepEqual(a, b any, depth int) bool {
+	if depth > value.MaxDepth {
+		return false // too deep, or a cycle
+	}
 	switch x := a.(type) {
 	case nil:
 		return b == nil
@@ -411,19 +414,20 @@ func deepEqual(a, b any) bool {
 			return false
 		}
 		for i := range x {
-			if !deepEqual(x[i], y[i]) {
+			if !deepEqual(x[i], y[i], depth+1) {
 				return false
 			}
 		}
 		return true
 	case *value.Object:
 		y, ok := b.(*value.Object)
-		if !ok || len(x.Keys) != len(y.Keys) {
+		if !ok || x.Len() != y.Len() {
 			return false
 		}
-		for _, k := range x.Keys {
-			yv, has := y.M[k]
-			if !has || !deepEqual(x.M[k], yv) {
+		ks, vs := x.Entries()
+		for i, k := range ks {
+			yv, has := y.Get(k)
+			if !has || !deepEqual(vs[i], yv, depth+1) {
 				return false
 			}
 		}
