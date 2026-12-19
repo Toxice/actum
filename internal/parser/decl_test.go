@@ -222,7 +222,22 @@ add_note("a", "b")
 }
 
 func TestParseConstAndFn(t *testing.T) {
-	f := parseOK(t, `let LIMIT = 10
+	// a script (no server line): every top-level let is a statement, even with an UPPER_CASE name
+	if s := parseOK(t, `let LIMIT = 10
+let x = 1
+`); len(s.Consts) != 0 || len(s.Stmts) != 2 {
+		t.Errorf("script: consts %+v stmts %+v", s.Consts, s.Stmts)
+	}
+	// a server file: every top-level let is a constant, in order, even before the server line
+	sv := parseOK(t, `let early = 1
+server n "d"
+let limit = 10
+`)
+	if len(sv.Consts) != 2 || sv.Consts[0].Name != "early" || sv.Consts[1].Name != "limit" || len(sv.Stmts) != 0 {
+		t.Errorf("server: consts %+v stmts %+v", sv.Consts, sv.Stmts)
+	}
+	f := parseOK(t, `server n "d"
+let LIMIT = 10
 fn double(x: int) -> int { return x * 2 }
 fn pair(a: int,
         b: int) -> list<int>
@@ -282,6 +297,14 @@ func TestParseActionHeader(t *testing.T) {
 	// no description is accepted here; the checker reports missing_description
 	if b := parseOK(t, "action b() -> null { return null }").Actions[0]; b.Desc != "" {
 		t.Errorf("desc = %q", b.Desc)
+	}
+	// mcp is a keyword token
+	b := parseOK(t, `action m() -> null "d"
+  allow mcp "github"
+  allow write "./out"
+{ return null }`).Actions[0]
+	if len(b.Allows) != 2 || b.Allows[0].Kind != "mcp" || b.Allows[0].Values[0] != "github" || b.Allows[1].Kind != "write" || b.Allows[1].Values[0] != "./out" {
+		t.Errorf("allows = %+v", b.Allows)
 	}
 	// header on one line, body brace on the same line
 	parseOK(t, `action c() -> int "Same line." allow llm { return 1 }`+"\n")

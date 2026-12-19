@@ -2,7 +2,6 @@ package parser
 
 import (
 	"strconv"
-	"strings"
 
 	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
@@ -18,6 +17,17 @@ func Parse(file string, src []byte) (*ast.File, *errs.Error) {
 	f := &ast.File{Path: file}
 	if err := p.run(func() { p.topLevel(f) }); err != nil {
 		return nil, err
+	}
+	if f.Server != nil { // in a server file every top-level let is a module constant; in a script it is a statement
+		stmts := f.Stmts[:0]
+		for _, s := range f.Stmts {
+			if l, ok := s.(*ast.Let); ok {
+				f.Consts = append(f.Consts, *l)
+			} else {
+				stmts = append(stmts, s)
+			}
+		}
+		f.Stmts = stmts
 	}
 	return f, nil
 }
@@ -62,19 +72,10 @@ func (p *parser) topLevel(f *ast.File) {
 			f.Allows = append(f.Allows, p.allow())
 		default:
 			what = "statement"
-			// A top-level `let` with an UPPER_CASE name is a module constant; any other is a script statement (it may be reassigned).
-			if n := p.peekAt(1); t.Kind == lexer.Let && n.Kind == lexer.Ident && isConstName(n.Text) {
-				f.Consts = append(f.Consts, *p.stmt().(*ast.Let))
-			} else {
-				f.Stmts = append(f.Stmts, p.stmt())
-			}
+			f.Stmts = append(f.Stmts, p.stmt())
 		}
 		p.endOfLine(what)
 	}
-}
-
-func isConstName(s string) bool {
-	return strings.ToUpper(s) == s && s[0] >= 'A' && s[0] <= 'Z'
 }
 
 func (p *parser) endOfLine(what string) {
