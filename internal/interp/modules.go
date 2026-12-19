@@ -197,6 +197,19 @@ func authHeader(v any) (string, *errs.Error) {
 	return "", errs.New("type_error", "auth: needs a secret or basic(USER, PASS), got "+typeOf(v), "declare `secret NAME` and write auth: NAME")
 }
 
+// scrubBasic hides the base64 form of user:pass, which a server may echo, when either part is a secret.
+func (rt *Runtime) scrubBasic(o *value.Object) {
+	u, _ := o.Get("user")
+	p, _ := o.Get("pass")
+	_, us := u.(value.Secret)
+	_, ps := p.(value.Secret)
+	if us || ps {
+		a, _ := revealed("auth", "user", u)
+		b, _ := revealed("auth", "pass", p)
+		rt.addScrub(base64.StdEncoding.EncodeToString([]byte(a + ":" + b)))
+	}
+}
+
 func encodeBody(body []any, headers map[string]string) ([]byte, *errs.Error) {
 	if len(body) == 0 || body[0] == nil {
 		return nil, nil
@@ -240,9 +253,16 @@ func (f *frame) doHTTP(method string, urlv any, body []any, n map[string]any, ra
 		return nil, herr
 	}
 	headers := map[string]string{}
+	secretHdr := []string{"Authorization"} // headers that must not follow a redirect to another host
 	if v, ok := n["headers"]; ok {
 		if headers, err = stringMap("http", "headers", v); err != nil {
 			return nil, err
+		}
+		ks, vs := v.(*value.Object).Entries() // stringMap accepted v, so it is a record
+		for i, k := range ks {
+			if _, isSecret := vs[i].(value.Secret); isSecret {
+				secretHdr = append(secretHdr, k)
+			}
 		}
 	}
 	if v, ok := n["auth"]; ok {
@@ -251,6 +271,9 @@ func (f *frame) doHTTP(method string, urlv any, body []any, n map[string]any, ra
 			return nil, err
 		}
 		headers["Authorization"] = a
+		if o, isObj := v.(*value.Object); isObj && o.Kind == "basic" {
+			f.rt.scrubBasic(o)
+		}
 	}
 	if v, ok := n["query"]; ok {
 		o, isObj := v.(*value.Object)
@@ -260,6 +283,9 @@ func (f *frame) doHTTP(method string, urlv any, body []any, n map[string]any, ra
 		q := u.Query()
 		ks, vs := o.Entries()
 		for i, k := range ks {
+			if _, isSecret := vs[i].(value.Secret); isSecret {
+				return nil, errs.New("secret_leak", "query."+k+" would put a secret into the URL", "send it in headers: or auth:")
+			}
 			if vs[i] != nil {
 				s, err := revealed("http", "query."+k, vs[i])
 				if err != nil {
@@ -295,8 +321,8 @@ func (f *frame) doHTTP(method string, urlv any, body []any, n map[string]any, ra
 		if !f.perms.Host(next.Hostname()) { // a redirect may not leave the allowed hosts
 			return nil, f.denied("follow a redirect to "+next.Hostname(), `allow net "`+next.Hostname()+`"`)
 		}
-		if next.Hostname() != u.Hostname() {
-			headers = copyWithout(headers, "Authorization")
+		if next.Hostname() != u.Hostname() || (u.Scheme == "https" && next.Scheme == "http") {
+			headers = copyWithout(headers, secretHdr...)
 		}
 		if r.Status != 307 && r.Status != 308 && method != "GET" && method != "HEAD" {
 			method, b = "GET", nil
@@ -316,10 +342,14 @@ func (f *frame) doHTTP(method string, urlv any, body []any, n map[string]any, ra
 	return parseBody(resp)
 }
 
-func copyWithout(m map[string]string, key string) map[string]string {
+func copyWithout(m map[string]string, keys ...string) map[string]string {
 	out := make(map[string]string, len(m))
 	for k, v := range m {
-		if !strings.EqualFold(k, key) {
+		drop := false
+		for _, key := range keys {
+			drop = drop || strings.EqualFold(k, key)
+		}
+		if !drop {
 			out[k] = v
 		}
 	}
@@ -383,7 +413,11 @@ func fnRun(f *frame, a []any, n map[string]any) (any, *errs.Error) {
 	}
 	if !f.perms.Cmd(cmd) {
 		name := filepath.Base(strings.ReplaceAll(cmd, `\`, "/"))
-		return nil, f.denied("run "+name, `allow run "`+strings.TrimSuffix(name, filepath.Ext(name))+`"`)
+		clause := strings.TrimSuffix(name, filepath.Ext(name))
+		if strings.ContainsAny(cmd, `/\`) { // a program given by path needs that path in the allow
+			clause = filepath.ToSlash(cmd)
+		}
+		return nil, f.denied("run "+name, `allow run "`+clause+`"`)
 	}
 	req := host.RunRequest{Cmd: cmd}
 	if len(a) == 2 {
@@ -453,12 +487,12 @@ func fnRun(f *frame, a []any, n map[string]any) (any, *errs.Error) {
 	return o, nil
 }
 
-func runJSON(o *value.Object) (any, *errs.Error) {
+func (f *frame) runJSON(o *value.Object) (any, *errs.Error) {
 	out, _ := o.Get("out")
 	s, _ := out.(string)
 	v, err := value.Unmarshal([]byte(s))
 	if err != nil {
-		return nil, errs.New("validation_error", "the program's output is not JSON: "+err.Error()+" (starts: "+snippet([]byte(s), 80)+")", "check that the program prints JSON only, or read .out as text")
+		return nil, f.rt.scrub(errs.New("validation_error", "the program's output is not JSON: "+err.Error()+" (starts: "+snippet([]byte(s), 80)+")", "check that the program prints JSON only, or read .out as text"))
 	}
 	return v, nil
 }
@@ -550,9 +584,14 @@ func fnFSExists(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
 
 // ---- store ----
 
+type inStoreUpdate struct{}
+
 func (f *frame) store(fn string, key any) (host.Store, string, *errs.Error) {
 	if !f.perms.Store {
 		return nil, "", f.denied("use the store", "allow store")
+	}
+	if f.ctx.Value(inStoreUpdate{}) != nil {
+		return nil, "", errs.New("validation_error", fn+" cannot run inside a store.update lambda: the store is locked while it runs", "read other keys before store.update, then use them inside the lambda")
 	}
 	h, err := f.host()
 	if err != nil {
@@ -625,7 +664,8 @@ func fnStoreKeys(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
 }
 
 // fnStoreUpdate runs the lambda under the store's lock, so two writers never lose an update.
-// The lambda must not call store itself: it would wait for the lock it is already inside.
+// The lambda must not call store itself (it would wait for the lock it is already inside): the ctx marks it, so
+// a fn or action called from the lambda is caught too.
 func fnStoreUpdate(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
 	st, k, err := f.store("store.update", a[0])
 	if err != nil {
@@ -641,11 +681,13 @@ func fnStoreUpdate(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
 	}
 	var result any
 	var inner *errs.Error
+	g := *f
+	g.ctx = context.WithValue(f.ctx, inStoreUpdate{}, true)
 	e := st.Update(k, func(old any, ok bool) (any, error) {
 		if !ok {
 			old = def
 		}
-		nv, ierr := f.callFunc(fn, []any{old}, nil)
+		nv, ierr := g.callFunc(fn, []any{old}, nil)
 		if ierr != nil {
 			inner = ierr
 			return nil, ierr

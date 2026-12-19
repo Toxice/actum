@@ -38,6 +38,8 @@ type Runtime struct {
 	Log     io.Writer         // stderr by default; log() writes here, never to stdout
 
 	logMu    sync.Mutex
+	scrubMu  sync.Mutex
+	extra    []string // derived forms of secrets (e.g. base64 of basic auth) that scrubText also hides
 	initOnce sync.Once
 	root     *value.Env // module constants, read-only
 	initErr  *errs.Error
@@ -114,6 +116,12 @@ func (rt *Runtime) scrub(e *errs.Error) *errs.Error {
 	return &c
 }
 
+func (rt *Runtime) addScrub(s string) {
+	rt.scrubMu.Lock()
+	rt.extra = append(rt.extra, s)
+	rt.scrubMu.Unlock()
+}
+
 // scrubText hides every secret value in s, longest first so "abcdef" is not left as "***def".
 // It also hides the JSON-escaped and Go-quoted spellings, which differ for a secret holding " \ < > & or control characters.
 func (rt *Runtime) scrubText(s string) string {
@@ -123,6 +131,9 @@ func (rt *Runtime) scrubText(s string) string {
 			vals = append(vals, v)
 		}
 	}
+	rt.scrubMu.Lock()
+	vals = append(vals, rt.extra...)
+	rt.scrubMu.Unlock()
 	sort.Slice(vals, func(i, j int) bool {
 		return len(vals[i]) > len(vals[j]) || len(vals[i]) == len(vals[j]) && vals[i] < vals[j]
 	})

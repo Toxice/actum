@@ -3,6 +3,7 @@ package interp
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -68,6 +69,11 @@ func jsonServer(t *testing.T) *httptest.Server {
 			http.Error(w, "denied, you sent "+r.Header.Get("Authorization"), 401)
 		case "/redir":
 			http.Redirect(w, r, "http://localhost:"+strings.Split(r.Host, ":")[1]+"/text", 302)
+		case "/hdr":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"key":%q,"plain":%q}`, r.Header.Get("X-Api-Key"), r.Header.Get("X-Plain"))
+		case "/redirhdr":
+			http.Redirect(w, r, "http://localhost:"+strings.Split(r.Host, ":")[1]+"/hdr", 302)
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -164,8 +170,12 @@ func TestAuthBasic(t *testing.T) {
 	srv := jsonServer(t)
 	src := "secret PW\n" + act(`allow net "127.0.0.1"`, fmt.Sprintf(`return http.get("%s/auth", auth: basic("bob", PW))`, srv.URL))
 	_, err, _ := runAct(t, src, map[string]string{"PW": "hunter2"})
-	if err == nil || err.Status != 401 || strings.Contains(err.Message, "hunter2") || !strings.Contains(err.Message, "Basic ") {
+	if err == nil || err.Status != 401 || !strings.Contains(err.Message, "Basic ***") {
 		t.Fatalf("err = %+v", err)
+	}
+	b64 := base64.StdEncoding.EncodeToString([]byte("bob:hunter2"))
+	if all := err.Message + err.Fix + err.Where; strings.Contains(all, b64) || strings.Contains(all, "hunter2") {
+		t.Errorf("basic-auth credential leaked: %q", all)
 	}
 }
 
@@ -322,5 +332,115 @@ return [store.get("a", "gone"), n, m, store.get("count"), keys, store.keys(), r,
 	_, err, _ = runAct(t, act("", `return store.get("a")`), nil)
 	if err == nil || err.Code != "permission_denied" || err.Fix != "add: allow store" {
 		t.Errorf("err = %+v", err)
+	}
+}
+
+// fakeHost answers outside calls from the test, and records the HTTP requests it saw.
+type fakeHost struct {
+	host.Host
+	env    map[string]string
+	http   func(host.HTTPRequest) *host.HTTPResponse
+	reqs   []host.HTTPRequest
+	runOut string
+}
+
+func (h *fakeHost) Getenv(n string) (string, bool) { v, ok := h.env[n]; return v, ok }
+func (h *fakeHost) HTTP(_ context.Context, r host.HTTPRequest) (*host.HTTPResponse, error) {
+	h.reqs = append(h.reqs, r)
+	return h.http(r), nil
+}
+func (h *fakeHost) Run(context.Context, host.RunRequest) (*host.RunResult, error) {
+	return &host.RunResult{Out: []byte(h.runOut)}, nil
+}
+
+func runFake(t *testing.T, src string, h *fakeHost) (any, *errs.Error) {
+	t.Helper()
+	p, el := program.Load(writeAct(t, src))
+	if len(el) > 0 {
+		t.Fatal(el[0])
+	}
+	rt := New(p, h)
+	rt.Log = &bytes.Buffer{}
+	return rt.CallAction(context.Background(), "t", nil)
+}
+
+func TestRunCmdNeedsPath(t *testing.T) {
+	// a script that may write ./out must not be able to run what it writes, under a bare-name allow
+	_, err, _ := runAct(t, act("allow run \"python\"\nallow write \"./out\"", `
+fs.write("out/python.bat", "@echo hi")
+return run("out/python.bat")`), nil)
+	if err == nil || err.Code != "permission_denied" || !strings.Contains(err.Fix, `allow run "out/python.bat"`) {
+		t.Fatalf("err = %+v", err)
+	}
+}
+
+func TestStoreInsideUpdate(t *testing.T) {
+	_, err, _ := runAct(t, act("allow store", `return store.update("a", (old) => store.get("b"), 0)`), nil)
+	if err == nil || err.Code != "validation_error" || !strings.Contains(err.Fix, "read other keys before store.update") {
+		t.Fatalf("err = %+v", err)
+	}
+	// also through a fn called from the lambda
+	fn := "fn peek() -> any {\n return store.keys()\n}\n"
+	_, err, _ = runAct(t, fn+act("allow store", `return store.update("a", (old) => peek(), 0)`), nil)
+	if err == nil || err.Code != "validation_error" {
+		t.Fatalf("via fn: err = %+v", err)
+	}
+}
+
+func TestQuerySecretLeak(t *testing.T) {
+	srv := jsonServer(t)
+	src := "secret KEY\n" + act(`allow net "127.0.0.1"`, fmt.Sprintf(`return http.get("%s/echo", query: {k: KEY})`, srv.URL))
+	_, err, _ := runAct(t, src, map[string]string{"KEY": "s3cr3t"})
+	if err == nil || err.Code != "secret_leak" || !strings.Contains(err.Fix, "headers: or auth:") || strings.Contains(err.Message, "s3cr3t") {
+		t.Fatalf("err = %+v", err)
+	}
+}
+
+func TestRedirectDropsSecretHeaders(t *testing.T) {
+	srv := jsonServer(t)
+	allow := `allow net "127.0.0.1", "localhost"`
+	hdrs := `headers: {"X-Api-Key": KEY, "X-Plain": "p"}`
+	get := func(path string) string {
+		out, err, _ := runAct(t, "secret KEY\n"+act(allow, fmt.Sprintf(`return http.get("%s%s", %s)`, srv.URL, path, hdrs)), map[string]string{"KEY": "s3cr3t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := get("/hdr"); got != `{"key":"s3cr3t","plain":"p"}` {
+		t.Fatalf("control: %s", got)
+	}
+	if got := get("/redirhdr"); got != `{"key":"","plain":"p"}` {
+		t.Errorf("secret header followed a cross-host redirect: %s", got)
+	}
+}
+
+func TestRedirectDowngradeDropsSecretHeaders(t *testing.T) {
+	for to, wantKey := range map[string]bool{"http://a.example/y": false, "https://a.example/y": true} {
+		h := &fakeHost{env: map[string]string{"KEY": "s3cr3t"}}
+		h.http = func(r host.HTTPRequest) *host.HTTPResponse {
+			if len(h.reqs) == 1 {
+				return &host.HTTPResponse{Status: 302, Headers: map[string]string{"location": to}}
+			}
+			return &host.HTTPResponse{Status: 200, ContentType: "text/plain", Body: []byte("ok")}
+		}
+		src := "secret KEY\n" + act(`allow net "a.example"`, `return http.get("https://a.example/x", headers: {"X-Api-Key": KEY})`)
+		if _, err := runFake(t, src, h); err != nil || len(h.reqs) != 2 {
+			t.Fatalf("%s: %v, %d requests", to, err, len(h.reqs))
+		}
+		if _, has := h.reqs[1].Headers["X-Api-Key"]; has != wantKey {
+			t.Errorf("redirect to %s: secret header present = %v, want %v", to, has, wantKey)
+		}
+	}
+}
+
+func TestRunJSONErrorScrubbed(t *testing.T) {
+	h := &fakeHost{env: map[string]string{"TOK": "tok-123"}, runOut: "oops tok-123 is not json"}
+	src := "secret TOK\n" + act(`allow run "echo"`, `
+let r = run("echo", env: {X: TOK})
+try { r.json() } catch e { return e.message }`)
+	v, err := runFake(t, src, h)
+	if err != nil || strings.Contains(fmt.Sprint(v), "tok-123") || !strings.Contains(fmt.Sprint(v), "***") {
+		t.Errorf("v=%v err=%v", v, err)
 	}
 }

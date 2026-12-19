@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -104,5 +105,13 @@ func TestDotEnv(t *testing.T) {
 	h := NewReal(t.TempDir(), map[string]string{"ONLY_IN_DOTENV": "v"})
 	if v, ok := h.Getenv("ONLY_IN_DOTENV"); !ok || v != "v" {
 		t.Error("Getenv must fall back to .env")
+	}
+}
+
+func TestDotEnvErrorHasFix(t *testing.T) {
+	_, err := LoadDotEnv(t.TempDir()) // a folder opens but cannot be read
+	var ee *errs.Error
+	if !errors.As(err, &ee) || ee.Fix == "" {
+		t.Errorf("err = %#v, want *errs.Error with a fix", err)
 	}
 }

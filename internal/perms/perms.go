@@ -74,20 +74,27 @@ func (s Set) Host(host string) bool {
 	return false
 }
 
-// Cmd reports whether running this program is allowed; only the base name counts, not the folder.
-// On Windows the extension (.exe .cmd .bat .com) is ignored and case does not matter.
+// Cmd reports whether running this program is allowed. A bare name (no separator) is looked up on PATH and
+// matches a bare allow value; on Windows its extension (.exe .cmd .bat .com) and case are ignored. A command with
+// a path must equal an allow value that is also a path (after Abs), so a script cannot run a file it wrote.
 func (s Set) Cmd(name string) bool {
-	want := progName(name)
+	byPath := strings.ContainsAny(name, `/\`)
 	for _, p := range s.Run {
-		if progName(p) == want {
+		if strings.ContainsAny(p, `/\`) != byPath {
+			continue
+		}
+		if byPath {
+			if rel, err := filepath.Rel(s.Abs(p), s.Abs(name)); err == nil && rel == "." {
+				return true
+			}
+		} else if progName(p) == progName(name) {
 			return true
 		}
 	}
 	return false
 }
 
-func progName(c string) string {
-	b := path.Base(strings.ReplaceAll(c, `\`, "/"))
+func progName(b string) string {
 	if runtime.GOOS == "windows" {
 		b = strings.ToLower(b)
 		switch path.Ext(b) {

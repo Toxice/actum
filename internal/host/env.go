@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"os"
 	"strings"
+
+	"github.com/toxice/actum/internal/errs"
 )
 
 // LoadDotEnv reads KEY=value lines. `#` starts a comment line, `export ` is allowed, values may be quoted.
@@ -15,7 +17,7 @@ func LoadDotEnv(path string) (map[string]string, error) {
 		return out, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, dotEnvErr(path, err)
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
@@ -42,5 +44,12 @@ func LoadDotEnv(path string) (map[string]string, error) {
 		}
 		out[k] = v
 	}
-	return out, sc.Err()
+	if err := sc.Err(); err != nil {
+		return nil, dotEnvErr(path, err)
+	}
+	return out, nil
+}
+
+func dotEnvErr(path string, err error) *errs.Error {
+	return errs.New("internal_error", "cannot read "+path+": "+err.Error(), "check that .env is a readable text file, or delete it")
 }
