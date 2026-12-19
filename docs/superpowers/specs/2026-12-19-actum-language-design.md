@@ -237,7 +237,7 @@ try { } catch e { }  // e is an Error record (5.16)
 - Operators: `+ - * / %`, `== != < <= > >=`, `and or not`, `??` (default when null), `?.` (null-safe field), `[i]` index, `.field`.
 - `+` joins strings and lists. Strings and numbers never mix silently: `"a" + 1` is a type error; use interpolation.
 - Lambdas: `(x) => x.age > 18`, or with a block `(x) => { return x * 2 }`.
-- Pipe: `a |> f(b)` means `f(a, b)`. This is how pipelines read: `rows |> clean() |> summarize()`. **[call]**
+- Pipe: `a |> f(b)` means `f(a, b)`. `|>` binds loosest of all operators, so `x |> f() as T` is an error; write `(x |> f()) as T`. This is how pipelines read: `rows |> clean() |> summarize()`. **[call]**
 - Record shorthand: `{title, body}` means `{title: title, body: body}`.
 
 ### 5.7 Built-in methods (the whole list)
@@ -251,11 +251,11 @@ try { } catch e { }  // e is an Error record (5.16)
 
 | Module | Functions | Needs |
 |---|---|---|
-| `http` | `get put post patch delete (url, body?, headers:, query:, auth:)` | `allow net` |
+| `http` | `get put post patch delete (url, body?, headers:, query:, auth:)`, `request(method, url, ...)` | `allow net` |
 | `run` | `run(cmd, args, stdin:, env:, cwd:, timeout:)` | `allow run` |
 | `llm` | `llm.ask(prompt, as: T?, model:, system:, max_tokens:)` | `allow llm` |
 | `fs` | `fs.read(path) fs.write(path, text) fs.list(dir) fs.exists(path)` | `allow read/write` |
-| `store` | `store.get(key, default) store.set(key, value) store.delete(key) store.keys(prefix)` | `allow store` |
+| `store` | `store.get(key, default) store.set(key, value) store.update(key, f, default) store.delete(key) store.keys(prefix)` | `allow store` |
 | `json` | `json.parse(text) json.stringify(value, pretty: false)` | none |
 | `time` | `time.now() time.format(t, layout) time.parse(text) time.add(t, duration)` (times are ISO-8601 strings) | none |
 | `env` | `env("NAME", default)` for non-secret settings | none |
@@ -299,7 +299,7 @@ A duration literal (`30s`) has type `duration`. It can be passed to `timeout:` a
 
 - `secret NAME` reads `NAME` from the process environment first, then from `.env` next to the entry file. If it is missing, the first use raises `missing_secret`, with a fix that names the variable. `actum check` warns about it up front.
 - A value of type `secret` can only be passed to `auth:`, to `headers:` values, to `env:` of `run`, to `basic()`, or to a **`fn`** param typed `secret`. Actions may **not** have `secret` params, because the param would appear in the MCP schema and ask the model to supply it. **[call]**
-- **Never allowed**, and stopped by the checker as `secret_leak`: interpolating a secret into a string, joining it with `+`, returning it, logging it, storing it, putting it in any record, list or map, or passing it to `llm`.
+- **Never allowed**, and stopped by the checker as `secret_leak`: interpolating a secret into a string, joining it with `+`, returning it, logging it, storing it, putting it in any record, list or map (the one exception: a map literal written directly as the `headers:` argument, e.g. `headers: {"X-Api-Key": KEY}`), or passing it to `llm`.
 - **How far the checker follows a secret [call]:** `secret` is a real type, so the checker follows it through `let` aliases, reassignment and `fn` params typed `secret`. A secret can never become `any`: it can't be assigned to `any`, can't go into a collection, and can't be captured by a lambda. Those three rules make simple type checking enough to catch every leak, with no separate data-flow pass. The leak suite in 8.4 tests exactly these rules.
 - The runtime also scrubs every known secret value from logs, errors and tool results, as a second layer.
 
@@ -387,7 +387,7 @@ Every error, at check time or run time, is one record:
  "retryable": false, "status": 401}
 ```
 
-- Built-in codes: `parse_error type_error unknown_name missing_description permission_denied secret_leak missing_secret validation_error http_error run_failed mcp_error llm_error timeout loop_limit not_found`.
+- Built-in codes: `parse_error type_error unknown_name missing_description permission_denied secret_leak missing_secret validation_error http_error run_failed mcp_error llm_error timeout loop_limit not_found not_mocked null_access index_error too_large internal_error expect_failed`; warnings: `unsafe_retry_hint missing_secret`.
 - `fail(code, message, fix:)` raises a user error, and its `code` must be `snake_case`.
 - Every built-in error has a `fix` hint. An `unknown_name` lists the closest names ("did you mean `title`?"). A `permission_denied` gives the exact clause to add (`add: allow net "api.notion.com"`). A `type_error` shows the expected and actual types.
 - `try { } catch e { }` catches everything except `timeout` of the whole action and `loop_limit`.
@@ -404,7 +404,7 @@ test "clean_csv parses rows" {
 ```
 
 - `mock http.<method> "host/path-glob" -> value`, `mock run "cmd" -> {code, out, err}`, `mock mcp github.create_issue -> value`, `mock llm -> value`, `mock secret NAME = "test"`.
-- Every mock may be followed by `fail("code", "msg")` instead of `-> value`, to test error paths.
+- Every mock may be followed by `fail("code", "msg")` instead of `-> value` (no arrow: `mock http.post "x.com/*" fail("timeout", "slow")`), to test error paths.
 - Inside tests, **any** real outgoing call that is not mocked fails with `not_mocked`, so tests never touch the network. The store is in-memory per test. **[call]**
 - Fixed values for tests: `mock time "2026-01-01T09:00:00Z"` (a frozen `time.now()`), `mock uuid "id-1", "id-2"` (returned in order, then cycling), `mock env NAME = "value"`. **[call]**
 - `fs` in tests is real, but limited to the action's `allow read/write` folders as usual, so tests can use fixture files. `mock fs.read "path" -> "text"` overrides a single file. **[call]**
