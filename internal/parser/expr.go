@@ -109,7 +109,13 @@ func (p *parser) callArgs() ([]ast.Expr, []ast.NamedArg) {
 		if t := p.peek(); isWord(t) && p.peekAt(1).Kind == lexer.Colon {
 			p.next()
 			p.next()
-			named = append(named, ast.NamedArg{Pos: t.Pos, Name: t.Text, Value: p.expr()})
+			var v ast.Expr
+			if t.Kind == lexer.As { // `as:` takes a type, as in llm.ask(p, as: list<Row>)
+				v = &ast.TypeArg{Pos: p.peek().Pos, T: p.typeExpr()}
+			} else {
+				v = p.expr()
+			}
+			named = append(named, ast.NamedArg{Pos: t.Pos, Name: t.Text, Value: v})
 		} else {
 			if len(named) > 0 {
 				p.fail(t.Pos, "a positional argument cannot follow a named one", "put the positional arguments first, then name: value arguments")
@@ -260,7 +266,9 @@ func (p *parser) recordLit() ast.Expr {
 				`write fields as name: value, as in {name: "Ada", age: 36}`)
 		}
 		f := ast.RecordField{Pos: kt.Pos, Key: key}
+		p.skipNewlinesBefore(lexer.Colon)
 		if p.accept(lexer.Colon) {
+			p.skipNewlines()
 			f.Value = p.expr()
 		} else if kt.Kind == lexer.Ident {
 			f.Value = &ast.Ident{Pos: kt.Pos, Name: key} // shorthand {title}

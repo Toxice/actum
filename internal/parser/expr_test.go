@@ -55,6 +55,8 @@ func sx(n any) string {
 		return "(" + n.Op + " " + sx(n.X) + ")"
 	case *ast.Binary:
 		return "(" + n.Op + " " + sx(n.L) + " " + sx(n.R) + ")"
+	case *ast.TypeArg:
+		return "(type " + sx(n.T) + ")"
 	case *ast.Pipe:
 		return "(|> " + sx(n.L) + " " + sx(n.R) + ")"
 	case *ast.As:
@@ -178,6 +180,8 @@ func TestRecordShorthandMultiline(t *testing.T) {
 		`{"a-b": 1}`:                  "(rec a-b:1)",
 		`{type: "x", in: 1}`:          `(rec type:(str "x") in:1)`,
 		"f({a: 1})":                   "(call f (rec a:1))",
+		"{a:\n 1}":                    "(rec a:1)",
+		"{a\n : 1}":                   "(rec a:1)",
 		"{a: {b: c}}":                 "(rec a:(rec b:c))",
 	})
 	x := expr(t, "{title,\n body: b\n}").(*ast.RecordLit)
@@ -264,8 +268,21 @@ func TestAs(t *testing.T) {
 		"x as int ?? 0":                       "(?? (as x int) 0)",
 		`x as {a: str "the a", b: "x" | "y"}`: `(as x {a: str "the a", b: enum["x" "y"]})`,
 		"x as {\n a: int,\n b: str\n}":        "(as x {a: int, b: str})",
+		"x as {a:\n int}":                     "(as x {a: int})",
+		"x as {a\n : int}":                    "(as x {a: int})",
 		"x as (int)?":                         "(as x int?)",
 	})
+}
+
+func TestTypeArg(t *testing.T) {
+	checkExprs(t, map[string]string{
+		"llm.ask(p, as: list<Row>)": "(call (. llm ask) p as=(type list<Row>))",
+		"llm.ask(p, as: Row?)":      "(call (. llm ask) p as=(type Row?))",
+		"llm.ask(p, as: {a: int})":  "(call (. llm ask) p as=(type {a: int}))",
+	})
+	if _, err := ParseExpr("t.act", "f(as: )"); err == nil || err.Fix == "" {
+		t.Fatalf("want error with fix, got %v", err)
+	}
 }
 
 func TestParseErrors(t *testing.T) {

@@ -200,6 +200,14 @@ type As struct {
 	T   TypeExpr
 }
 
+// TypeArg is the value of a named argument `as:`, which takes a type, as in llm.ask(p, as: list<Row>).
+type TypeArg struct {
+	Pos errs.Pos
+	T   TypeExpr
+}
+
+func (n *TypeArg) P() errs.Pos     { return n.Pos }
+func (*TypeArg) exprNode()         {}
 func (n *IntLit) P() errs.Pos      { return n.Pos }
 func (n *FloatLit) P() errs.Pos    { return n.Pos }
 func (n *StrLit) P() errs.Pos      { return n.Pos }

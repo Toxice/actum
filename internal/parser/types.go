@@ -66,7 +66,9 @@ func (p *parser) recordType() ast.TypeExpr {
 			return rt
 		}
 		name := p.word("a field name", "write each field as name: Type, as in {name: str, age: int?}")
+		p.skipNewlinesBefore(lexer.Colon)
 		p.expect(lexer.Colon, "write the type after the name, as in "+name.Text+": str")
+		p.skipNewlines()
 		f := ast.FieldType{Pos: name.Pos, Name: name.Text, Type: p.typeExpr()}
 		_, f.Optional = f.Type.(*ast.OptionalType)
 		if s := p.peek(); s.Kind == lexer.Str {

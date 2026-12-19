@@ -178,3 +178,14 @@ func (p *parser) plainStr(t lexer.Token) string {
 	}
 	return sb.String()
 }
+
+// skipNewlinesBefore skips newlines only when the next real token is k, so `{a\n: 1}` works but `{a\n b}` still ends a shorthand field.
+func (p *parser) skipNewlinesBefore(k lexer.Kind) {
+	j := 0
+	for p.peekAt(j).Kind == lexer.Newline {
+		j++
+	}
+	if p.peekAt(j).Kind == k {
+		p.i += j
+	}
+}

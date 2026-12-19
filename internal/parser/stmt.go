@@ -84,10 +84,21 @@ func (p *parser) stmt() ast.Stmt {
 	case lexer.Try:
 		p.next()
 		tr := &ast.Try{Pos: t.Pos, Body: p.blockAfter("try")}
+		if p.is(lexer.Newline) {
+			j := 0
+			for p.peekAt(j).Kind == lexer.Newline {
+				j++
+			}
+			if c := p.peekAt(j); c.Kind == lexer.Catch {
+				p.misplaced(c)
+			}
+		}
 		p.expect(lexer.Catch, "add catch e { ... } on the same line as the closing }")
 		tr.ErrName = p.ident("a name for the error after 'catch'", "name the error, as in: catch e { ... }").Text
 		tr.Catch = p.blockAfter("catch")
 		return tr
+	case lexer.Else, lexer.Catch:
+		p.misplaced(t)
 	case lexer.Expect:
 		p.next()
 		return &ast.Expect{Pos: t.Pos, Cond: p.expr()}
@@ -136,4 +147,10 @@ func (p *parser) failStmt() ast.Stmt {
 		f.Fix = a.Value
 	}
 	return f
+}
+
+// misplaced reports an else or catch that starts a line instead of following the closing }.
+func (p *parser) misplaced(t lexer.Token) {
+	p.fail(t.Pos, "'"+t.Text+"' must follow a closing } on the same line",
+		"put '"+t.Text+"' on the same line as the closing }, as in: } "+t.Text+" ...")
 }
