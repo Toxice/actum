@@ -99,6 +99,8 @@ func (p *parser) stmt() ast.Stmt {
 		return tr
 	case lexer.Else, lexer.Catch:
 		p.misplaced(t)
+	case lexer.Mock:
+		return p.mockStmt()
 	case lexer.Expect:
 		p.next()
 		return &ast.Expect{Pos: t.Pos, Cond: p.expr()}
