@@ -21,6 +21,7 @@ type lexer struct {
 // Str and StrTriple tokens keep the raw body between the quotes: escapes and
 // {expr} parts are left for the parser to decode.
 func Lex(file string, src []byte) ([]Token, *errs.Error) {
+	src = bytes.TrimPrefix(src, []byte("\xEF\xBB\xBF")) // UTF-8 BOM, written by Windows PowerShell
 	l := &lexer{file: file, src: bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n")), line: 1, col: 1}
 	if err := l.run(); err != nil {
 		return nil, err
@@ -63,9 +64,10 @@ func isLetter(c byte) bool {
 }
 
 // continues reports whether a line ending in k carries on to the next line (spec 5.2).
+// Lt and Gt are left out: > also closes a generic type, as in list<Row>.
 func continues(k Kind) bool {
 	switch k {
-	case Plus, Minus, Star, Slash, Percent, Eq, Neq, Lt, Le, Gt, Ge, And, Or, QQ,
+	case Plus, Minus, Star, Slash, Percent, Eq, Neq, Le, Ge, And, Or, QQ,
 		Assign, Bar, Comma, PipeGt, Arrow, FatArrow:
 		return true
 	}
