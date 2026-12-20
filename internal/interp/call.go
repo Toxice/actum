@@ -32,8 +32,6 @@ type builtin struct {
 var (
 	globals = map[string]builtin{}
 	modules = map[string]map[string]builtin{}
-	// hostModules need the llm and mcp host calls, which a later build adds.
-	hostModules = map[string]bool{"llm": true}
 )
 
 func init() {
@@ -91,9 +89,6 @@ func (f *frame) evalCall(c *ast.Call, env *value.Env, pre []any) (any, *errs.Err
 				}
 				return f.callBuiltin(fn.Name, b, args, named)
 			}
-			if hostModules[fn.Name] && !isFn && !isAct {
-				return nil, hostUnavailable(fn.Name)
-			}
 		}
 	case *ast.Field:
 		if id, ok := fn.X.(*ast.Ident); ok {
@@ -109,8 +104,12 @@ func (f *frame) evalCall(c *ast.Call, env *value.Env, pre []any) (any, *errs.Err
 					}
 					return f.callBuiltin(id.Name+"."+fn.Name, b, args, named)
 				}
-				if _, isMCP := f.rt.Prog.MCPs[id.Name]; hostModules[id.Name] || isMCP {
-					return nil, hostUnavailable(id.Name)
+				if d, isMCP := f.rt.Prog.MCPs[id.Name]; isMCP {
+					args, named, err := f.evalArgs(c, env, pre)
+					if err != nil {
+						return nil, err
+					}
+					return f.callMCP(d, fn.Name, args, named)
 				}
 			}
 		}
@@ -140,10 +139,6 @@ func (f *frame) evalCall(c *ast.Call, env *value.Env, pre []any) (any, *errs.Err
 		return nil, err
 	}
 	return f.callFunc(fv, args, named)
-}
-
-func hostUnavailable(name string) *errs.Error {
-	return errs.New("internal_error", name+" is not available in this build yet", "use only the modules that run without llm or mcp for now")
 }
 
 func (f *frame) callBuiltin(name string, b builtin, args []any, named []namedVal) (any, *errs.Error) {

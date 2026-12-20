@@ -37,13 +37,6 @@ type RunResult struct {
 	Out, Err []byte
 }
 
-// LLMRequest is filled in by Task 8.
-type LLMRequest struct {
-	Prompt, System, Model string
-	MaxTokens             int
-	Schema                any
-}
-
 // Store is the key-value store. Values are Actum values (JSON-able). Update runs f under one lock.
 type Store interface {
 	Get(k string) (any, bool, error)

@@ -13,9 +13,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
 	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/actum/internal/types"
 	"github.com/toxice/actum/internal/value"
 )
 
@@ -761,4 +763,145 @@ func fnStoreUpdate(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
 		return nil, f.hostErr(e)
 	}
 	return result, nil
+}
+
+// ---- llm ----
+
+const (
+	llmKeyName   = "ANTHROPIC_API_KEY"
+	llmDefault   = "claude-haiku-5-5"
+	llmMaxTokens = 1024
+)
+
+func init() {
+	modules["llm"] = map[string]builtin{"ask": {1, 1, []string{"as", "model", "system", "max_tokens"}, fnLLMAsk}}
+}
+
+func fnLLMAsk(f *frame, a []any, n map[string]any) (any, *errs.Error) {
+	prompt, err := strArg("llm.ask", "the prompt", a[0])
+	if err != nil {
+		return nil, err
+	}
+	if !f.perms.LLM {
+		return nil, f.denied("call the LLM", "allow llm")
+	}
+	h, herr := f.host()
+	if herr != nil {
+		return nil, herr
+	}
+	key, ok := f.rt.Secrets[llmKeyName]
+	if !ok {
+		return nil, errs.New("missing_secret", "the secret "+llmKeyName+" is not set", "set "+llmKeyName+" in the environment or in .env next to "+entryName(f.rt.Prog))
+	}
+	req := host.LLMRequest{Prompt: prompt, MaxTokens: llmMaxTokens, APIKey: key, Model: llmDefault}
+	if m, ok := h.Getenv("ACTUM_MODEL"); ok && m != "" {
+		req.Model = m
+	}
+	for _, o := range []struct {
+		name string
+		dst  *string
+	}{{"model", &req.Model}, {"system", &req.System}} {
+		if v, ok := n[o.name]; ok && v != nil {
+			if *o.dst, err = strArg("llm.ask", o.name+":", v); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if v, ok := n["max_tokens"]; ok && v != nil {
+		if i, isInt := v.(int64); !isInt || i < 1 {
+			return nil, errs.New("type_error", "max_tokens: needs a positive int, got "+typeOf(v), "write max_tokens: 500")
+		} else {
+			req.MaxTokens = int(i)
+		}
+	}
+	var t types.Type
+	wrap := false // a Messages tool takes an object, so any other shape travels as {"value": ...}
+	if v, ok := n["as"]; ok && v != nil {
+		if t, ok = v.(types.Type); !ok {
+			return nil, errs.New("type_error", "as: needs a type, got "+typeOf(v), "write as: Row or as: list<Row>")
+		}
+		req.Schema = types.JSONSchema(t)
+		if req.Schema["type"] != "object" {
+			wrap = true
+			req.Schema = map[string]any{"type": "object", "properties": map[string]any{"value": req.Schema}, "required": []string{"value"}}
+		}
+	}
+	for attempt := 0; ; attempt++ {
+		var raw string
+		if rerr := f.retry(llmCall, func(int) error {
+			s, e := h.LLM(f.ctx, req)
+			raw = s
+			return e
+		}); rerr != nil {
+			return nil, f.rt.scrub(rerr)
+		}
+		if t == nil {
+			return raw, nil
+		}
+		v, verr := decodeAs(t, raw, wrap)
+		if verr == nil {
+			return v, nil
+		}
+		if attempt == 1 { // the one automatic retry is used up
+			return nil, errs.New("llm_error", "the model's answer does not match "+t.String()+" after one retry: "+verr.Message, "ask for something simpler, loosen the type, or use a stronger model: model:")
+		}
+		req.Prompt = prompt + "\n\nYour previous answer was:\n" + raw + "\n\nIt was rejected: " + verr.Message + "\nAnswer again and fix that."
+	}
+}
+
+func decodeAs(t types.Type, raw string, wrap bool) (any, *errs.Error) {
+	v, err := value.Unmarshal([]byte(raw))
+	if err != nil {
+		return nil, errs.New("validation_error", "the answer is not JSON: "+err.Error(), "answer with JSON only")
+	}
+	if wrap {
+		o, ok := v.(*value.Object)
+		if v, _ = o.Get("value"); !ok || v == nil {
+			return nil, errs.New("validation_error", `the answer has no "value" field`, `put the answer in {"value": ...}`)
+		}
+	}
+	return types.Validate(t, v, "$")
+}
+
+// ---- mcp ----
+
+// callMCP runs name.tool(args) for an `mcp name = ...` declaration. It gives the host the server's address and
+// the revealed token through the context, because the Host interface only carries the server name.
+func (f *frame) callMCP(d *ast.MCPDecl, tool string, args []any, named []namedVal) (any, *errs.Error) {
+	call := d.Name + "." + tool
+	if len(named) > 0 || len(args) > 1 {
+		return nil, errs.New("type_error", call+" takes one record of arguments", "write "+call+"({name: value}), with no named arguments")
+	}
+	if !contains(f.perms.MCP, d.Name) {
+		return nil, f.denied("call mcp server "+d.Name, `allow mcp "`+d.Name+`"`)
+	}
+	var a any
+	if len(args) == 1 && args[0] != nil {
+		if _, ok := args[0].(*value.Object); !ok {
+			return nil, errs.New("type_error", call+" needs its arguments as a record, got "+typeOf(args[0]), "write "+call+"({name: value})")
+		}
+		a = args[0]
+	}
+	h, herr := f.host()
+	if herr != nil {
+		return nil, herr
+	}
+	srv := host.MCPServer{Kind: d.Kind, Target: d.Target}
+	if d.Auth != "" {
+		tok, ok := f.rt.Secrets[d.Auth]
+		if !ok {
+			return nil, errs.New("missing_secret", "the secret "+d.Auth+" is not set", "set "+d.Auth+" in the environment or in .env next to "+entryName(f.rt.Prog))
+		}
+		srv.Token = tok
+	}
+	ctx := host.WithMCPServer(f.ctx, srv)
+	var out any
+	if rerr := f.retry(mcpCall, func(int) error {
+		v, e := h.MCP(ctx, d.Name, tool, a)
+		out = v
+		return e
+	}); rerr != nil {
+		return nil, f.rt.scrub(rerr)
+	}
+	return out, nil
 }

@@ -62,11 +62,23 @@ func (rt *Runtime) LoadSecrets() {
 	if rt.Host == nil {
 		return
 	}
+	names := []string{llmKeyName} // `allow llm` declares the key implicitly
 	for name := range rt.Prog.Secrets {
+		names = append(names, name)
+	}
+	for _, name := range names {
 		if v, ok := rt.Host.Getenv(name); ok {
 			rt.Secrets[name] = v
 		}
 	}
+}
+
+// Close releases what the host keeps open, such as MCP sessions. Call it when the runtime is done.
+func (rt *Runtime) Close() error {
+	if c, ok := rt.Host.(io.Closer); ok {
+		return c.Close()
+	}
+	return nil
 }
 
 // frame is the state of one action call (or script). Copies made for fns, lambdas and par share loops.
