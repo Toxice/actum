@@ -394,6 +394,9 @@ func cmpOrd[T int64 | float64 | string | time.Duration](a, b T) int {
 }
 
 // deepEqual is the == of Actum: structural, and 1 == 1.0.
+// tooLargeText stands in for a value whose JSON passes the 10 MB budget; %v would walk it path by path.
+const tooLargeText = "<value larger than 10 MB>"
+
 func deepEqual(a, b any, depth int) bool {
 	switch a.(type) {
 	case []any, *value.Object:
@@ -432,7 +435,7 @@ func deepEq(a, b any, depth int, proven map[[2]any]bool) bool {
 		if len(x) == 0 || &x[0] == &y[0] {
 			return true // the same list, or both empty
 		}
-		key := [2]any{&x[0], &y[0]}
+		key := [2]any{&x[0], &y[0]} // relies on lists never sharing a backing array without being the same list
 		if proven[key] {
 			return true
 		}
@@ -491,6 +494,9 @@ func toStr(v any) string {
 	}
 	b, err := value.Marshal(v)
 	if err != nil {
+		if err == value.ErrTooLarge {
+			return tooLargeText
+		}
 		return fmt.Sprintf("%v", v)
 	}
 	return string(b)

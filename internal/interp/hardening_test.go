@@ -212,3 +212,11 @@ func TestSharedValueAsJSONIsTooLarge(t *testing.T) {
 		}
 	}
 }
+
+func TestInterpolatingHugeSharedValueIsFast(t *testing.T) {
+	src := "action t() -> str \"d\" { let a = json.parse(\"[1]\")\n let i = 0\n while i < 30 { a = [a, a]\n i = i + 1 }\n return \"x {a}\" }\n"
+	start := time.Now()
+	if got, err := call(t, src, "t", nil); err != nil || got != `"x \u003cvalue larger than 10 MB\u003e"` || time.Since(start) > 3*time.Second {
+		t.Fatalf("got %s %v after %v", got, err, time.Since(start))
+	}
+}
