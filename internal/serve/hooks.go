@@ -104,7 +104,7 @@ func hooks(rt *interp.Runtime, all []ast.Webhook) http.Handler {
 		}
 		b, err := value.Marshal(v)
 		if err != nil {
-			writeErr(rt, rw, http.StatusInternalServerError, errs.New("internal_error", "cannot encode the result: "+err.Error(), "return plain values (str, int, list, record)"))
+			writeErr(rt, rw, http.StatusInternalServerError, value.AsErr(err, errs.New("internal_error", "cannot encode the result: "+err.Error(), "return plain values (str, int, list, record)")))
 			return
 		}
 		writeJSON(rt, rw, http.StatusOK, b)

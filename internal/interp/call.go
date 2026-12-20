@@ -373,7 +373,7 @@ func decodeJSON(dec *json.Decoder, depth int) (any, error) { return value.Decode
 func fnJSONStringify(_ *frame, a []any, n map[string]any) (any, *errs.Error) {
 	b, err := value.Marshal(a[0])
 	if err != nil {
-		return nil, errs.New("type_error", "cannot turn this value into JSON: "+err.Error(), "remove functions from the value first")
+		return nil, value.AsErr(err, errs.New("type_error", "cannot turn this value into JSON: "+err.Error(), "remove functions from the value first"))
 	}
 	if p, ok := n["pretty"]; ok {
 		pb, isBool := p.(bool)

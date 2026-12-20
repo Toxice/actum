@@ -66,7 +66,7 @@ func init() {
 		"to_json": {0, 0, func(_ *frame, r any, _ []any) (any, *errs.Error) {
 			b, err := value.Marshal(r)
 			if err != nil {
-				return nil, errs.New("type_error", "cannot turn this value into JSON: "+err.Error(), "remove functions from the value first")
+				return nil, value.AsErr(err, errs.New("type_error", "cannot turn this value into JSON: "+err.Error(), "remove functions from the value first"))
 			}
 			return string(b), nil
 		}},

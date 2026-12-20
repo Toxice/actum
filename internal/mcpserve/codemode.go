@@ -65,7 +65,7 @@ func runScript(ctx context.Context, rt *interp.Runtime, src string) (any, *errs.
 	if rerr != nil {
 		return nil, rerr
 	}
-	if b, merr := value.Marshal(v); merr == nil && len(b) > maxResult {
+	if b, merr := value.Marshal(v); merr == value.ErrTooLarge || (merr == nil && len(b) > maxResult) {
 		return nil, errs.New("too_large", "the script result is larger than 1 MB", "return less data: filter or summarize inside the script")
 	}
 	return v, nil
