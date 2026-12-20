@@ -322,3 +322,15 @@ func TestExpect(t *testing.T) {
 		t.Errorf("expect ok: %s %v", got, err)
 	}
 }
+
+func TestActionsTakeDataNotFunctions(t *testing.T) {
+	src := "action take(xs: any) -> int \"d\" { return 1 }\naction viaList() -> int \"d\" { return take([(x) => x]) }\naction viaRecord() -> int \"d\" { return take({f: (x) => x}) }\naction ok() -> int \"d\" { return take([1, {a: 2}]) }\n"
+	for _, name := range []string{"viaList", "viaRecord"} {
+		if _, err := call(t, src, name, nil); err == nil || err.Code != "type_error" || !strings.Contains(err.Fix, "data, not functions") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if out, err := call(t, src, "ok", nil); err != nil || out != "1" {
+		t.Errorf("ok: %v %v", out, err)
+	}
+}

@@ -100,13 +100,14 @@ func (rt *Runtime) Close() error {
 
 // frame is the state of one action call (or script). Copies made for fns, lambdas and par share loops.
 type frame struct {
-	rt      *Runtime
-	ctx     context.Context
-	action  *ast.Action // the action we are inside (nil in a script)
-	perms   perms.Set   // what this frame may do: the action's allows, or the script's; a fn shares its caller's
-	timeout time.Duration
-	loops   *int64
-	depth   int
+	rt       *Runtime
+	ctx      context.Context
+	action   *ast.Action // the action we are inside (nil in a script)
+	perms    perms.Set   // what this frame may do: the action's allows, or the script's; a fn shares its caller's
+	timeout  time.Duration
+	loops    *int64
+	depth    int
+	isolated bool // a Code Mode script: names resolve to actions and builtins only, not the program's fns, consts or secrets
 }
 
 func (rt *Runtime) newFrame(ctx context.Context, a *ast.Action, timeout time.Duration) *frame {
@@ -217,13 +218,27 @@ func (rt *Runtime) CallAction(ctx context.Context, name string, args *value.Obje
 
 // RunScript runs the top-level statements of a script file and returns its last `return` value, or nil.
 func (rt *Runtime) RunScript(ctx context.Context, file *ast.File) (any, *errs.Error) {
+	return rt.runScript(ctx, file, false)
+}
+
+// RunCodeModeScript is RunScript for a model-written script: it sees this program's actions and the builtins,
+// but not its private fns, constants or secrets.
+func (rt *Runtime) RunCodeModeScript(ctx context.Context, file *ast.File) (any, *errs.Error) {
+	return rt.runScript(ctx, file, true)
+}
+
+func (rt *Runtime) runScript(ctx context.Context, file *ast.File, isolated bool) (any, *errs.Error) {
 	v, err := guard(func() (any, *errs.Error) {
 		if e := rt.init(); e != nil {
 			return nil, e
 		}
 		f := rt.newFrame(ctx, nil, 0)
 		f.perms = perms.FromAllows(file.Allows, rt.fileDir(file.Path))
-		fl, err := f.execStmts(file.Stmts, value.NewEnv(rt.root))
+		parent := rt.root
+		if isolated {
+			f.isolated, parent = true, nil
+		}
+		fl, err := f.execStmts(file.Stmts, value.NewEnv(parent))
 		if err != nil {
 			return nil, err
 		}
@@ -248,6 +263,12 @@ func (rt *Runtime) CallValue(ctx context.Context, fn any, args []any) (any, *err
 }
 
 func (rt *Runtime) runAction(ctx context.Context, a *ast.Action, args *value.Object) (any, *errs.Error) {
+	if args != nil {
+		_, vals := args.Entries()
+		if hasFunc(vals) {
+			return nil, errs.New("type_error", "action "+a.Name+" was given a function; actions take data, not functions", "actions take data, not functions: call the function first and pass its result, or use a fn")
+		}
+	}
 	timeout := a.Timeout
 	if timeout <= 0 {
 		timeout = defaultTimeout
@@ -260,6 +281,25 @@ func (rt *Runtime) runAction(ctx context.Context, a *ast.Action, args *value.Obj
 		return nil, err
 	}
 	return f.runBody(a.Body, a.Ret, env)
+}
+
+// hasFunc reports whether any value is, or holds inside lists and records, a lambda, fn or action.
+func hasFunc(vs []any) bool {
+	for _, v := range vs {
+		switch x := v.(type) {
+		case *value.Func:
+			return true
+		case []any:
+			if hasFunc(x) {
+				return true
+			}
+		case *value.Object:
+			if _, vals := x.Entries(); hasFunc(vals) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // runBody runs a body block and validates what it returns against ret (nil ret: no check).

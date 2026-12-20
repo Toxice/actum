@@ -14,10 +14,9 @@ import (
 	"github.com/toxice/actum/internal/value"
 )
 
-const (
-	scriptTimeout = 30 * time.Second
-	maxResult     = 1 << 20
-)
+const maxResult = 1 << 20
+
+var scriptTimeout = 30 * time.Second // a var so a test can shorten it
 
 const codeModeIntro = `Run an Actum script that calls this server's actions. The script has no direct I/O: it reaches the outside world only through the actions below. Use par(list, fn) to call several at once, and return the final value. Actions:`
 
@@ -51,12 +50,15 @@ func runScript(ctx context.Context, rt *interp.Runtime, src string) (any, *errs.
 	if err != nil {
 		return nil, err
 	}
+	if f.Server != nil || len(f.Uses)+len(f.Types)+len(f.Secrets)+len(f.MCPs)+len(f.Consts)+len(f.Fns)+len(f.Actions)+len(f.Schedules)+len(f.Webhooks)+len(f.Tests) > 0 {
+		return nil, errs.New("validation_error", "a Code Mode script may hold statements only, not declarations", "write statements only (let, if, for, return) and call this server's actions; declarations such as fn, type, use and action are not allowed")
+	}
 	if len(f.Allows) > 0 {
 		return nil, errs.New("permission_denied", "a Code Mode script may not use allow", "scripts in Code Mode can only call this server's actions")
 	}
 	cctx, cancel := context.WithTimeout(ctx, scriptTimeout)
 	defer cancel()
-	v, rerr := rt.RunScript(cctx, f)
+	v, rerr := rt.RunCodeModeScript(cctx, f)
 	if rerr != nil {
 		return nil, rerr
 	}

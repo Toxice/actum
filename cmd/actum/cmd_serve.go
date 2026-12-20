@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"syscall"
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
@@ -40,7 +41,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	}
 	rt := interp.New(p, host.NewReal(dataDir, dotenv))
 	defer rt.Close() // closes the host too
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := mcpserve.ServeStdio(ctx, mcpserve.Build(rt)); err != nil && ctx.Err() == nil {
 		printErrs(stderr, []*errs.Error{errs.New("mcp_error", rt.ScrubText(err.Error()), "check that the client speaks MCP over stdio")}, nil, *asJSON)

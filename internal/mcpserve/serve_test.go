@@ -28,8 +28,11 @@ func (h *fakeHost) HTTP(_ context.Context, r host.HTTPRequest) (*host.HTTPRespon
 	return &host.HTTPResponse{Status: 200, Body: []byte(`{"id":"p1","tok":"s3cr3t-token"}`), ContentType: "application/json"}, nil
 }
 func (h *fakeHost) Getenv(n string) (string, bool) {
-	if n == "API_TOKEN" {
+	switch n {
+	case "API_TOKEN":
 		return "s3cr3t-token", true
+	case "NUM_SECRET":
+		return "1234", true
 	}
 	return "", false
 }
@@ -37,6 +40,7 @@ func (h *fakeHost) Getenv(n string) (string, bool) {
 const notesSrc = `server notes "Notes tools"
 
 secret API_TOKEN
+secret NUM_SECRET
 
 action add_note(title: str "Note title", body: str, n: int = 1) -> {id: str}
   "Add a note."
@@ -219,9 +223,16 @@ func TestSecretScrubbedFromResult(t *testing.T) {
 	}
 }
 
+func TestScrubKeepsResultValid(t *testing.T) {
+	cs, _ := newClient(t, strings.Replace(notesSrc, "action greet", "action num() -> {n: int}\n  \"A number equal to a secret.\"\n{ return {n: 1234} }\n\naction greet", 1))
+	res := callTool(t, cs, "num", nil)
+	if res.IsError || res.StructuredContent != nil || strings.Contains(text(res), "1234") || !strings.Contains(text(res), "***") {
+		t.Fatalf("res: %v %v %s", res.IsError, res.StructuredContent, text(res))
+	}
+}
+
 func TestHTTPHandlerServes(t *testing.T) {
 	if HTTPHandler(mcp.NewServer(&mcp.Implementation{Name: "x", Version: "1"}, nil)) == nil {
 		t.Fatal("nil handler")
 	}
 }
-

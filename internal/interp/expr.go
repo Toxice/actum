@@ -110,6 +110,12 @@ func (f *frame) ident(n *ast.Ident, env *value.Env) (any, *errs.Error) {
 		return v, nil
 	}
 	p := f.rt.Prog
+	if f.isolated {
+		if a, ok := p.Actions[n.Name]; ok {
+			return &value.Func{Params: paramNames(a.Params), Body: a, Name: a.Name, Kind: "action"}, nil
+		}
+		return nil, unknown("name", n.Name, append(env.Names(), mapKeys(p.Actions)...))
+	}
 	if p.Secrets[n.Name] {
 		s, ok := f.rt.Secrets[n.Name]
 		if !ok {
