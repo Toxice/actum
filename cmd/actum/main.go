@@ -1,15 +1,148 @@
 package main
 
 import (
+	"encoding/json"
+	"flag"
 	"fmt"
+	"io"
 	"os"
+	"strings"
+
+	"github.com/toxice/actum/internal/check"
+	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/program"
 )
 
-func main() {
-	if len(os.Args) == 2 && os.Args[1] == "version" {
-		fmt.Println("actum 0.1.0")
+const version = "0.1.0"
+
+const usage = `usage: actum <command> [args]
+  check file.act [--json]
+  run file.act [action] [--args '{json}'] [key=value ...] [--json]
+  test file.act [--json]
+  types file.act [--mcp name] [--json]
+  guide [--full]
+  version`
+
+func main() { os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr)) }
+
+// realMain returns the exit code: 0 ok, 1 check/run/test errors, 2 usage. Commands never call os.Exit,
+// so their deferred Close calls (stdio MCP child processes!) always run.
+func realMain(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	rest := args[1:]
+	switch args[0] {
+	case "check":
+		return cmdCheck(rest, stdout, stderr)
+	case "run":
+		return cmdRun(rest, stdout, stderr)
+	case "test":
+		return cmdTest(rest, stdout, stderr)
+	case "types":
+		return cmdTypes(rest, stdout, stderr)
+	case "guide":
+		return cmdGuide(rest, stdout, stderr)
+	case "version":
+		fmt.Fprintln(stdout, "actum "+version)
+		return 0
+	}
+	fmt.Fprintf(stderr, "unknown command %q\n%s\n", args[0], usage)
+	return 2
+}
+
+// parseArgs parses flags that may come before or after the positional arguments.
+func parseArgs(fs *flag.FlagSet, args []string, stderr io.Writer) (pos []string, code int) {
+	fs.SetOutput(stderr)
+	for {
+		if err := fs.Parse(args); err != nil {
+			if err == flag.ErrHelp {
+				return nil, 0
+			}
+			return nil, 2
+		}
+		args = fs.Args()
+		if len(args) == 0 {
+			return pos, -1
+		}
+		pos, args = append(pos, args[0]), args[1:]
+	}
+}
+
+func usageErr(stderr io.Writer, msg string) int {
+	fmt.Fprintln(stderr, msg+"\n"+usage)
+	return 2
+}
+
+// scrubText hides secret values in text the CLI prints.
+func scrubText(s string, secrets []string) string {
+	for _, v := range secrets {
+		if v != "" {
+			s = strings.ReplaceAll(s, v, "***")
+		}
+	}
+	return s
+}
+
+func humanErr(e *errs.Error) string {
+	sev := "error"
+	if e.Warning {
+		sev = "warning"
+	}
+	line := sev + " " + e.Code + ": " + e.Message
+	if e.Where != "" {
+		line = e.Where + " " + line
+	}
+	if e.Fix != "" {
+		line += " (fix: " + e.Fix + ")"
+	}
+	return line
+}
+
+// printErrs writes errors scrubbed with secrets: a JSON array when asJSON, else one line each.
+func printErrs(w io.Writer, list []*errs.Error, secrets []string, asJSON bool) {
+	out := make([]*errs.Error, len(list))
+	for i, e := range list {
+		out[i] = errs.Scrub(e, secrets)
+	}
+	if asJSON {
+		b, _ := json.Marshal(append([]*errs.Error{}, out...))
+		fmt.Fprintln(w, scrubText(string(b), secrets))
 		return
 	}
-	fmt.Fprintln(os.Stderr, "usage: actum version")
-	os.Exit(2)
+	for _, e := range out {
+		fmt.Fprintln(w, scrubText(humanErr(e), secrets))
+	}
+}
+
+// loadChecked loads and checks a program. It prints warnings to stderr and returns ok=false (after printing)
+// when there are errors.
+func loadChecked(file string, withCheck, asJSON bool, stderr io.Writer) (*program.Program, bool) {
+	p, lerrs := program.Load(file)
+	if len(lerrs) > 0 {
+		printErrs(stderr, lerrs, nil, asJSON)
+		return p, false
+	}
+	if !withCheck {
+		return p, true
+	}
+	list := check.Check(p)
+	if hasErrors(list) {
+		printErrs(stderr, list, nil, asJSON)
+		return p, false
+	}
+	if len(list) > 0 && !asJSON {
+		printErrs(stderr, list, nil, false)
+	}
+	return p, true
+}
+
+func hasErrors(list []*errs.Error) bool {
+	for _, e := range list {
+		if !e.Warning {
+			return true
+		}
+	}
+	return false
 }
