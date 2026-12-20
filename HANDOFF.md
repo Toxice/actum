@@ -9,6 +9,7 @@ Actum is a small programming language that AI agents write and run. Its jobs are
 - A whole-branch review was done, and its fixes are in.
 - It is merged into `main` and pushed.
 - CI is green on Linux (with `-race`) and Windows.
+- VS Code syntax highlighting extension (`editors/vscode/`) added, tested, documented in `README.md`, and installed locally in VS Code (`toxice.actum`).
 
 Facts:
 - Repo: https://github.com/Toxice/actum (private), on branch `main`. Local path: `C:\Users\Mor\Documents\vscode projects\actum`.
@@ -49,6 +50,7 @@ Facts:
 | `internal/deploy` | Dockerfile and Railway setup |
 | `internal/guide` | `guide.md` (agent guide) and `full.md` (a copy of spec §5) |
 | `examples/` | 7 checked and tested programs |
+| `editors/vscode/` | VS Code syntax highlighting & language configuration extension for `.act` files, with Go grammar tests |
 | `evals/` | Agent-writability test: tasks, the 5 programs, results |
 | `acceptance_test.go` | End-to-end tests that drive the built binary |
 | `docs/superpowers/specs/2026-12-19-actum-language-design.md` | The approved spec, the binding authority |
@@ -83,7 +85,7 @@ These are all enforced by the code and covered by tests:
 
 ## What is left (pick with the user)
 
-1. **v1.1 cleanup:** triage the postponed small findings in `docs/v1-rulings.md` (section "Deferred minor findings").
+1. **v1.1 cleanup:** triage the postponed small findings in `docs/v1-rulings.md` (section "Deferred minor findings") and isolate `ANTHROPIC_API_KEY` in `internal/interp/llm_mcp_test.go` (3 tests fail locally when `ANTHROPIC_API_KEY` is set in the process environment).
 2. **In-Claude-Code check** (the user runs it): `claude mcp add actum-notes -- <abs>/dist/actum.exe serve <abs>/examples/notes.act`. A stdio stand-in already passed.
 3. **Skill:** `skills/actum/SKILL.md` is not installed anywhere. It was tested by 2 agents but not compared against agents without it.
 4. **Cleanup (on the user's OK):** `.superpowers/sdd/2026-12-19-actum-v1/` is the gitignored build scratch folder (ledger, reviews). Everything needed from it is now in `docs/v1-rulings.md`.

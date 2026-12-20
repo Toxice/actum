@@ -1,0 +1,46 @@
+{
+  "name": "actum",
+  "displayName": "Actum",
+  "description": "Syntax highlighting and language configuration for Actum (.act) files.",
+  "version": "0.1.0",
+  "publisher": "toxice",
+  "license": "MIT",
+  "icon": "icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Toxice/actum.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "keywords": [
+    "actum",
+    "mcp",
+    "agents"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "actum",
+        "aliases": [
+          "Actum",
+          "actum"
+        ],
+        "extensions": [
+          ".act"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "actum",
+        "scopeName": "source.actum",
+        "path": "./syntaxes/actum.tmLanguage.json"
+      }
+    ]
+  }
+}
