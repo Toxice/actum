@@ -346,6 +346,9 @@ func (f *frame) expect(n *ast.Expect, env *value.Env) *errs.Error {
 func show(v any) string {
 	b, err := value.Marshal(v)
 	if err != nil {
+		if err == value.ErrTooLarge {
+			return tooLargeText
+		}
 		return fmt.Sprint(v)
 	}
 	return string(b)
