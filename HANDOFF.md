@@ -2,7 +2,7 @@
 
 Actum is a small language that AI agents write and run, for MCP servers, automation actions, pipelines and Code Mode. The interpreter is written in Go.
 
-## Status (2026-12-20, sixth stop: usage 62% after Task 14; Task 15 would cross the 85% limit partway.)
+## Status (2026-12-20, seventh session stopped at 67% usage: all 16 tasks done, the final review is done, and its fix wave is in and re-reviewed. One small follow-up awaits the user's OK.)
 
 - Spec (approved): `docs/superpowers/specs/2026-12-19-actum-language-design.md`
 - Plan (16 tasks): `docs/superpowers/plans/2026-12-19-actum-v1.md`
@@ -26,16 +26,30 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
 | 12 | MCP server (stdio + HTTP handler) and Code Mode | 7d8c430, b1cb12d |
 | 13 | HTTP serve: /mcp, webhooks, /healthz, schedules, auth | 03296d5, ead42f1 |
 | 14 | Deploy (Dockerfile, ignore files, Railway) | 1c3d832, af4b303 |
+| 15 | Guide, full.md (spec §5), 7 examples, acceptance tests | dea04e5, 66c96a1 |
+| 16 | build.sh, start-up timing, Haiku eval (5/5 first try), results | f3d4b9c, 7ec2467 |
 
 ### Current state
-- **Next: Task 15 (guide, examples, acceptance tests).** Its brief is already generated at `.superpowers/sdd/2026-12-19-actum-v1/task-15-brief.md`. Dispatch a Sonnet builder from the HEAD after this handoff commit.
-- **`internal/guide/guide.md` is now final for Task 15.** An Opus pass on 2026-12-20 folded in the implementation rulings. It is 1,492 words, and every sample passes `actum check` (the test sample and the 3 examples also pass `actum test`). It is still uncommitted. The Task 15 builder commits it together with `full.md` (spec §5), the examples and `acceptance_test.go`. The builder must NOT rewrite guide.md: if a test exposes a guide error, it reports it, and Opus fixes it.
-  - The guide leaves out: `readOnlyHint` being non-transitive, symlinks not being resolved, and `run cwd:` not being permission-checked (all cut for the word limit).
-- `evals/tasks.md` stays untracked until Task 16.
-- Carry into the Task 15 dispatch:
-  - `TestHTTPAcceptance` should bind `127.0.0.1:0`. An empty host binds loopback; a non-local host needs `ACTUM_TOKEN`.
-  - Every example's used files must sit inside `examples/`, because deploy copies only the entry folder.
-  - Never run `railway` or `actum deploy` in tests. The Railway CLI is installed and may be logged in. Deploy has `lookPath`/`runCmd` package vars for fakes.
+- **Final review done (Opus, `.superpowers/sdd/2026-12-19-actum-v1/final-review.md`): With fixes.** It found 2 Critical issues (a cyclic record crashes `serve`; `env()` is readable in Code Mode) and 6 Important ones (constants can be changed; extra webhook fields give a 500; no parser depth or script size cap; `--json` is missing on test/types/deploy; deploy writes a Dockerfile for an unpublished module; no CI). The rulings are in `final-fixes.md` and the ledger.
+- Fix wave done: commits 12cb146, 9418193, 8930146 and 7f2ad44. A Sonnet re-review found all 12 findings addressed. The changes:
+  - `env()` is refused in Code Mode.
+  - Constants are frozen; copy them with `.merge({})` or `.slice(0)`.
+  - Webhooks drop body keys that are not params.
+  - Parser nesting is capped at 500, and a script larger than 1 MB is refused.
+  - `--json` now works on test, types and deploy.
+  - deploy needs `actum-linux` next to the .act file (`missing_binary`).
+  - A backoff that would cross the deadline returns the last error.
+  - There is one snake_case regex (`errs.Snake`).
+  - Spec §5.16 lists all the error codes.
+  - There is a CI file, `.github/workflows/ci.yml`. It is unverified until a push.
+- **Open (needs the user's OK): the `hasFunc` DAG blow-up.** A shared value like `a = [a, a]`, repeated 30 times, makes the action-argument check exponential, so a Code Mode script can pin a CPU. The fix is about 3 lines (a "done" set next to `onPath` in internal/interp/interp.go `hasFunc`, plus a test). Marshal and Validate were not checked for the same problem. Small optional guide edit, 6 words: `// constant, read-only` and "needs actum-linux next to f.act".
+- Then: superpowers:finishing-a-development-branch (merge, PR or keep). Ask the user before any merge or push. The first push runs CI, which is the first Linux and `-race` run.
+- Every ruling and deferred minor is listed in `docs/v1-rulings.md`.
+- Eval (spec §8.6): 5 Haiku agents, given only the guide, wrote 5 programs. All 5 passed `check` on the first try, and all must-include items were met (evals/results.md).
+- Start-up (spec §8.8): Linux median is 3.7 ms. Windows is 41.6 ms, bounded by Windows process creation (whoami.exe takes 49.5 ms).
+- Left for the user: the in-Claude-Code check, `claude mcp add actum-notes -- <abs>/dist/actum.exe serve <abs>/examples/notes.act`. A stdio stand-in passed.
+- The spec changed as text only in Task 15: the §5.17 sample now uses the `\{` escape, and §5.8 says a mismatched `as:` after the retry raises llm_error. full.md was re-copied.
+- `.gitattributes` now forces LF for `*.go` and `*.sh`. `dist/` is gitignored.
 - Task 13/14 rules:
   - `serve --http`: an empty host (`:8080`) binds 127.0.0.1. A non-local host requires `ACTUM_TOKEN`. When `ACTUM_TOKEN` is set, it is enforced on localhost too. The bearer scheme is case-insensitive. A webhook body over 10 MB gets 413 `too_large`. runs.jsonl stamps are UTC.
   - `deploy` writes a Dockerfile, `.dockerignore` and `.railwayignore` (each only if absent). It refuses `railway up` (`secret_upload`) while `.env` exists and neither `.railwayignore` nor `.gitignore` has a `.env` or `/.env` line. Variables are printed as `railway variable set NAME=<value>`.
@@ -66,8 +80,6 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
   - a secret is stored behind a pointer, so no Go formatting path can print it
   - durations turn into text like `"30s"` in JSON
   - `T?` is assignable to `T`, and a record is assignable to a map when every field fits
-- **Untracked `internal/guide/guide.md` and `evals/tasks.md`.** Both are finished; neither is committed. The guide was updated by Opus on 2026-12-20, and there are 5 eval tasks.
-  - Commit them in Task 15 (guide) and Task 16 (eval tasks). Do not let a builder commit them earlier.
 - Deferred minors are in the ledger. The final review must triage them, including several marked for Tasks 12, 13 and 15.
 
 ### Rulings and deferred minor findings
@@ -78,7 +90,6 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
   - The `as:` named argument takes a type (`ast.TypeArg`).
   - In a server file, every top-level `let` is a module constant. In a script, it is a statement.
   - Short re-reviews use Sonnet. Full reviews use Opus.
-- One deferred minor finding to remember: run `gofmt` over the tree before the final review (some files are CRLF).
 - The shared rules every builder and reviewer gets are in `.superpowers/sdd/2026-12-19-actum-v1/implementer-rules.md` and `reviewer-rules.md`. Builders must stage their files by explicit path.
 
 ## Rules from the user
@@ -88,4 +99,4 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
 - Stop at the usage limit the user gives for the session, and update this file before reaching it.
 
 ## Next session: start here
-Prompt: "Continue Actum. Read actum/HANDOFF.md and the ledger at actum/.superpowers/sdd/2026-12-19-actum-v1/progress.md. Resume superpowers:subagent-driven-development on docs/superpowers/plans/2026-12-19-actum-v1.md at Task 15 (see Current state): dispatch the Sonnet builder with the existing task-15-brief.md and the carry-over items, then run an Opus review and the fix loop, then Task 16, then the final whole-branch review. internal/guide/guide.md is final (the builder commits it but does not rewrite it); evals/tasks.md waits for Task 16. Never run railway or actum deploy. Check usage between tasks; stop and update HANDOFF.md at 85% or when the next task would cross it."
+Prompt: "Continue Actum. Read actum/HANDOFF.md (Current state) and the ledger at actum/.superpowers/sdd/2026-12-19-actum-v1/progress.md. All 16 tasks, the final review and its fix wave are done. If I approve: (1) dispatch one Sonnet fixer for the hasFunc DAG blow-up (a done set beside onPath; also check Marshal and Validate), with a regression test, then a short Sonnet re-review; (2) have Opus add the 6 guide words. Then use superpowers:finishing-a-development-branch and ask me before any merge or push. Never run railway or actum deploy. Check usage; stop and update HANDOFF.md at 85%."
