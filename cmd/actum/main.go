@@ -21,7 +21,7 @@ const usage = `usage: actum <command> [args]
   run file.act [action] [--args '{json}'] [key=value ...] [--json]
   test file.act [--json]
   types file.act [--mcp name] [--json]
-  serve file.act
+  serve file.act [--json] [--http ADDR]
   guide [--full]
   version`
 

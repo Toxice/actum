@@ -154,8 +154,13 @@ func (rt *Runtime) ScrubText(s string) string { return rt.scrubText(s) }
 
 func (rt *Runtime) addScrub(s string) {
 	rt.scrubMu.Lock()
+	defer rt.scrubMu.Unlock()
+	for _, e := range rt.extra { // basic-auth calls repeat the same value; keep the list from growing for ever
+		if e == s {
+			return
+		}
+	}
 	rt.extra = append(rt.extra, s)
-	rt.scrubMu.Unlock()
 }
 
 // scrubText hides every secret value in s, longest first so "abcdef" is not left as "***def".
