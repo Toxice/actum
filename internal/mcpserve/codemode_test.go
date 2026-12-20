@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -19,6 +20,15 @@ action add_note(title: str "Note title") -> {id: str}
 action double(x: int) -> int
   "Double it."
 { return x * 2 }
+
+action each(xs: list<str>, f: any) -> any
+  "Maps f over xs."
+  allow net "api.test"
+{ return xs.map(f) }
+
+fn hidden(x: int) -> int { return x }
+
+let LIMIT = 5
 `
 
 func callScript(t *testing.T, cs *mcp.ClientSession, src string) *mcp.CallToolResult {
@@ -38,10 +48,57 @@ func TestCodeModeCallsActions(t *testing.T) {
 	if !strings.Contains(desc, "double(x: int) -> int  // Double it.") || !strings.Contains(desc, "add_note(title: str)") {
 		t.Errorf("run_script description lacks the signatures:\n%s", desc)
 	}
-	res := callScript(t, cs, "let rs = par([1, 2, 3], (x) => double(x))\nreturn {rs: rs, id: add_note(\"a\").id}\n")
+	res := callScript(t, cs, "return par([1, 2], (x) => [double(x), add_note(\"n\").id])\n")
+	var got struct{ Result [][]any }
 	b, _ := json.Marshal(res.StructuredContent)
-	if res.IsError || string(b) != `{"result":{"id":"p1","rs":[2,4,6]}}` && string(b) != `{"result":{"rs":[2,4,6],"id":"p1"}}` {
+	json.Unmarshal(b, &got)
+	if res.IsError || len(got.Result) != 2 || got.Result[0][0] != float64(2) || got.Result[1][0] != float64(4) || got.Result[1][1] != "p1" {
 		t.Fatalf("res: %v %s %s", res.IsError, b, text(res))
+	}
+}
+
+func TestCodeModeLambdaCannotBorrowActionPerms(t *testing.T) {
+	cs, _ := newClient(t, cmSrc)
+	res := callScript(t, cs, "return each([\"a\"], (u) => http.get(\"https://api.test/boom\"))\n")
+	if !res.IsError || !strings.Contains(text(res), "type_error") || strings.Contains(text(res), "internal_error") {
+		t.Fatalf("res: %v %s", res.IsError, text(res))
+	}
+}
+
+func TestCodeModeRejectsDeclarations(t *testing.T) {
+	cs, _ := newClient(t, cmSrc)
+	for _, src := range []string{"fn f() -> int { return 1 }\nreturn f()\n", "type T = {a: int}\nreturn 1\n", "use \"./x.act\"\nreturn 1\n"} {
+		res := callScript(t, cs, src)
+		if !res.IsError || !strings.Contains(text(res), "statements only") {
+			t.Errorf("%q: %v %s", src, res.IsError, text(res))
+		}
+	}
+}
+
+func TestCodeModeHidesPrivateFnsAndConsts(t *testing.T) {
+	cs, _ := newClient(t, cmSrc)
+	for _, src := range []string{"return hidden(1)\n", "return LIMIT\n"} {
+		res := callScript(t, cs, src)
+		if !res.IsError || !strings.Contains(text(res), "unknown_name") {
+			t.Errorf("%q: %v %s", src, res.IsError, text(res))
+		}
+	}
+	if res := callScript(t, cs, "let k = 2\nreturn double(k)\n"); res.IsError {
+		t.Errorf("own lets and actions must work: %s", text(res))
+	}
+}
+
+func TestCodeModeTimeout(t *testing.T) {
+	old := scriptTimeout
+	scriptTimeout = 20 * time.Millisecond
+	defer func() { scriptTimeout = old }()
+	cs, _ := newClient(t, cmSrc)
+	res := callScript(t, cs, "while true { }\n")
+	if !res.IsError || !strings.Contains(text(res), "timeout") {
+		t.Fatalf("res: %v %s", res.IsError, text(res))
+	}
+	if r := callScript(t, cs, "return 1\n"); r.IsError {
+		t.Fatalf("server died: %s", text(r))
 	}
 }
 
