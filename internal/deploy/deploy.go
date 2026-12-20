@@ -53,31 +53,28 @@ func writeNew(path, text string) (bool, error) {
 }
 
 // WriteDockerfile writes dir/Dockerfile for the entry file (a name relative to dir). It reports false and
-// leaves the file alone when a Dockerfile already exists. It uses the local actum-linux binary when dir has one.
+// leaves the file alone when a Dockerfile already exists. Otherwise it needs the local actum-linux binary in dir
+// (scripts/build.sh makes it) and stops with missing_binary when that is absent.
+// shortcut: no Dockerfile that builds actum itself; restore the `go install github.com/toxice/actum/cmd/actum@latest` variant once the module is published.
 func WriteDockerfile(dir, entry string) (bool, error) {
 	if !entryPat.MatchString(entry) {
 		return false, errs.New("bad_entry",
 			fmt.Sprintf("the file name %q has characters the Dockerfile cannot take", entry),
 			"rename the file to use letters, digits, . _ - only, and do not start it with -")
 	}
-	cmd := fmt.Sprintf(cmdTemplate, entry)
-	var text string
-	if _, err := os.Stat(filepath.Join(dir, "actum-linux")); err == nil {
-		text = "FROM alpine:3.21\n" +
-			"COPY actum-linux /usr/local/bin/actum\n" +
-			"RUN chmod +x /usr/local/bin/actum\n" +
-			"WORKDIR /app\n" +
-			"COPY . .\n" +
-			"ENV ACTUM_DATA_DIR=/data\n" + cmd + "\n"
-	} else {
-		text = "FROM golang:1.27-alpine AS build\n" +
-			"RUN go install github.com/toxice/actum/cmd/actum@latest\n" +
-			"FROM alpine:3.21\n" +
-			"COPY --from=build /go/bin/actum /usr/local/bin/actum\n" +
-			"WORKDIR /app\n" +
-			"COPY . .\n" +
-			"ENV ACTUM_DATA_DIR=/data\n" + cmd + "\n"
+	if _, err := os.Stat(filepath.Join(dir, "Dockerfile")); err == nil {
+		return false, nil
 	}
+	if _, err := os.Stat(filepath.Join(dir, "actum-linux")); err != nil {
+		return false, errs.New("missing_binary", "there is no actum-linux next to "+entry+", and actum is not published yet, so Railway cannot build it",
+			"run scripts/build.sh and copy dist/actum-linux next to "+entry+", then run deploy again")
+	}
+	text := "FROM alpine:3.21\n" +
+		"COPY actum-linux /usr/local/bin/actum\n" +
+		"RUN chmod +x /usr/local/bin/actum\n" +
+		"WORKDIR /app\n" +
+		"COPY . .\n" +
+		"ENV ACTUM_DATA_DIR=/data\n" + fmt.Sprintf(cmdTemplate, entry) + "\n"
 	return writeNew(filepath.Join(dir, "Dockerfile"), text)
 }
 
@@ -123,9 +120,8 @@ func checkEnvIgnored(dir string) error {
 		"add the line .env to .railwayignore or .gitignore, then run: railway up")
 }
 
-// Instructions lists the Railway variables to set (declared secret names and ACTUM_TOKEN, sorted) and the
-// volume command. It never reads a value.
-func Instructions(p *program.Program) string {
+// Variables lists the Railway variables to set: declared secret names and ACTUM_TOKEN, sorted. It never reads a value.
+func Variables(p *program.Program) []string {
 	set := map[string]bool{"ACTUM_TOKEN": true}
 	for name := range p.Secrets {
 		set[name] = true
@@ -135,6 +131,15 @@ func Instructions(p *program.Program) string {
 		names = append(names, n)
 	}
 	sort.Strings(names)
+	return names
+}
+
+// VolumeCommand adds the volume that keeps the store and the run log across redeploys.
+const VolumeCommand = "railway volume add --mount-path /data"
+
+// Instructions lists the Railway variables to set and the volume command. It never reads a value.
+func Instructions(p *program.Program) string {
+	names := Variables(p)
 	var b strings.Builder
 	b.WriteString("Next steps for Railway. actum never reads or prints the values; you set them.\n")
 	b.WriteString("1. Set these variables (dashboard, or railway variable set NAME=<value>):\n")
@@ -146,7 +151,7 @@ func Instructions(p *program.Program) string {
 		}
 	}
 	b.WriteString("2. Add a volume at /data, so the store and the run log survive redeploys:\n")
-	b.WriteString("     railway volume add --mount-path /data\n")
+	b.WriteString("     " + VolumeCommand + "\n")
 	return b.String()
 }
 

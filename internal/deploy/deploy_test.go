@@ -12,15 +12,6 @@ import (
 	"github.com/toxice/actum/internal/program"
 )
 
-const goBuildDockerfile = "FROM golang:1.27-alpine AS build\n" +
-	"RUN go install github.com/toxice/actum/cmd/actum@latest\n" +
-	"FROM alpine:3.21\n" +
-	"COPY --from=build /go/bin/actum /usr/local/bin/actum\n" +
-	"WORKDIR /app\n" +
-	"COPY . .\n" +
-	"ENV ACTUM_DATA_DIR=/data\n" +
-	"CMD [\"sh\", \"-c\", \"actum serve app.act --http 0.0.0.0:${PORT:-8080}\"]\n"
-
 const localBinDockerfile = "FROM alpine:3.21\n" +
 	"COPY actum-linux /usr/local/bin/actum\n" +
 	"RUN chmod +x /usr/local/bin/actum\n" +
@@ -31,6 +22,9 @@ const localBinDockerfile = "FROM alpine:3.21\n" +
 
 func TestDockerfileWrittenOnce(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "actum-linux"), []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	wrote, err := WriteDockerfile(dir, "app.act")
 	if err != nil || !wrote {
 		t.Fatalf("first write: wrote=%v err=%v", wrote, err)
@@ -40,7 +34,7 @@ func TestDockerfileWrittenOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(b) != goBuildDockerfile {
+	if string(b) != localBinDockerfile {
 		t.Fatalf("Dockerfile text:\n%s", b)
 	}
 	if strings.Contains(string(b), "\r") {
@@ -55,6 +49,24 @@ func TestDockerfileWrittenOnce(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(path); string(b) != "mine" {
 		t.Fatalf("existing Dockerfile was overwritten: %q", b)
+	}
+}
+
+func TestDockerfileNeedsTheLocalBinary(t *testing.T) {
+	dir := t.TempDir()
+	wrote, err := WriteDockerfile(dir, "app.act")
+	var e *errs.Error
+	if !errors.As(err, &e) || e.Code != "missing_binary" || wrote || !strings.Contains(e.Fix, "scripts/build.sh") || !strings.Contains(e.Fix, "dist/actum-linux") || !strings.Contains(e.Fix, "app.act") {
+		t.Fatalf("want missing_binary with the build fix, got wrote=%v err=%v", wrote, err)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "Dockerfile")); statErr == nil {
+		t.Fatal("no Dockerfile may be written without the binary")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("mine"), 0o644); err != nil { // a Dockerfile of the user's own is kept, binary or not
+		t.Fatal(err)
+	}
+	if wrote, err = WriteDockerfile(dir, "app.act"); err != nil || wrote {
+		t.Fatalf("existing Dockerfile: wrote=%v err=%v", wrote, err)
 	}
 }
 

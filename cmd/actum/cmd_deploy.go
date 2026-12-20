@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -14,7 +15,7 @@ import (
 // `railway up` when the Railway CLI is installed.
 func cmdDeploy(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("deploy", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "print errors as JSON")
+	asJSON := fs.Bool("json", false, "print one JSON record instead of text; errors too")
 	pos, code := parseArgs(fs, args, stderr)
 	if code >= 0 {
 		return code
@@ -27,29 +28,47 @@ func cmdDeploy(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	// p.Dir is the entry file's folder, so the entry is its bare file name.
-	wrote, err := deploy.WriteDockerfile(p.Dir, filepath.Base(pos[0]))
+	wroteDocker, err := deploy.WriteDockerfile(p.Dir, filepath.Base(pos[0]))
 	if err != nil {
 		printErrs(stderr, []*errs.Error{asErr(err)}, nil, *asJSON)
 		return 1
-	}
-	if wrote {
-		fmt.Fprintln(stdout, "wrote Dockerfile")
-	} else {
-		fmt.Fprintln(stdout, "kept the existing Dockerfile")
 	}
 	ignored, err := deploy.WriteIgnoreFiles(p.Dir)
 	if err != nil {
 		printErrs(stderr, []*errs.Error{asErr(err)}, nil, *asJSON)
 		return 1
 	}
-	for _, name := range ignored {
-		fmt.Fprintln(stdout, "wrote "+name)
+	wrote := ignored
+	if wroteDocker {
+		wrote = append([]string{"Dockerfile"}, ignored...)
 	}
-	fmt.Fprint(stdout, deploy.Instructions(p))
-	found, err := deploy.Up(p.Dir, stdout, stderr)
+	upOut := stdout
+	if *asJSON {
+		upOut = stderr // stdout carries the JSON record only
+	} else {
+		if wroteDocker {
+			fmt.Fprintln(stdout, "wrote Dockerfile")
+		} else {
+			fmt.Fprintln(stdout, "kept the existing Dockerfile")
+		}
+		for _, name := range ignored {
+			fmt.Fprintln(stdout, "wrote "+name)
+		}
+		fmt.Fprint(stdout, deploy.Instructions(p))
+	}
+	found, err := deploy.Up(p.Dir, upOut, stderr)
 	if err != nil {
 		printErrs(stderr, []*errs.Error{asErr(err)}, nil, *asJSON)
 		return 1
+	}
+	if *asJSON {
+		railway := "ran"
+		if !found {
+			railway = "not_found"
+		}
+		b, _ := json.Marshal(map[string]any{"wrote": wrote, "variables": deploy.Variables(p), "volume": deploy.VolumeCommand, "railway": railway})
+		fmt.Fprintln(stdout, string(b))
+		return 0
 	}
 	if !found {
 		fmt.Fprintln(stdout, "install the Railway CLI, then run: railway up")

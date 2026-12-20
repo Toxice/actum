@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -14,12 +15,13 @@ import (
 	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/actum/internal/mcpserve"
 )
 
 func cmdTypes(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("types", flag.ContinueOnError)
 	mcpName := fs.String("mcp", "", "list the tools of this declared mcp server instead")
-	asJSON := fs.Bool("json", false, "print errors as JSON")
+	asJSON := fs.Bool("json", false, "print JSON schemas instead of text; errors as JSON too")
 	pos, code := parseArgs(fs, args, stderr)
 	if code >= 0 {
 		return code
@@ -33,6 +35,11 @@ func cmdTypes(args []string, stdout, stderr io.Writer) int {
 	}
 	if *mcpName != "" {
 		return typesMCP(*mcpName, p.MCPs, p.Dir, *asJSON, stdout, stderr)
+	}
+	if *asJSON {
+		b, _ := json.Marshal(mcpserve.ToolSchemas(p))
+		fmt.Fprintln(stdout, string(b))
+		return 0
 	}
 	names := make([]string, 0, len(p.Actions))
 	for n := range p.Actions {
@@ -86,6 +93,15 @@ func typesMCP(name string, decls map[string]*ast.MCPDecl, dir string, asJSON boo
 		return 1
 	}
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
+	if asJSON {
+		list := []map[string]any{}
+		for _, t := range tools {
+			list = append(list, map[string]any{"name": t.Name, "description": scrubber(secrets)(t.Description), "inputSchema": t.InputSchema})
+		}
+		b, _ := json.Marshal(list)
+		fmt.Fprintln(stdout, string(b))
+		return 0
+	}
 	for _, t := range tools {
 		line := t.Name + "(" + schemaParams(t.InputSchema) + ")"
 		if d := strings.Join(strings.Fields(t.Description), " "); d != "" {

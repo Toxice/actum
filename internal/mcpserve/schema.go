@@ -1,6 +1,8 @@
 package mcpserve
 
 import (
+	"sort"
+
 	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/program"
 	"github.com/toxice/actum/internal/types"
@@ -45,6 +47,26 @@ func outputSchema(p *program.Program, a *ast.Action) (schema map[string]any, wra
 		return types.JSONSchema(t), false
 	}
 	return map[string]any{"type": "object", "properties": map[string]any{"result": types.JSONSchema(t)}, "required": []string{"result"}}, true
+}
+
+// ToolSchemas lists every action as the tool a client would see: name, signature, description, inputSchema and
+// outputSchema (when there is a return type), sorted by name. `actum types --json` prints it.
+func ToolSchemas(p *program.Program) []map[string]any {
+	names := make([]string, 0, len(p.Actions))
+	for n := range p.Actions {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	out := []map[string]any{}
+	for _, n := range names {
+		a := p.Actions[n]
+		t := map[string]any{"name": n, "signature": p.Signature(a), "description": a.Desc, "inputSchema": inputSchema(p, a)}
+		if o, _ := outputSchema(p, a); o != nil {
+			t["outputSchema"] = o
+		}
+		out = append(out, t)
+	}
+	return out
 }
 
 // readOnly is true when the action has no allow net, run, write, mcp or store.

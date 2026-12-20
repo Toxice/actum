@@ -155,6 +155,59 @@ test "sum" {
 	}
 }
 
+func TestTestCmdJSON(t *testing.T) {
+	f := write(t, "server t \"t\"\n\ntest \"sum\" {\n  expect 1 + 1 == 2\n}\n\ntest \"bad\" {\n  expect 1 == 2\n}\n")
+	out, stderr, code := run(t, nil, "test", "--json", f)
+	var got struct {
+		Passed, Failed int
+		Results        []struct {
+			Name  string
+			OK    bool
+			Error *errs.Error
+		}
+	}
+	if code != 1 || stderr != "" || strings.Count(strings.TrimSpace(out), "\n") != 0 || json.Unmarshal([]byte(out), &got) != nil {
+		t.Fatalf("exit %d out %q err %q", code, out, stderr)
+	}
+	if got.Passed != 1 || got.Failed != 1 || len(got.Results) != 2 || got.Results[0].Name != "sum" || !got.Results[0].OK || got.Results[0].Error != nil ||
+		got.Results[1].OK || got.Results[1].Error == nil || got.Results[1].Error.Code == "" {
+		t.Fatalf("record: %+v", got)
+	}
+	f = write(t, "server t \"t\"\n\ntest \"sum\" {\n  expect 1 + 1 == 2\n}\n")
+	if out, _, code = run(t, nil, "test", "--json", f); code != 0 || !strings.Contains(out, `"failed":0`) {
+		t.Fatalf("passing run: exit %d out %q", code, out)
+	}
+}
+
+func TestTypesJSON(t *testing.T) {
+	f := write(t, `server notes "Notes"
+
+action add_note(title: str "The title", n: int = 1) -> {id: str}
+  "Save a note."
+  allow net "api.notion.com"
+{
+  return {id: "1"}
+}
+`)
+	out, stderr, code := run(t, nil, "types", "--json", f)
+	var got []struct {
+		Name, Signature, Description string
+		InputSchema                  struct {
+			Required   []string
+			Properties map[string]struct{ Type, Description string }
+		}
+		OutputSchema map[string]any
+	}
+	if code != 0 || stderr != "" || json.Unmarshal([]byte(out), &got) != nil || len(got) != 1 {
+		t.Fatalf("exit %d out %q err %q", code, out, stderr)
+	}
+	g := got[0]
+	if g.Name != "add_note" || g.Description != "Save a note." || !strings.Contains(g.Signature, "[net: api.notion.com]") ||
+		strings.Join(g.InputSchema.Required, ",") != "title" || g.InputSchema.Properties["title"].Type != "string" || g.InputSchema.Properties["title"].Description != "The title" || g.OutputSchema["type"] != "object" {
+		t.Fatalf("record: %+v", g)
+	}
+}
+
 func TestTypes(t *testing.T) {
 	f := write(t, `server notes "Notes"
 
