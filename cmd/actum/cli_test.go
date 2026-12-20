@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -26,6 +27,7 @@ func TestMain(m *testing.M) {
 	bin = filepath.Join(dir, "actum.exe")
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "build failed: %v\n%s", err, out)
+		os.RemoveAll(dir)
 		os.Exit(1)
 	}
 	code := m.Run()
@@ -166,13 +168,14 @@ action add_note(title: str, body: str) -> {id: str}
 action sh(cmd: str) -> str
   "Run a command."
   allow run "sh"
+  allow run "bash"
 {
   return "x"
 }
 `)
 	out, _, code := run(t, nil, "types", f)
-	want := `add_note(title: str, body: str) -> {id: str}  // Save a note.  [net: api.notion.com]`
-	if code != 0 || !strings.Contains(out, want) || !strings.Contains(out, "[unrestricted]") {
+	want := `add_note(title: str, body: str) -> {id: str}  // Save a note.  [net: api.notion.com]` + "\n"
+	if code != 0 || !strings.Contains(out, want) || !strings.Contains(out, "// Run a command.  [unrestricted]\n") {
 		t.Fatalf("exit %d out %q", code, out)
 	}
 }
@@ -224,5 +227,94 @@ action go() -> any
 		if strings.Contains(out+stderr, secret) {
 			t.Fatalf("%v: secret printed:\nstdout %q\nstderr %q", args, out, stderr)
 		}
+	}
+}
+
+// echoProg returns the Authorization header the server saw, with status 200, so a secret reaches stdout.
+func echoProg(url, auth string) string {
+	return fmt.Sprintf(`server s "s"
+
+secret KEY
+secret KEY2
+
+action go() -> any
+  "Call."
+  allow net "127.0.0.1"
+{
+  return json.parse(http.get("%s/x", auth: %s))
+}
+`, url, auth)
+}
+
+func echoServer(t *testing.T) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]string{"seen": r.Header.Get("Authorization")})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestSecretScrubbedInResult(t *testing.T) {
+	srv := echoServer(t)
+	// the JSON-escaped form of this secret differs from the raw one (& " < >)
+	const tricky = `p&ss"<1>`
+	out, stderr, code := run(t, []string{"KEY=" + tricky, "KEY2=x"}, "run", write(t, echoProg(srv.URL, "KEY")), "go")
+	if code != 0 || strings.Contains(out+stderr, tricky) || strings.Contains(out, `p\u0026ss`) || !strings.Contains(out, "***") {
+		t.Fatalf("exit %d out %q err %q", code, out, stderr)
+	}
+}
+
+func TestBasicAuthScrubbedInResult(t *testing.T) {
+	srv := echoServer(t)
+	out, stderr, code := run(t, []string{"KEY=bob", "KEY2=hunter2"}, "run", write(t, echoProg(srv.URL, "basic(KEY, KEY2)")), "go")
+	b64 := base64.StdEncoding.EncodeToString([]byte("bob:hunter2"))
+	if code != 0 || strings.Contains(out+stderr, b64) || strings.Contains(out+stderr, "hunter2") {
+		t.Fatalf("exit %d out %q err %q", code, out, stderr)
+	}
+}
+
+func TestOverlappingSecretsScrubbedLongestFirst(t *testing.T) {
+	srv := echoServer(t)
+	prog := echoProg(srv.URL, "KEY2")
+	out, _, code := run(t, []string{"KEY=abc", "KEY2=abcdef"}, "run", write(t, prog), "go")
+	if code != 0 || strings.Contains(out, "def") {
+		t.Fatalf("exit %d out %q", code, out)
+	}
+}
+
+func TestWarningsUnderJSON(t *testing.T) {
+	// KEY is declared but not set: a missing_secret warning, and the run itself succeeds
+	f := write(t, "server s \"s\"\n\nsecret KEY\n\naction go() -> int\n  \"Go.\"\n{\n  return 1\n}\n")
+	out, stderr, code := run(t, nil, "run", f, "go", "--json")
+	var list []errs.Error
+	if code != 0 || strings.TrimSpace(out) != "1" || json.Unmarshal([]byte(stderr), &list) != nil || len(list) == 0 || !list[0].Warning {
+		t.Fatalf("exit %d out %q stderr %q", code, out, stderr)
+	}
+}
+
+func TestDotEnvErrorUnderJSON(t *testing.T) {
+	f := write(t, "return 1\n")
+	if err := os.Mkdir(filepath.Join(filepath.Dir(f), ".env"), 0o755); err != nil { // a folder: unreadable as a file
+		t.Fatal(err)
+	}
+	_, stderr, code := run(t, nil, "run", f, "--json")
+	var list []errs.Error
+	if code != 1 || json.Unmarshal([]byte(stderr), &list) != nil || len(list) != 1 {
+		t.Fatalf("exit %d stderr %q", code, stderr)
+	}
+}
+
+func TestFailLineScrubbed(t *testing.T) {
+	f := write(t, `server t "t"
+
+secret KEY
+
+test "leaky" {
+  expect KEY == "never"
+}
+`)
+	out, _, _ := run(t, []string{"KEY=realvalue99"}, "test", f)
+	if strings.Contains(out, "realvalue99") {
+		t.Fatalf("secret printed: %q", out)
 	}
 }

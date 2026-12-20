@@ -4,8 +4,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/host"
 	"github.com/toxice/actum/internal/testrun"
 )
 
@@ -24,6 +27,18 @@ func cmdTest(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return 1
 	}
+	// Test secrets are placeholders ("test-NAME") unless the environment has real ones; hide both.
+	dotenv, _ := host.LoadDotEnv(filepath.Join(p.Dir, ".env"))
+	var secrets []string
+	for name := range p.Secrets {
+		secrets = append(secrets, "test-"+name)
+		if v, ok := os.LookupEnv(name); ok {
+			secrets = append(secrets, v)
+		} else if v, ok := dotenv[name]; ok {
+			secrets = append(secrets, v)
+		}
+	}
+	scrub := scrubber(secrets)
 	rep := testrun.Run(p)
 	for _, r := range rep.Results {
 		if r.OK {
@@ -34,7 +49,7 @@ func cmdTest(args []string, stdout, stderr io.Writer) int {
 		if e == nil {
 			e = errs.New("expect_failed", "the test failed", "")
 		}
-		fmt.Fprintln(stdout, "FAIL "+r.Name+": "+e.Code+": "+e.Message+fixSuffix(e))
+		fmt.Fprintln(stdout, scrub("FAIL "+r.Name+": "+e.Code+": "+e.Message+fixSuffix(e)))
 	}
 	fmt.Fprintf(stdout, "%d passed, %d failed\n", rep.Passed, rep.Failed)
 	if rep.Failed > 0 {

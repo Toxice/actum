@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
@@ -63,17 +64,23 @@ func cmdTypes(args []string, stdout, stderr io.Writer) int {
 		if d := strings.Join(strings.Fields(a.Desc), " "); d != "" {
 			line += "  // " + d
 		}
+		var tags []string
+		unrestricted := false
 		for _, al := range a.Allows {
-			switch al.Kind {
-			case "run":
-				line += "  [unrestricted]"
+			switch {
+			case al.Kind == "run":
+				unrestricted = true
+			case len(al.Values) > 0:
+				tags = append(tags, "["+al.Kind+": "+strings.Join(al.Values, ", ")+"]")
 			default:
-				line += "  [" + al.Kind
-				if len(al.Values) > 0 {
-					line += ": " + strings.Join(al.Values, ", ")
-				}
-				line += "]"
+				tags = append(tags, "["+al.Kind+"]")
 			}
+		}
+		if unrestricted {
+			tags = append(tags, "[unrestricted]")
+		}
+		if len(tags) > 0 {
+			line += "  " + strings.Join(tags, " ")
 		}
 		fmt.Fprintln(stdout, line)
 	}
@@ -95,8 +102,12 @@ func typesMCP(name string, decls map[string]*ast.MCPDecl, dir string, asJSON boo
 	var secrets []string
 	if d.Auth != "" {
 		dotenv, err := host.LoadDotEnv(filepath.Join(dir, ".env"))
+		if err != nil {
+			printErrs(stderr, []*errs.Error{asErr(err)}, nil, asJSON)
+			return 1
+		}
 		tok, found := os.LookupEnv(d.Auth)
-		if !found && err == nil {
+		if !found {
 			tok, found = dotenv[d.Auth]
 		}
 		if !found {
@@ -105,13 +116,15 @@ func typesMCP(name string, decls map[string]*ast.MCPDecl, dir string, asJSON boo
 		}
 		srv.Token, secrets = tok, []string{tok}
 	}
-	tools, err := host.ListTools(context.Background(), name, srv)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	tools, err := host.ListTools(ctx, name, srv)
 	if err != nil {
 		e, isErr := err.(*errs.Error)
 		if !isErr {
 			e = errs.New("mcp_error", err.Error(), "check that the server runs and that its address and auth are right")
 		}
-		printErrs(stderr, []*errs.Error{e}, secrets, asJSON)
+		printErrs(stderr, []*errs.Error{e}, scrubber(secrets), asJSON)
 		return 1
 	}
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
@@ -120,7 +133,7 @@ func typesMCP(name string, decls map[string]*ast.MCPDecl, dir string, asJSON boo
 		if d := strings.Join(strings.Fields(t.Description), " "); d != "" {
 			line += "  // " + d
 		}
-		fmt.Fprintln(stdout, scrubText(line, secrets))
+		fmt.Fprintln(stdout, scrubber(secrets)(line))
 	}
 	return 0
 }
