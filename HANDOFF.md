@@ -2,7 +2,7 @@
 
 Actum is a small language that AI agents write and run, for MCP servers, automation actions, pipelines and Code Mode. The interpreter is written in Go.
 
-## Status (2026-12-20, seventh session stopped at 67% usage: all 16 tasks done, the final review is done, and its fix wave is in and re-reviewed. One small follow-up awaits the user's OK.)
+## Status (2026-12-20, seventh session ended at 81% usage: v1 is complete; all tasks, the final review and the follow-up fixes are done and reviewed. Waiting only on the merge/PR decision.)
 
 - Spec (approved): `docs/superpowers/specs/2026-12-19-actum-language-design.md`
 - Plan (16 tasks): `docs/superpowers/plans/2026-12-19-actum-v1.md`
@@ -42,8 +42,12 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
   - There is one snake_case regex (`errs.Snake`).
   - Spec §5.16 lists all the error codes.
   - There is a CI file, `.github/workflows/ci.yml`. It is unverified until a push.
-- **Open (needs the user's OK): the `hasFunc` DAG blow-up.** A shared value like `a = [a, a]`, repeated 30 times, makes the action-argument check exponential, so a Code Mode script can pin a CPU. The fix is about 3 lines (a "done" set next to `onPath` in internal/interp/interp.go `hasFunc`, plus a test). Marshal and Validate were not checked for the same problem. Small optional guide edit, 6 words: `// constant, read-only` and "needs actum-linux next to f.act".
-- Then: superpowers:finishing-a-development-branch (merge, PR or keep). Ask the user before any merge or push. The first push runs CI, which is the first Linux and `-race` run.
+- Follow-ups after the fix wave. The user approved these, and each was reviewed:
+  - 4420375: `hasFunc` and `deepEqual` now walk shared values in linear time; `a == a` on a cycle is now true.
+  - b71bdcb: `value.Marshal` stops at 10 MB with `too_large`, and `deepEqual` remembers pairs already proven equal.
+  - 9ee4a3e: 6 guide words (read-only constants, `env()` refused in Code Mode, deploy needs `actum-linux`). The guide is now 1,498 words.
+  - 9b5b8cf: string interpolation of a value over 10 MB gives "<value larger than 10 MB>" instead of hanging.
+- **Next: superpowers:finishing-a-development-branch (merge, PR or keep).** Ask the user before any merge or push. The first push runs CI, which is the first Linux and `-race` run.
 - Every ruling and deferred minor is listed in `docs/v1-rulings.md`.
 - Eval (spec §8.6): 5 Haiku agents, given only the guide, wrote 5 programs. All 5 passed `check` on the first try, and all must-include items were met (evals/results.md).
 - Start-up (spec §8.8): Linux median is 3.7 ms. Windows is 41.6 ms, bounded by Windows process creation (whoami.exe takes 49.5 ms).
@@ -99,4 +103,4 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
 - Stop at the usage limit the user gives for the session, and update this file before reaching it.
 
 ## Next session: start here
-Prompt: "Continue Actum. Read actum/HANDOFF.md (Current state) and the ledger at actum/.superpowers/sdd/2026-12-19-actum-v1/progress.md. All 16 tasks, the final review and its fix wave are done. If I approve: (1) dispatch one Sonnet fixer for the hasFunc DAG blow-up (a done set beside onPath; also check Marshal and Validate), with a regression test, then a short Sonnet re-review; (2) have Opus add the 6 guide words. Then use superpowers:finishing-a-development-branch and ask me before any merge or push. Never run railway or actum deploy. Check usage; stop and update HANDOFF.md at 85%."
+Prompt: "Continue Actum. Read actum/HANDOFF.md. v1 is complete on feat/actum-v1 (all tasks, the final review and the fixes are reviewed). Run superpowers:finishing-a-development-branch: run the full test suite, then ask me to merge into main, open a PR, or keep the branch. The first push runs CI, which is the first Linux and -race run. After it is merged, delete .superpowers/sdd/2026-12-19-actum-v1 (docs/v1-rulings.md keeps the rulings). Optional later: in Claude Code, run `claude mcp add actum-notes -- <abs>/dist/actum.exe serve <abs>/examples/notes.act`."
