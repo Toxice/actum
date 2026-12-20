@@ -67,7 +67,12 @@ type checker struct {
 }
 
 // Check returns every finding for p, sorted by file, line and column. Warnings have Warning set.
-func Check(p *program.Program) []*errs.Error {
+func Check(p *program.Program) (out []*errs.Error) {
+	defer func() {
+		if r := recover(); r != nil {
+			out = []*errs.Error{panicError(r)}
+		}
+	}()
 	c := &checker{p: p, seen: map[string]bool{}, cx: &ctx{who: "this program"}}
 	c.global = newScope(nil)
 	for name := range p.Secrets {
@@ -209,7 +214,11 @@ func (c *checker) file(f *ast.File) {
 func (c *checker) params(params []ast.Param, types []types.Type, sc *scope) {
 	for i, pr := range params {
 		if pr.Default != nil {
-			c.expect(pr.Default, c.val(pr.Default, sc, "used as a default"), types[i], "the default of "+pr.Name)
+			if hasSecret(types[i]) { // fn f(k: secret = KEY)
+				c.expr(pr.Default, sc)
+			} else {
+				c.expect(pr.Default, c.val(pr.Default, sc, "used as a default"), types[i], "the default of "+pr.Name)
+			}
 		}
 		sc.declare(pr.Name, types[i], 0)
 	}
@@ -327,16 +336,16 @@ func (c *checker) assign(n *ast.Assign, sc *scope) {
 	id, isIdent := n.Target.(*ast.Ident)
 	if !isIdent {
 		c.expr(n.Target, sc)
-		if vt == types.Secret {
+		if hasSecret(vt) {
 			c.leak(n.Value.P(), "assigned into a field or list slot")
 		}
 		return
 	}
 	tt := c.ident(id, sc)
 	switch {
-	case vt == types.Secret && tt != types.Secret:
+	case hasSecret(vt) && !hasSecret(tt):
 		c.leak(n.Value.P(), "assigned to a place that is not a secret")
-	case vt != types.Secret && tt != types.Secret && !types.Assignable(vt, loosen(tt)) && !types.Assignable(tt, loosen(vt)):
+	case !hasSecret(vt) && !hasSecret(tt) && !types.Assignable(vt, loosen(tt)) && !types.Assignable(tt, loosen(vt)):
 		// either direction fits: `let total = 0` then `total = total + 1.5` is fine at run time
 		c.add(n.Value.P(), "type_error", "cannot assign a "+vt.String()+" to "+id.Name+", which holds a "+tt.String(), "assign a "+tt.String()+" value, or use a new name with let")
 	}
@@ -353,4 +362,9 @@ func (c *checker) ret(n *ast.Return, sc *scope) {
 	if c.cx.ret != nil && c.cx.lambda == 0 {
 		c.expect(n.Value, t, c.cx.ret, "the return value")
 	}
+}
+
+// panicError turns a checker panic into one error, so `actum check` never crashes on a program it cannot follow.
+func panicError(r any) *errs.Error {
+	return errs.New("internal_error", fmt.Sprint("the checker failed: ", r), "this is a bug in actum; please report it with the program")
 }

@@ -107,7 +107,7 @@ func (c *checker) checkPerms(pos errs.Pos, callee string, args []ast.Expr) {
 			}
 		}
 	case callee == "run":
-		if cmd, ok := litStr(args[0]); ok && !ps.Cmd(cmd) {
+		if cmd, ok := litStr(arg(0)); ok && !ps.Cmd(cmd) {
 			name := filepath.Base(strings.ReplaceAll(cmd, `\`, "/"))
 			clause := strings.TrimSuffix(name, filepath.Ext(name))
 			if strings.ContainsAny(cmd, `/\`) { // a program given by path needs that path in the allow

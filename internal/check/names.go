@@ -38,7 +38,7 @@ var (
 	globalFns = map[string]bi{
 		"env": {1, 2, nil, types.Any}, "log": {1, 2, nil, types.Any}, "uuid": {0, 0, nil, types.Str},
 		"par": {2, 2, []string{"limit"}, &types.List{Elem: types.Any}}, "run": {1, 2, []string{"stdin", "env", "cwd", "timeout"}, runResult},
-		"basic": {2, 2, nil, types.Any},
+		"basic": {2, 2, nil, types.Secret},
 	}
 
 	// method name -> {min, max} arguments
@@ -71,7 +71,7 @@ func (c *checker) namesInScope(sc *scope) []string {
 // ident resolves a bare name. A secret read from outside the current lambda is a capture.
 func (c *checker) ident(n *ast.Ident, sc *scope) types.Type {
 	if s := sc.lookup(n.Name); s != nil {
-		if s.t == types.Secret && s.depth < c.cx.lambda {
+		if hasSecret(s.t) && s.depth < c.cx.lambda {
 			c.add(n.Pos, "secret_leak", "the secret "+n.Name+" is captured by a lambda", "use for instead of a lambda, or pass it to a fn with a param typed secret: fn get(u: str, k: secret)")
 		}
 		return s.t
@@ -218,8 +218,8 @@ func (c *checker) userCall(n *ast.Call, s *sig, args []ast.Expr, sc *scope) type
 
 // userArg checks one argument against its param. A param typed secret is the one place a secret may go.
 func (c *checker) userArg(e ast.Expr, pt types.Type, what string, sc *scope) {
-	if pt == types.Secret {
-		if t := c.expr(e, sc); t != types.Secret && known(t) {
+	if hasSecret(pt) {
+		if t := c.expr(e, sc); !hasSecret(t) && known(t) {
 			c.add(e.P(), "type_error", "the param of "+what+" is a secret, got "+t.String(), "pass a declared secret")
 		}
 		return
@@ -272,7 +272,7 @@ func (c *checker) builtinCall(n *ast.Call, name string, b bi, args []ast.Expr, s
 				asT = c.typ(ta.T)
 			}
 		case isHTTP && nm.Name == "auth":
-			if t := c.expr(nm.Value, sc); t != types.Secret && known(t) {
+			if t := c.expr(nm.Value, sc); !hasSecret(t) && known(t) {
 				c.add(nm.Value.P(), "type_error", "auth: needs a secret or basic(USER, PASS), got "+t.String(), "declare `secret NAME` and write auth: NAME")
 			}
 		case isHTTP && nm.Name == "headers", name == "run" && nm.Name == "env":
@@ -293,8 +293,10 @@ func (c *checker) builtinCall(n *ast.Call, name string, b bi, args []ast.Expr, s
 	case name == "llm.ask" && asT != nil:
 		return asT
 	case name == "par":
-		if f, ok := ts[len(ts)-1].(*types.Func); ok && len(ts) == 2 {
-			return &types.List{Elem: f.Ret}
+		if len(ts) == 2 {
+			if f, ok := ts[1].(*types.Func); ok {
+				return &types.List{Elem: f.Ret}
+			}
 		}
 	}
 	return b.ret
@@ -334,7 +336,14 @@ func (c *checker) mcpCall(n *ast.Call, server, tool string, args []ast.Expr, sc 
 
 // methodCall checks recv.name(args) against the built-in methods of the receiver's type (spec 5.7).
 func (c *checker) methodCall(n *ast.Call, fn *ast.Field, args []ast.Expr, sc *scope) types.Type {
-	rt := c.val(fn.X, sc, "used with a method call")
+	rt := c.expr(fn.X, sc)
+	if hasSecret(rt) {
+		c.leak(fn.X.P(), "copied out by a method call")
+		for _, a := range args {
+			c.expr(a, sc)
+		}
+		return types.Any
+	}
 	recv := unwrap(rt)
 	var tables []map[string][2]int
 	kind := recv.String()
