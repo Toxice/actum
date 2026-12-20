@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/toxice/actum/internal/value"
 )
@@ -169,5 +170,24 @@ action read() -> any "d" { return [CONFIG.n, NUMS[0], CONFIG.tags.len()] }
 		if got, err := call(t, src, n, nil); err != nil || got != want {
 			t.Errorf("%s: %s %v", n, got, err)
 		}
+	}
+}
+
+func TestSharedValueWalkIsLinear(t *testing.T) {
+	src := "action take(x: any) -> int \"d\" { return 1 }\naction t() -> int \"d\" { let a = [1]\n let i = 0\n while i < 30 { a = [a, a]\n i = i + 1 }\n return take(a) }\n"
+	start := time.Now()
+	if got, err := call(t, src, "t", nil); err != nil || got != "1" {
+		t.Fatalf("got %s %v", got, err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("took %v", d)
+	}
+}
+
+func TestEqualityOfSharedValueIsFast(t *testing.T) {
+	src := "action t() -> bool \"d\" { let a = json.parse(\"[1]\")\n let i = 0\n while i < 40 { a = [a, a]\n i = i + 1 }\n return a == a }\n"
+	start := time.Now()
+	if got, err := call(t, src, "t", nil); err != nil || got != "true" || time.Since(start) > time.Second {
+		t.Fatalf("got %s %v after %v", got, err, time.Since(start))
 	}
 }

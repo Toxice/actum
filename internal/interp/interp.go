@@ -271,7 +271,7 @@ func (rt *Runtime) CallValue(ctx context.Context, fn any, args []any) (any, *err
 func (rt *Runtime) runAction(ctx context.Context, a *ast.Action, args *value.Object) (any, *errs.Error) {
 	if args != nil {
 		_, vals := args.Entries()
-		fn, cyclic := hasFunc(vals, map[any]bool{})
+		fn, cyclic := hasFunc(vals, map[any]bool{}, map[any]bool{})
 		if cyclic {
 			return nil, errs.New("type_error", "action "+a.Name+" was given a value that is nested too deeply, or contains itself", "build the value without a record or list that contains itself")
 		}
@@ -295,8 +295,9 @@ func (rt *Runtime) runAction(ctx context.Context, a *ast.Action, args *value.Obj
 
 // hasFunc reports whether any value is, or holds inside lists and records, a lambda, fn or action.
 // cyclic is true when a record or list contains itself (a.me = a); the walk stops there instead of overflowing the stack.
-// onPath holds the containers being walked now: a hit means a cycle.
-func hasFunc(vs []any, onPath map[any]bool) (fn, cyclic bool) {
+// onPath holds the containers being walked now: a hit means a cycle. done holds the ones already found clean,
+// so a value shared many times (a DAG) is walked once, not once per path.
+func hasFunc(vs []any, onPath, done map[any]bool) (fn, cyclic bool) {
 	for _, v := range vs {
 		var key any
 		var kids []any
@@ -317,12 +318,16 @@ func hasFunc(vs []any, onPath map[any]bool) (fn, cyclic bool) {
 		if onPath[key] {
 			return false, true
 		}
+		if done[key] {
+			continue
+		}
 		onPath[key] = true
-		fn, cyclic = hasFunc(kids, onPath)
+		fn, cyclic = hasFunc(kids, onPath, done)
 		delete(onPath, key)
 		if fn || cyclic {
 			return fn, cyclic
 		}
+		done[key] = true
 	}
 	return false, false
 }
