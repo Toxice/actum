@@ -1,0 +1,40 @@
+server csv_tools "CSV cleaning tools"
+
+type Row = {name: str, email: str, age: int?}
+
+action clean_csv(path: str "CSV file, relative to this folder") -> list<Row>
+  "Clean a CSV file with the Python script and return its rows."
+  allow run "python"
+{
+  return run("python", ["clean.py", path], cwd: ".").json() as list<Row>
+}
+
+test "clean_csv parses rows" {
+  mock run "python" -> {code: 0, out: json.stringify([{name: "Ada", email: "ada@x.io", age: 36}, {name: "Bo", email: "bo@x.io", age: null}]), err: ""}
+  let rows = clean_csv("in.csv")
+  expect rows.len() == 2
+  expect rows[0].name == "Ada"
+  expect rows[1].age == null
+}
+
+test "clean_csv rejects rows of the wrong shape" {
+  mock run "python" -> {code: 0, out: json.stringify([{name: "Ada", email: 7}]), err: ""}
+  let code = ""
+  try {
+    clean_csv("in.csv")
+  } catch e {
+    code = e.code
+  }
+  expect code == "validation_error"
+}
+
+test "clean_csv reports a script failure" {
+  mock run "python" -> {code: 1, out: "", err: "no such file"}
+  let code = ""
+  try {
+    clean_csv("missing.csv")
+  } catch e {
+    code = e.code
+  }
+  expect code == "run_failed"
+}
