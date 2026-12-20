@@ -8,11 +8,12 @@ A small language for writing MCP servers and agent automations, with permissions
 
 AI agents write Actum programs, and other agents call them as tools. One `.act` file of about 20 lines does the job of a few hundred lines of Python or TypeScript plus an MCP SDK, an HTTP client, retry code, secret loading and a scheduler. The interpreter is a single Go binary with no runtime to install.
 
-**Status:** v0.1.0, experimental. The language and CLI may still change. Anthropic is the only LLM provider. There is no licence file yet, so the code is not open for reuse.
+**Status:** v0.1.0, experimental. The language and CLI may still change. Anthropic is the only LLM provider. Licensed under [MIT](LICENSE).
 
 ## What it looks like
 
-```actum
+<!-- Actum has no GitHub grammar yet; Swift's grammar colors it closest. -->
+```swift
 server notes "Notes tools for agents"
 
 secret NOTION_KEY
