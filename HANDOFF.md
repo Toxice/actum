@@ -2,11 +2,11 @@
 
 Actum is a small language that AI agents write and run, for MCP servers, automation actions, pipelines and Code Mode. The interpreter is written in Go.
 
-## Status (2026-12-20, seventh session ended at 81% usage: v1 is complete; all tasks, the final review and the follow-up fixes are done and reviewed. Waiting only on the merge/PR decision.)
+## Status (2026-12-20: v1 COMPLETE and MERGED into local `main` by fast-forward to df5117c. Branch feat/actum-v1 deleted. No remote; nothing pushed.)
 
 - Spec (approved): `docs/superpowers/specs/2026-12-19-actum-language-design.md`
 - Plan (16 tasks): `docs/superpowers/plans/2026-12-19-actum-v1.md`
-- Branch: `feat/actum-v1` (based on `main` 71d8471). Nothing has been pushed or merged.
+- Branch: `main` (feat/actum-v1 was fast-forward merged on 2026-12-20 and then deleted). No git remote; nothing pushed.
 - Execution method: superpowers:subagent-driven-development. Sonnet builds each task, Opus does the full task reviews, and Sonnet does the short re-reviews of fix rounds.
 
 ### Tasks done (each one reviewed, fixed and approved)
@@ -47,7 +47,7 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
   - b71bdcb: `value.Marshal` stops at 10 MB with `too_large`, and `deepEqual` remembers pairs already proven equal.
   - 9ee4a3e: 6 guide words (read-only constants, `env()` refused in Code Mode, deploy needs `actum-linux`). The guide is now 1,498 words.
   - 9b5b8cf: string interpolation of a value over 10 MB gives "<value larger than 10 MB>" instead of hanging.
-- **Next: superpowers:finishing-a-development-branch (merge, PR or keep).** Ask the user before any merge or push. The first push runs CI, which is the first Linux and `-race` run.
+- **Merged into local main (2026-12-20).** The full suite passed on the branch and on the merged main. There is no remote yet. When the user adds a GitHub remote and approves a push, CI runs for the first time: the first Linux run of all packages and the first `-race` run.
 - Every ruling and deferred minor is listed in `docs/v1-rulings.md`.
 - Eval (spec §8.6): 5 Haiku agents, given only the guide, wrote 5 programs. All 5 passed `check` on the first try, and all must-include items were met (evals/results.md).
 - Start-up (spec §8.8): Linux median is 3.7 ms. Windows is 41.6 ms, bounded by Windows process creation (whoami.exe takes 49.5 ms).
@@ -103,4 +103,8 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
 - Stop at the usage limit the user gives for the session, and update this file before reaching it.
 
 ## Next session: start here
-Prompt: "Continue Actum. Read actum/HANDOFF.md. v1 is complete on feat/actum-v1 (all tasks, the final review and the fixes are reviewed). Run superpowers:finishing-a-development-branch: run the full test suite, then ask me to merge into main, open a PR, or keep the branch. The first push runs CI, which is the first Linux and -race run. After it is merged, delete .superpowers/sdd/2026-12-19-actum-v1 (docs/v1-rulings.md keeps the rulings). Optional later: in Claude Code, run `claude mcp add actum-notes -- <abs>/dist/actum.exe serve <abs>/examples/notes.act`."
+Prompt: "Continue Actum. Read actum/HANDOFF.md. v1 is merged into local main. Options:
+- (1) Add a private GitHub remote and push, so CI runs; ask me first.
+- (2) Run the in-Claude-Code check: `claude mcp add actum-notes -- <abs>/dist/actum.exe serve <abs>/examples/notes.act`.
+- (3) Triage the deferred minors in docs/v1-rulings.md for v1.1.
+The build workspace .superpowers/sdd/2026-12-19-actum-v1 can be deleted once I say so."
