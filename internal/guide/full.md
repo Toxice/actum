@@ -182,7 +182,7 @@ try { } catch e { }  // e is an Error record (5.16)
 
 **llm details:**
 - Uses the Anthropic Messages API. The key comes from `ANTHROPIC_API_KEY`, and that secret is declared implicitly by `allow llm`. The model defaults to `claude-haiku-5-5`; set `ACTUM_MODEL` or pass `model:` to change it.
-- With `as: T`, the reply is requested as JSON that matches the schema of `T` and is validated against it. One automatic retry is allowed, with the validation error fed back to the model.
+- With `as: T`, the reply is requested as JSON that matches the schema of `T` and is validated against it. One automatic retry is allowed, with the validation error fed back to the model. If the answer still does not match `as:` after the one retry, `llm_error` is raised with the validation path in its message.
 - Without `as:`, it returns `str`.
 
 **store details:**
@@ -299,7 +299,7 @@ Every error, at check time or run time, is one record:
 
 ```actum
 test "clean_csv parses rows" {
-  mock run "python" -> {code: 0, out: "[{\"name\":\"a\",\"email\":\"x\"}]", err: ""}
+  mock run "python" -> {code: 0, out: "[\{\"name\":\"a\",\"email\":\"x\"}]", err: ""}
   let rows = clean_csv("in.csv")
   expect rows.len() == 1
   expect rows[0].name == "a"
