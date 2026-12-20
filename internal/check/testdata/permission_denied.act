@@ -1,0 +1,7 @@
+server t "t"
+
+action fetch() -> any
+  "Fetch x."
+{
+  return http.get("https://x.com")
+}

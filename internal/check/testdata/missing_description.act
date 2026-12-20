@@ -1,0 +1,6 @@
+server t "t"
+
+action nodesc() -> int
+{
+  return 1
+}

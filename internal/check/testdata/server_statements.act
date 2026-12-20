@@ -1,0 +1,3 @@
+server t "t"
+
+log("hi")
