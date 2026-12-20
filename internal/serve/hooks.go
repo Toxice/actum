@@ -96,6 +96,7 @@ func hooks(rt *interp.Runtime, all []ast.Webhook) http.Handler {
 			writeErr(rt, rw, status, e)
 			return
 		}
+		args = onlyParams(rt.Prog.Actions[w.Action], args)
 		v, e := rt.CallAction(r.Context(), w.Action, args)
 		if e != nil {
 			writeErr(rt, rw, statusOf(e), e)
@@ -108,6 +109,21 @@ func hooks(rt *interp.Runtime, all []ast.Webhook) http.Handler {
 		}
 		writeJSON(rt, rw, http.StatusOK, b)
 	})
+}
+
+// onlyParams drops the body fields the action has no param for. Real webhooks send many more fields than any
+// action wants (GitHub even sends a key called action), and spec 5.3 says extra fields are kept, not errors.
+func onlyParams(a *ast.Action, body *value.Object) *value.Object {
+	if a == nil {
+		return body
+	}
+	out := value.NewObject()
+	for _, p := range a.Params {
+		if v, ok := body.Get(p.Name); ok {
+			out.Set(p.Name, v)
+		}
+	}
+	return out
 }
 
 // readArgs reads the JSON object body. An empty body means no arguments.

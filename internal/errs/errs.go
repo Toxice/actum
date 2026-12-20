@@ -3,9 +3,13 @@ package errs
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
+
+// Snake is the one snake_case rule: the checker uses it for names and fail codes, and the runtime for fail codes.
+var Snake = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
 
 // Pos is a source position. Col counts characters, not bytes.
 type Pos struct {

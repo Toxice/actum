@@ -535,7 +535,7 @@ func fnRun(f *frame, a []any, n map[string]any) (any, *errs.Error) {
 			tail = tail[len(tail)-snippetMax:]
 		}
 		fe := errs.New("run_failed", fmt.Sprintf("%s exited with code %d: %s", filepath.Base(cmd), r.Code, strings.ToValidUTF8(strings.TrimSpace(string(tail)), "?")), "read the program's error text above, then check its arguments and input")
-		fe.Retryable = r.Code > 125 // 1-125 is the program's own verdict; above that it was killed or could not start
+		fe.Retryable = r.Code > 125 || r.Code < 0 // 1-125 is the program's own verdict; above that, or a negative code (a signal-killed child on Unix), it was killed or could not start
 		return fe
 	}); rerr != nil {
 		return nil, rerr

@@ -219,7 +219,7 @@ func TestBackoffCap(t *testing.T) {
 	}
 }
 
-func TestRetryStopsAtTimeout(t *testing.T) {
+func TestRetryStopsBeforeBackoffCrossesTimeout(t *testing.T) {
 	l := &reqLog{status: []int{503}}
 	srv := l.server(t)
 	dir := t.TempDir()
@@ -236,8 +236,8 @@ func TestRetryStopsAtTimeout(t *testing.T) {
 	rt.Log = &bytes.Buffer{}
 	start := time.Now()
 	_, err := rt.CallAction(context.Background(), "t", nil)
-	if err == nil || err.Code != "timeout" || !strings.Contains(err.Message, "action t") {
-		t.Errorf("err = %+v, want the action's own timeout", err)
+	if err == nil || err.Code == "timeout" || !err.Retryable || !strings.Contains(err.Message, "503") { // the real, catchable cause
+		t.Errorf("err = %+v, want the last 503 error, not the action's timeout", err)
 	}
 	if l.count() != 1 || time.Since(start) > 3*time.Second {
 		t.Errorf("requests = %d after %v", l.count(), time.Since(start))
@@ -360,7 +360,7 @@ func (h *runExitHost) Run(context.Context, host.RunRequest) (*host.RunResult, er
 }
 
 func TestRetryRunExitCodes(t *testing.T) {
-	for _, c := range []struct{ code, calls int }{{137, 3}, {1, 1}, {125, 1}, {126, 3}} {
+	for _, c := range []struct{ code, calls int }{{137, 3}, {1, 1}, {125, 1}, {126, 3}, {-1, 3}} {
 		h := &runExitHost{Host: host.NewReal(t.TempDir(), nil), code: c.code}
 		p, el := program.Load(writeAct(t, act(`allow run "tool"`+"\nretry 2 safe", `return run("tool")`)))
 		if len(el) > 0 {
