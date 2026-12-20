@@ -2,7 +2,7 @@
 
 Actum is a small language that AI agents write and run, for MCP servers, automation actions, pipelines and Code Mode. The interpreter is written in Go.
 
-## Status (2026-12-20, fifth stop: the user asked to stop after Task 12.)
+## Status (2026-12-20, sixth stop: usage 62% after Task 14; Task 15 would cross the 85% limit partway.)
 
 - Spec (approved): `docs/superpowers/specs/2026-12-19-actum-language-design.md`
 - Plan (16 tasks): `docs/superpowers/plans/2026-12-19-actum-v1.md`
@@ -24,14 +24,21 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
 | 10 | Test runner and mocks | d20f360, f409602 |
 | 11 | CLI: check, run, test, types, guide, version | 5ff9294, bf676c9 |
 | 12 | MCP server (stdio + HTTP handler) and Code Mode | 7d8c430, b1cb12d |
+| 13 | HTTP serve: /mcp, webhooks, /healthz, schedules, auth | 03296d5, ead42f1 |
+| 14 | Deploy (Dockerfile, ignore files, Railway) | 1c3d832, af4b303 |
 
 ### Current state
-- **Next: Task 13 (HTTP serve mode: schedules, webhooks, health, auth).** Generate its brief with the skill's `scripts/task-brief` and dispatch a Sonnet builder from the HEAD after this handoff commit.
-- Carry into the Task 13 dispatch:
-  - Mount `mcpserve.HTTPHandler` at `/mcp`. It has had no real HTTP round trip yet, so add one.
-  - Use one Runtime and one `host.Real` per served program for the server's lifetime, and `defer rt.Close()`. `serve` already handles SIGINT and SIGTERM.
-  - Scrub every response with `rt.ScrubText`. For structured results, fall back to text-only when scrubbing breaks the JSON.
-  - The `rt.extra` scrub list grows with each `basic()` call. Dedupe it, or scope it per run, for long-running serve.
+- **Next: Task 15 (guide, examples, acceptance tests).** Its brief is already generated at `.superpowers/sdd/2026-12-19-actum-v1/task-15-brief.md`. Dispatch a Sonnet builder from the HEAD after this handoff commit.
+- **`internal/guide/guide.md` is now final for Task 15.** An Opus pass on 2026-12-20 folded in the implementation rulings. It is 1,492 words, and every sample passes `actum check` (the test sample and the 3 examples also pass `actum test`). It is still uncommitted. The Task 15 builder commits it together with `full.md` (spec §5), the examples and `acceptance_test.go`. The builder must NOT rewrite guide.md: if a test exposes a guide error, it reports it, and Opus fixes it.
+  - The guide leaves out: `readOnlyHint` being non-transitive, symlinks not being resolved, and `run cwd:` not being permission-checked (all cut for the word limit).
+- `evals/tasks.md` stays untracked until Task 16.
+- Carry into the Task 15 dispatch:
+  - `TestHTTPAcceptance` should bind `127.0.0.1:0`. An empty host binds loopback; a non-local host needs `ACTUM_TOKEN`.
+  - Every example's used files must sit inside `examples/`, because deploy copies only the entry folder.
+  - Never run `railway` or `actum deploy` in tests. The Railway CLI is installed and may be logged in. Deploy has `lookPath`/`runCmd` package vars for fakes.
+- Task 13/14 rules:
+  - `serve --http`: an empty host (`:8080`) binds 127.0.0.1. A non-local host requires `ACTUM_TOKEN`. When `ACTUM_TOKEN` is set, it is enforced on localhost too. The bearer scheme is case-insensitive. A webhook body over 10 MB gets 413 `too_large`. runs.jsonl stamps are UTC.
+  - `deploy` writes a Dockerfile, `.dockerignore` and `.railwayignore` (each only if absent). It refuses `railway up` (`secret_upload`) while `.env` exists and neither `.railwayignore` nor `.gitignore` has a `.env` or `/.env` line. Variables are printed as `railway variable set NAME=<value>`.
 - Task 12 rules that later tasks must respect:
   - **Actions take data, not functions.** An argument that is or contains a function is a `type_error`, on every call path. The guide (Task 15) must say this.
   - A Code Mode script:
@@ -59,8 +66,8 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
   - a secret is stored behind a pointer, so no Go formatting path can print it
   - durations turn into text like `"30s"` in JSON
   - `T?` is assignable to `T`, and a record is assignable to a map when every field fits
-- **Untracked `internal/guide/guide.md` and `evals/tasks.md`.** A side-chat Opus agent wrote both, and they are finished: the guide is exactly 1,500 words and there are 5 eval tasks. Neither is committed.
-  - Review and commit them in Task 15 (guide) and Task 16 (eval tasks). Do not let a builder commit them earlier.
+- **Untracked `internal/guide/guide.md` and `evals/tasks.md`.** Both are finished; neither is committed. The guide was updated by Opus on 2026-12-20, and there are 5 eval tasks.
+  - Commit them in Task 15 (guide) and Task 16 (eval tasks). Do not let a builder commit them earlier.
 - Deferred minors are in the ledger. The final review must triage them, including several marked for Tasks 12, 13 and 15.
 
 ### Rulings and deferred minor findings
@@ -81,4 +88,4 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
 - Stop at the usage limit the user gives for the session, and update this file before reaching it.
 
 ## Next session: start here
-Prompt: "Continue Actum. Read actum/HANDOFF.md and the ledger at actum/.superpowers/sdd/2026-12-19-actum-v1/progress.md. Resume superpowers:subagent-driven-development on docs/superpowers/plans/2026-12-19-actum-v1.md at Task 13 (see Current state). internal/guide/guide.md and evals/tasks.md are finished but uncommitted: leave them for Tasks 15 and 16. Ask me for today's usage limit, check usage between tasks, and update HANDOFF.md before reaching it."
+Prompt: "Continue Actum. Read actum/HANDOFF.md and the ledger at actum/.superpowers/sdd/2026-12-19-actum-v1/progress.md. Resume superpowers:subagent-driven-development on docs/superpowers/plans/2026-12-19-actum-v1.md at Task 15 (see Current state): dispatch the Sonnet builder with the existing task-15-brief.md and the carry-over items, then run an Opus review and the fix loop, then Task 16, then the final whole-branch review. internal/guide/guide.md is final (the builder commits it but does not rewrite it); evals/tasks.md waits for Task 16. Never run railway or actum deploy. Check usage between tasks; stop and update HANDOFF.md at 85% or when the next task would cross it."
