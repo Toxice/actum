@@ -61,7 +61,6 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
   - `T?` is assignable to `T`, and a record is assignable to a map when every field fits
 - **Untracked `internal/guide/guide.md` and `evals/tasks.md`.** A side-chat Opus agent wrote both, and they are finished: the guide is exactly 1,500 words and there are 5 eval tasks. Neither is committed.
   - Review and commit them in Task 15 (guide) and Task 16 (eval tasks). Do not let a builder commit them earlier.
-  - `ANTIGRAVITY-PROMPT.md` (untracked) is a prompt the user wrote for continuing in Antigravity or Gemini. Leave it alone.
 - Deferred minors are in the ledger. The final review must triage them, including several marked for Tasks 12, 13 and 15.
 
 ### Rulings and deferred minor findings
