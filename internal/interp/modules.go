@@ -843,7 +843,7 @@ func fnLLMAsk(f *frame, a []any, n map[string]any) (any, *errs.Error) {
 			return v, nil
 		}
 		if attempt == 1 { // the one automatic retry is used up
-			return nil, errs.New("llm_error", "the model's answer does not match "+t.String()+" after one retry: "+verr.Message, "ask for something simpler, loosen the type, or use a stronger model: model:")
+			return nil, f.rt.scrub(errs.New("llm_error", "the model's answer does not match "+t.String()+" after one retry: "+verr.Message, "ask for something simpler, loosen the type, or use a stronger model: model:"))
 		}
 		req.Prompt = prompt + "\n\nYour previous answer was:\n" + raw + "\n\nIt was rejected: " + verr.Message + "\nAnswer again and fix that."
 	}
@@ -856,7 +856,10 @@ func decodeAs(t types.Type, raw string, wrap bool) (any, *errs.Error) {
 	}
 	if wrap {
 		o, ok := v.(*value.Object)
-		if v, _ = o.Get("value"); !ok || v == nil {
+		if ok {
+			v, _ = o.Get("value")
+		}
+		if !ok || v == nil {
 			return nil, errs.New("validation_error", `the answer has no "value" field`, `put the answer in {"value": ...}`)
 		}
 	}

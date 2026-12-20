@@ -139,6 +139,32 @@ func TestLLMValidationFailsTwice(t *testing.T) {
 	}
 }
 
+func TestLLMWrappedAnswerNotObject(t *testing.T) { // used to panic (nil Object) and surface as internal_error
+	for _, bad := range []string{"[1]", "null", "3"} {
+		l := &llmServer{replies: [][2]any{toolReply(bad), toolReply(`{"value":[{"name":"a","n":1}]}`)}}
+		l.start(t)
+		out, err, _ := runAct(t, rowType+act("allow llm", `return llm.ask("rows", as: list<Row>).len()`), keyEnv)
+		if err != nil || out != "1" || len(l.reqs) != 2 {
+			t.Errorf("answer %s: out=%s err=%+v reqs=%d", bad, out, err, len(l.reqs))
+		}
+	}
+	l := &llmServer{replies: [][2]any{toolReply("[1]")}}
+	l.start(t)
+	_, err, _ := runAct(t, rowType+act("allow llm", `return llm.ask("rows", as: list<Row>)`), keyEnv)
+	if err == nil || err.Code != "llm_error" || len(l.reqs) != 2 {
+		t.Errorf("err=%+v reqs=%d", err, len(l.reqs))
+	}
+}
+
+func TestLLMMismatchErrorScrubbed(t *testing.T) {
+	l := &llmServer{replies: [][2]any{toolReply(`{"name":"a","n":"` + testKey + `"}`)}}
+	l.start(t)
+	_, err, _ := runAct(t, rowType+act("allow llm", `return llm.ask("who", as: Row)`), keyEnv)
+	if err == nil || err.Code != "llm_error" || strings.Contains(err.Message+err.Fix, testKey) {
+		t.Fatalf("err = %+v", err)
+	}
+}
+
 func TestLLMNeedsAllow(t *testing.T) {
 	l := &llmServer{replies: [][2]any{textReply("x")}}
 	l.start(t)
@@ -308,12 +334,20 @@ func TestMCPHelper(t *testing.T) {
 func TestMCPStdioEndToEnd(t *testing.T) {
 	t.Setenv("ACTUM_MCP_HELPER", "1")
 	exe := filepath.ToSlash(os.Args[0])
-	src := fmt.Sprintf("mcp h = stdio \"%s -test.run=^TestMCPHelper$\"\n", exe) + act(`allow mcp "h"`, `
+	src := fmt.Sprintf("mcp h = stdio \"'%s' -test.run=^TestMCPHelper$\"\n", exe) + act(`allow mcp "h"`, `
 let a = h.greet({name: "Dana"})
 let b = h.greet({name: "Avi"})
 return [a.greeting, b.greeting]`)
-	out, err, _ := runAct(t, src, nil)
-	if err != nil || out != `["hello Dana","hello Avi"]` {
-		t.Fatalf("out=%s err=%+v", out, err)
+	p, el := program.Load(writeAct(t, src))
+	if len(el) > 0 {
+		t.Fatal(el[0])
+	}
+	rt := New(p, host.NewReal(t.TempDir(), nil))
+	rt.Log = &bytes.Buffer{}
+	defer rt.Close()
+	v, err := rt.CallAction(context.Background(), "t", nil)
+	b, _ := value.Marshal(v)
+	if err != nil || string(b) != `["hello Dana","hello Avi"]` {
+		t.Fatalf("out=%s err=%+v", b, err)
 	}
 }
