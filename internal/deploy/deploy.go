@@ -1,4 +1,4 @@
-// Package deploy writes the Dockerfile for `actum deploy` and runs the Railway CLI. It never reads .env.
+// Package deploy writes the Dockerfile and ignore files for `actum deploy` and runs the Railway CLI. It never reads .env values.
 package deploy
 
 import (
@@ -25,9 +25,32 @@ var runCmd = func(dir string, stdout, stderr io.Writer, name string, args ...str
 }
 
 // entryPat is the set of characters allowed in the entry name, because the CMD line runs it inside sh -c.
-var entryPat = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+// The first character may not be "-", or sh would read the name as a flag.
+var entryPat = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._/-]*$`)
 
 const cmdTemplate = `CMD ["sh", "-c", "actum serve %s --http 0.0.0.0:${PORT:-8080}"]`
+
+// ignoreText keeps secrets and the local store out of the build context. actum-linux is not listed: the local-binary variant needs it.
+const ignoreText = ".env\n.actum/\n"
+
+// writeNew creates path with text unless it already exists. It reports whether it wrote the file.
+func writeNew(path, text string) (bool, error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if os.IsExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errs.New("write_failed", err.Error(), "check that the folder is writable")
+	}
+	if _, err := f.WriteString(text); err != nil {
+		f.Close()
+		return false, errs.New("write_failed", err.Error(), "check that the folder is writable")
+	}
+	if err := f.Close(); err != nil {
+		return false, errs.New("write_failed", err.Error(), "check that the folder is writable")
+	}
+	return true, nil
+}
 
 // WriteDockerfile writes dir/Dockerfile for the entry file (a name relative to dir). It reports false and
 // leaves the file alone when a Dockerfile already exists. It uses the local actum-linux binary when dir has one.
@@ -35,7 +58,7 @@ func WriteDockerfile(dir, entry string) (bool, error) {
 	if !entryPat.MatchString(entry) {
 		return false, errs.New("bad_entry",
 			fmt.Sprintf("the file name %q has characters the Dockerfile cannot take", entry),
-			"rename the file to use letters, digits, . _ - only")
+			"rename the file to use letters, digits, . _ - only, and do not start it with -")
 	}
 	cmd := fmt.Sprintf(cmdTemplate, entry)
 	var text string
@@ -55,21 +78,49 @@ func WriteDockerfile(dir, entry string) (bool, error) {
 			"COPY . .\n" +
 			"ENV ACTUM_DATA_DIR=/data\n" + cmd + "\n"
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "Dockerfile"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if os.IsExist(err) {
-		return false, nil
+	return writeNew(filepath.Join(dir, "Dockerfile"), text)
+}
+
+// WriteIgnoreFiles writes dir/.dockerignore and dir/.railwayignore, each only if absent, so .env and .actum/
+// are neither copied into the image nor uploaded. It returns the names it wrote.
+func WriteIgnoreFiles(dir string) ([]string, error) {
+	var wrote []string
+	for _, name := range []string{".dockerignore", ".railwayignore"} {
+		ok, err := writeNew(filepath.Join(dir, name), ignoreText)
+		if err != nil {
+			return wrote, err
+		}
+		if ok {
+			wrote = append(wrote, name)
+		}
 	}
-	if err != nil {
-		return false, errs.New("write_failed", err.Error(), "check that the folder is writable")
+	return wrote, nil
+}
+
+// checkEnvIgnored refuses when dir/.env exists and neither .railwayignore nor .gitignore lists it, because
+// `railway up` would upload the secrets in it.
+func checkEnvIgnored(dir string) error {
+	if _, err := os.Stat(filepath.Join(dir, ".env")); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return errs.New("read_failed", err.Error(), "check that the .env file is readable")
 	}
-	if _, err := f.WriteString(text); err != nil {
-		f.Close()
-		return false, errs.New("write_failed", err.Error(), "check that the folder is writable")
+	for _, name := range []string{".railwayignore", ".gitignore"} {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return errs.New("read_failed", err.Error(), "check that "+name+" is readable")
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if l := strings.TrimSpace(line); l == ".env" || l == "/.env" {
+				return nil
+			}
+		}
 	}
-	if err := f.Close(); err != nil {
-		return false, errs.New("write_failed", err.Error(), "check that the folder is writable")
-	}
-	return true, nil
+	return errs.New("secret_upload", "railway up would upload .env, which holds your secrets",
+		"add the line .env to .railwayignore or .gitignore, then run: railway up")
 }
 
 // Instructions lists the Railway variables to set (declared secret names and ACTUM_TOKEN, sorted) and the
@@ -86,7 +137,7 @@ func Instructions(p *program.Program) string {
 	sort.Strings(names)
 	var b strings.Builder
 	b.WriteString("Next steps for Railway. actum never reads or prints the values; you set them.\n")
-	b.WriteString("1. Set these variables (dashboard, or railway variables --set NAME=<value>):\n")
+	b.WriteString("1. Set these variables (dashboard, or railway variable set NAME=<value>):\n")
 	for _, n := range names {
 		if n == "ACTUM_TOKEN" {
 			b.WriteString("     ACTUM_TOKEN  required: the server binds 0.0.0.0, so every request must send this token\n")
@@ -99,8 +150,12 @@ func Instructions(p *program.Program) string {
 	return b.String()
 }
 
-// Up runs `railway up` in dir with its output streamed. It reports found=false, and runs nothing, when railway is not on PATH.
+// Up runs `railway up` in dir with its output streamed. It refuses first when .env would be uploaded.
+// It reports found=false, and runs nothing, when railway is not on PATH.
 func Up(dir string, stdout, stderr io.Writer) (bool, error) {
+	if err := checkEnvIgnored(dir); err != nil {
+		return false, err
+	}
 	if _, err := lookPath("railway"); err != nil {
 		return false, nil
 	}
