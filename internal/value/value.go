@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/toxice/actum/internal/errs"
 	"strconv"
 	"sync"
 	"time"
@@ -65,15 +66,30 @@ const MaxDepth = 1000
 
 var ErrTooDeep = errors.New("value is nested too deeply, or contains itself")
 
-// MarshalJSON writes the keys in insertion order.
-func (o *Object) MarshalJSON() ([]byte, error) { return marshalObject(o, 0) }
+// MaxJSONBytes is the most JSON Marshal writes. A value that repeats itself (a = [a, a], thirty times) is small in
+// memory but huge as text, so the writer stops as soon as the output passes this.
+const MaxJSONBytes = 10 << 20
 
-func marshalObject(o *Object, depth int) ([]byte, error) {
-	if depth > MaxDepth {
-		return nil, ErrTooDeep
+// ErrTooLarge is what Marshal returns past MaxJSONBytes.
+var ErrTooLarge error = tooLarge{}
+
+type tooLarge struct{}
+
+func (tooLarge) Error() string { return "the value is larger than 10 MB as JSON" }
+
+// AsErr turns a Marshal failure into an error record: too_large keeps its own code, anything else gets fallback.
+func AsErr(err error, fallback *errs.Error) *errs.Error {
+	if err == ErrTooLarge {
+		return errs.New("too_large", err.Error(), "return or store less data; a value that repeats itself is written out in full")
 	}
+	return fallback
+}
+
+// MarshalJSON writes the keys in insertion order.
+func (o *Object) MarshalJSON() ([]byte, error) { return Marshal(o) }
+
+func writeObject(b *bytes.Buffer, o *Object, depth int) error {
 	ks, vs := o.Entries() // the lock is not held while children are written
-	var b bytes.Buffer
 	b.WriteByte('{')
 	for i, k := range ks {
 		if i > 0 {
@@ -81,18 +97,16 @@ func marshalObject(o *Object, depth int) ([]byte, error) {
 		}
 		kb, err := json.Marshal(k)
 		if err != nil {
-			return nil, err
-		}
-		vb, err := marshal(vs[i], depth+1)
-		if err != nil {
-			return nil, err
+			return err
 		}
 		b.Write(kb)
 		b.WriteByte(':')
-		b.Write(vb)
+		if err := write(b, vs[i], depth+1); err != nil {
+			return err
+		}
 	}
 	b.WriteByte('}')
-	return b.Bytes(), nil
+	return nil
 }
 
 // Secret is a secret value. The text sits behind a pointer, so no fmt verb (%d, %t, ...) can print it, and it
@@ -115,34 +129,53 @@ func (s Secret) GoString() string             { return "***" } // keeps %#v from
 func (s Secret) MarshalJSON() ([]byte, error) { return []byte(`"***"`), nil }
 
 // Marshal is json.Marshal for values: a duration is written as its Actum text ("30s"), also inside lists and objects.
-func Marshal(v any) ([]byte, error) { return marshal(v, 0) }
+// It fails with ErrTooDeep past MaxDepth and with ErrTooLarge past MaxJSONBytes.
+func Marshal(v any) ([]byte, error) {
+	var b bytes.Buffer
+	if err := write(&b, v, 0); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
 
-func marshal(v any, depth int) ([]byte, error) {
+func write(b *bytes.Buffer, v any, depth int) error {
 	if depth > MaxDepth {
-		return nil, ErrTooDeep
+		return ErrTooDeep
+	}
+	if b.Len() > MaxJSONBytes {
+		return ErrTooLarge
 	}
 	switch x := v.(type) {
 	case *Object:
-		return marshalObject(x, depth)
-	case time.Duration:
-		return json.Marshal(FormatDuration(x))
+		return writeObject(b, x, depth)
 	case []any:
-		var b bytes.Buffer
 		b.WriteByte('[')
 		for i, e := range x {
 			if i > 0 {
 				b.WriteByte(',')
 			}
-			eb, err := marshal(e, depth+1)
-			if err != nil {
-				return nil, err
+			if err := write(b, e, depth+1); err != nil {
+				return err
 			}
-			b.Write(eb)
 		}
 		b.WriteByte(']')
-		return b.Bytes(), nil
+		return nil
 	}
-	return json.Marshal(v)
+	var eb []byte
+	var err error
+	if d, ok := v.(time.Duration); ok {
+		eb, err = json.Marshal(FormatDuration(d))
+	} else {
+		eb, err = json.Marshal(v)
+	}
+	if err != nil {
+		return err
+	}
+	b.Write(eb)
+	if b.Len() > MaxJSONBytes {
+		return ErrTooLarge
+	}
+	return nil
 }
 
 // FormatDuration writes d in the largest unit that divides it exactly (1d, 90s, 1500ms), the form of a duration literal.

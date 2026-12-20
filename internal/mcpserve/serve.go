@@ -86,7 +86,7 @@ func okResult(rt *interp.Runtime, v any, wrap bool) *mcp.CallToolResult {
 	}
 	b, err := value.Marshal(v)
 	if err != nil {
-		return errorResult(rt, errs.New("internal_error", "cannot encode the result: "+err.Error(), "return plain values (str, int, list, record)"))
+		return errorResult(rt, value.AsErr(err, errs.New("internal_error", "cannot encode the result: "+err.Error(), "return plain values (str, int, list, record)")))
 	}
 	s := rt.ScrubText(string(b))
 	if !json.Valid([]byte(s)) { // scrubbing a value such as a numeric secret broke the JSON: send text only

@@ -71,7 +71,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	if res != nil {
 		b, merr := value.Marshal(res)
 		if merr != nil {
-			printErrs(stderr, []*errs.Error{errs.New("internal_error", "cannot print the result: "+merr.Error(), "return plain values (str, int, list, record)")}, scrub, *asJSON)
+			printErrs(stderr, []*errs.Error{value.AsErr(merr, errs.New("internal_error", "cannot print the result: "+merr.Error(), "return plain values (str, int, list, record)"))}, scrub, *asJSON)
 			return 1
 		}
 		fmt.Fprintln(stdout, scrub(string(b)))

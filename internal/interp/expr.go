@@ -395,6 +395,16 @@ func cmpOrd[T int64 | float64 | string | time.Duration](a, b T) int {
 
 // deepEqual is the == of Actum: structural, and 1 == 1.0.
 func deepEqual(a, b any, depth int) bool {
+	switch a.(type) {
+	case []any, *value.Object:
+		return deepEq(a, b, depth, map[[2]any]bool{})
+	}
+	return deepEq(a, b, depth, nil)
+}
+
+// deepEq remembers the container pairs already proven equal, so two different values that share parts
+// (a = [a, a] built twice) compare in linear time.
+func deepEq(a, b any, depth int, proven map[[2]any]bool) bool {
 	if depth > value.MaxDepth {
 		return false // too deep, or a cycle
 	}
@@ -419,30 +429,36 @@ func deepEqual(a, b any, depth int) bool {
 		if !ok || len(x) != len(y) {
 			return false
 		}
-		if len(x) > 0 && &x[0] == &y[0] {
-			return true // the same list: also keeps a value shared many times from being walked once per path
+		if len(x) == 0 || &x[0] == &y[0] {
+			return true // the same list, or both empty
+		}
+		key := [2]any{&x[0], &y[0]}
+		if proven[key] {
+			return true
 		}
 		for i := range x {
-			if !deepEqual(x[i], y[i], depth+1) {
+			if !deepEq(x[i], y[i], depth+1, proven) {
 				return false
 			}
 		}
+		proven[key] = true
 		return true
 	case *value.Object:
 		y, ok := b.(*value.Object)
 		if !ok || x.Len() != y.Len() {
 			return false
 		}
-		if x == y {
+		if x == y || proven[[2]any{x, y}] {
 			return true
 		}
 		ks, vs := x.Entries()
 		for i, k := range ks {
 			yv, has := y.Get(k)
-			if !has || !deepEqual(vs[i], yv, depth+1) {
+			if !has || !deepEq(vs[i], yv, depth+1, proven) {
 				return false
 			}
 		}
+		proven[[2]any{x, y}] = true
 		return true
 	case value.Secret:
 		y, ok := b.(value.Secret)

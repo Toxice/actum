@@ -191,3 +191,24 @@ func TestEqualityOfSharedValueIsFast(t *testing.T) {
 		t.Fatalf("got %s %v after %v", got, err, time.Since(start))
 	}
 }
+
+func TestEqualityOfTwoSharedValuesIsFast(t *testing.T) {
+	src := "fn dag() -> any { let a = json.parse(\"[1]\")\n let i = 0\n while i < 40 { a = [a, a]\n i = i + 1 }\n return a }\naction t() -> bool \"d\" { return dag() == dag() }\naction ne() -> bool \"d\" { let x = dag()\n let y = dag()\n return [x, 1] == [y, 2] }\n"
+	start := time.Now()
+	if got, err := call(t, src, "t", nil); err != nil || got != "true" {
+		t.Fatalf("got %s %v", got, err)
+	}
+	if got, err := call(t, src, "ne", nil); err != nil || got != "false" || time.Since(start) > time.Second {
+		t.Fatalf("got %s %v after %v", got, err, time.Since(start))
+	}
+}
+
+func TestSharedValueAsJSONIsTooLarge(t *testing.T) {
+	src := "action t() -> any \"d\" { let a = json.parse(\"[1]\")\n let i = 0\n while i < 30 { a = [a, a]\n i = i + 1 }\n return a.to_json() }\naction s() -> any \"d\" { let a = json.parse(\"[1]\")\n let i = 0\n while i < 30 { a = [a, a]\n i = i + 1 }\n return json.stringify(a) }\n"
+	for _, n := range []string{"t", "s"} {
+		start := time.Now()
+		if _, err := call(t, src, n, nil); err == nil || err.Code != "too_large" || !strings.Contains(err.Message, "10 MB") || time.Since(start) > 3*time.Second {
+			t.Errorf("%s: %v after %v", n, err, time.Since(start))
+		}
+	}
+}
