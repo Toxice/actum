@@ -117,3 +117,57 @@ func TestAddScrubSkipsDuplicates(t *testing.T) {
 		t.Fatalf("extra = %v", rt.extra)
 	}
 }
+
+func TestCyclicValueToActionIsAnError(t *testing.T) {
+	src := "action take(x: any) -> int \"d\" { return 1 }\naction rec() -> int \"d\" { let a = {w: 1}\n a.me = a\n return take(a) }\naction lst() -> int \"d\" { let l = [1]\n l[0] = l\n return take(l) }\naction shared() -> int \"d\" { let s = {w: 1}\n return take([s, s, {k: s}]) }\n"
+	for _, n := range []string{"rec", "lst"} {
+		if _, err := call(t, src, n, nil); err == nil || err.Code != "type_error" || !strings.Contains(err.Message, "contains itself") {
+			t.Errorf("%s: %v", n, err)
+		}
+	}
+	if got, err := call(t, src, "shared", nil); err != nil || got != "1" {
+		t.Errorf("shared (not a cycle): %s %v", got, err)
+	}
+}
+
+func TestConstantsAreFrozen(t *testing.T) {
+	src := `server t "T"
+let CONFIG = {n: 1, tags: ["a", "b"], inner: {k: 1}}
+let NUMS = [1, 2, 3]
+action field() -> any "d" { CONFIG.n = CONFIG.n + 1
+ return CONFIG.n }
+action key() -> any "d" { CONFIG["n"] = 5
+ return CONFIG.n }
+action alias() -> any "d" { let c = CONFIG
+ c.n = 2
+ return c.n }
+action nested() -> any "d" { CONFIG.inner.k = 2
+ return 1 }
+action tag() -> any "d" { CONFIG.tags[0] = "z"
+ return 1 }
+action tagAlias() -> any "d" { let t = CONFIG.tags
+ t[0] = "z"
+ return 1 }
+action nums() -> any "d" { NUMS[0] = 9
+ return 1 }
+action copyRec() -> any "d" { let c = CONFIG.merge({})
+ c.n = 7
+ return [c.n, CONFIG.n] }
+action copyList() -> any "d" { let c = NUMS.slice(0)
+ c[0] = 9
+ return [c, NUMS] }
+action read() -> any "d" { return [CONFIG.n, NUMS[0], CONFIG.tags.len()] }
+`
+	for _, n := range []string{"field", "key", "alias", "nested", "tag", "tagAlias", "nums"} {
+		for round := 0; round < 2; round++ { // a second call: nothing changed behind our back
+			if _, err := call(t, src, n, nil); err == nil || err.Code != "type_error" || err.Message != "constants cannot be changed" || !strings.Contains(err.Fix, "copy it first") {
+				t.Errorf("%s: %v", n, err)
+			}
+		}
+	}
+	for n, want := range map[string]string{"copyRec": "[7,1]", "copyList": "[[9,2,3],[1,2,3]]", "read": "[1,1,2]"} {
+		if got, err := call(t, src, n, nil); err != nil || got != want {
+			t.Errorf("%s: %s %v", n, got, err)
+		}
+	}
+}

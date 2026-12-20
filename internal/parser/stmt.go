@@ -8,6 +8,8 @@ import (
 // block parses { statements }.
 func (p *parser) block() *ast.Block {
 	open := p.expect(lexer.LBrace, "start the block with {")
+	p.enter(open.Pos)
+	defer p.leave()
 	b := &ast.Block{Pos: open.Pos}
 	p.stmtsUntil(lexer.RBrace, b)
 	if !p.accept(lexer.RBrace) {

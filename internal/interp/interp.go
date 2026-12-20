@@ -199,6 +199,7 @@ func (rt *Runtime) init() *errs.Error {
 				rt.initErr = err
 				break
 			}
+			value.Freeze(v)
 			rt.root.Declare(c.Name, v)
 		}
 		rt.root.RO = true
@@ -270,7 +271,11 @@ func (rt *Runtime) CallValue(ctx context.Context, fn any, args []any) (any, *err
 func (rt *Runtime) runAction(ctx context.Context, a *ast.Action, args *value.Object) (any, *errs.Error) {
 	if args != nil {
 		_, vals := args.Entries()
-		if hasFunc(vals) {
+		fn, cyclic := hasFunc(vals, map[any]bool{})
+		if cyclic {
+			return nil, errs.New("type_error", "action "+a.Name+" was given a value that is nested too deeply, or contains itself", "build the value without a record or list that contains itself")
+		}
+		if fn {
 			return nil, errs.New("type_error", "action "+a.Name+" was given a function; actions take data, not functions", "actions take data, not functions: call the function first and pass its result, or use a fn")
 		}
 	}
@@ -289,22 +294,37 @@ func (rt *Runtime) runAction(ctx context.Context, a *ast.Action, args *value.Obj
 }
 
 // hasFunc reports whether any value is, or holds inside lists and records, a lambda, fn or action.
-func hasFunc(vs []any) bool {
+// cyclic is true when a record or list contains itself (a.me = a); the walk stops there instead of overflowing the stack.
+// onPath holds the containers being walked now: a hit means a cycle.
+func hasFunc(vs []any, onPath map[any]bool) (fn, cyclic bool) {
 	for _, v := range vs {
+		var key any
+		var kids []any
 		switch x := v.(type) {
 		case *value.Func:
-			return true
+			return true, false
 		case []any:
-			if hasFunc(x) {
-				return true
+			if len(x) == 0 {
+				continue
 			}
+			key, kids = &x[0], x
 		case *value.Object:
-			if _, vals := x.Entries(); hasFunc(vals) {
-				return true
-			}
+			key = x
+			_, kids = x.Entries()
+		default:
+			continue
+		}
+		if onPath[key] {
+			return false, true
+		}
+		onPath[key] = true
+		fn, cyclic = hasFunc(kids, onPath)
+		delete(onPath, key)
+		if fn || cyclic {
+			return fn, cyclic
 		}
 	}
-	return false
+	return false, false
 }
 
 // runBody runs a body block and validates what it returns against ret (nil ret: no check).

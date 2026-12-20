@@ -2,6 +2,7 @@ package value
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -69,5 +70,13 @@ func TestDurationMarshal(t *testing.T) {
 	}
 	if FormatDuration(24*time.Hour) != "1d" {
 		t.Fatal(FormatDuration(24 * time.Hour))
+	}
+}
+
+func TestMarshalCycleStopsAtDepthCap(t *testing.T) {
+	o := NewObject()
+	o.Set("me", o)
+	if _, err := Marshal(o); !errors.Is(err, ErrTooDeep) {
+		t.Fatalf("got %v", err)
 	}
 }

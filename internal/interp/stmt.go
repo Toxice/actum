@@ -200,6 +200,9 @@ func (f *frame) assign(n *ast.Assign, env *value.Env) *errs.Error {
 		if !ok {
 			return nullOrType(x, "set field "+t.Name+" on")
 		}
+		if value.IsFrozen(o) {
+			return frozenErr()
+		}
 		o.Set(t.Name, v)
 	case *ast.Index:
 		x, err := f.eval(t.X, env)
@@ -209,6 +212,9 @@ func (f *frame) assign(n *ast.Assign, env *value.Env) *errs.Error {
 		i, err := f.eval(t.I, env)
 		if err != nil {
 			return err
+		}
+		if value.IsFrozen(x) {
+			return frozenErr()
 		}
 		switch b := x.(type) {
 		case []any:
@@ -233,6 +239,10 @@ func (f *frame) assign(n *ast.Assign, env *value.Env) *errs.Error {
 		return errs.New("type_error", "cannot assign to this expression", "assign to a variable, a field (a.b) or an index (a[0])")
 	}
 	return nil
+}
+
+func frozenErr() *errs.Error {
+	return errs.New("type_error", "constants cannot be changed", "copy it first, then change the copy: let c = CONFIG.merge({}) for a record, let c = LIST.slice(0) for a list")
 }
 
 func indexErr(i int64, n int) *errs.Error {
