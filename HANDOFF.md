@@ -2,11 +2,11 @@
 
 Actum is a small language that AI agents write and run, for MCP servers, automation actions, pipelines and Code Mode. The interpreter is written in Go.
 
-## Status (2026-12-20: v1 COMPLETE and MERGED into local `main` by fast-forward to df5117c. Branch feat/actum-v1 deleted. No remote; nothing pushed.)
+## Status (2026-12-20: v1 complete, merged into main, pushed to private GitHub Toxice/actum. Local main is 3 commits ahead of origin: README + logo, and the CI timing fix. Those are not pushed yet.)
 
 - Spec (approved): `docs/superpowers/specs/2026-12-19-actum-language-design.md`
 - Plan (16 tasks): `docs/superpowers/plans/2026-12-19-actum-v1.md`
-- Branch: `main` (feat/actum-v1 was fast-forward merged on 2026-12-20 and then deleted). No git remote; nothing pushed.
+- Branch: `main`, with remote `origin` = https://github.com/Toxice/actum (private). feat/actum-v1 was merged and then deleted.
 - Execution method: superpowers:subagent-driven-development. Sonnet builds each task, Opus does the full task reviews, and Sonnet does the short re-reviews of fix rounds.
 
 ### Tasks done (each one reviewed, fixed and approved)
@@ -47,6 +47,11 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
   - b71bdcb: `value.Marshal` stops at 10 MB with `too_large`, and `deepEqual` remembers pairs already proven equal.
   - 9ee4a3e: 6 guide words (read-only constants, `env()` refused in Code Mode, deploy needs `actum-linux`). The guide is now 1,498 words.
   - 9b5b8cf: string interpolation of a value over 10 MB gives "<value larger than 10 MB>" instead of hanging.
+- **CI, first run (push of 6fc8165):**
+  - Windows passed.
+  - Linux `-race` found NO data races. 3 timing tests failed only because -race made the 10 MB work take 5-7 s against a 3 s bound.
+  - Fixed in 75f346a by changing the bounds to 30 s. Not pushed yet; the next push re-runs CI.
+- README.md written with docs/logo.png, a 480 px copy of the user's logo (commit 9efe2b7). There is no licence file yet, and the README says so.
 - **Merged into local main (2026-12-20).** The full suite passed on the branch and on the merged main. There is no remote yet. When the user adds a GitHub remote and approves a push, CI runs for the first time: the first Linux run of all packages and the first `-race` run.
 - Every ruling and deferred minor is listed in `docs/v1-rulings.md`.
 - Eval (spec §8.6): 5 Haiku agents, given only the guide, wrote 5 programs. All 5 passed `check` on the first try, and all must-include items were met (evals/results.md).
@@ -103,8 +108,8 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
 - Stop at the usage limit the user gives for the session, and update this file before reaching it.
 
 ## Next session: start here
-Prompt: "Continue Actum. Read actum/HANDOFF.md. v1 is merged into local main. Options:
-- (1) Add a private GitHub remote and push, so CI runs; ask me first.
-- (2) Run the in-Claude-Code check: `claude mcp add actum-notes -- <abs>/dist/actum.exe serve <abs>/examples/notes.act`.
-- (3) Triage the deferred minors in docs/v1-rulings.md for v1.1.
+Prompt: "Continue Actum. Read actum/HANDOFF.md. If origin/main is behind local main, ask me before pushing, then check that CI is green (`gh run list`). Options after that:
+- run the in-Claude-Code check;
+- add a licence (my choice);
+- triage the deferred minors in docs/v1-rulings.md for v1.1.
 The build workspace .superpowers/sdd/2026-12-19-actum-v1 can be deleted once I say so."
