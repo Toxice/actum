@@ -62,6 +62,8 @@ These lines are exported from the build ledger, `.superpowers/sdd/2026-12-19-act
 - Ruling: M1 — reverses Task 7 ruling: a backoff that would cross the action deadline returns the last error (catchable). Cost if wrong: fewer attempts near the deadline.
 - Ruling: fix wave also takes D1 (exit code <0 transient), M12 (one snake_case regex), M10 (spec §5.16 code list, text only). Other 11 final-review Minors + 55 ledger minors stay deferred.
 - Final: parked — hasFunc DAG blow-up — Ruling: real and load-bearing (Code Mode/serve CPU DoS), ~3-line fix (add a done set beside onPath); no second fix wave per skill → surfaced to the user to approve a small follow-up fix. Marshal/Validate not checked for the same blow-up.
+- Ruling: value.Marshal gets an output byte budget of 10 MB (matches webhook/file caps) → too_large with a fix hint; Code Mode keeps its 1 MB check. Also memoize deepEqual pairs and check types.Validate on DAGs, both only if small. Why: a Code Mode result or to_json on a shared DAG is exponential in memory (22 levels = 25 MB). Cost if wrong: a legit >10 MB JSON value fails with too_large.
+- Ruling: toStr/show %v fallback on ErrTooLarge hangs (string interpolation of a shared DAG) → return "<value larger than 10 MB>"; promoted from Minor (same DoS class). Cost if wrong: none.
 
 ## Deferred minor findings
 - Task 1: minor (deferred): `1_.5` accepted as float.
@@ -142,3 +144,4 @@ These lines are exported from the build ledger, `.superpowers/sdd/2026-12-19-act
 - Final: minor (deferred): parser nesting cap misses long binary/postfix/else-if chains (1 MB script cap keeps them safe).
 - Final: minor (deferred): guide.md (1,492 words) silent on read-only consts, deploy needing actum-linux, env() refused in Code Mode, --json on test/types/deploy — reviewer suggests 6 words ("// constant, read-only"; "needs actum-linux next to f.act").
 - Final: minor (deferred): deploy --json "railway":"ran" branch untested; CI + -race never run (needs a push).
+- Final: minor (deferred): log/store/mock Marshal callers wrap ErrTooLarge as other codes (no blow-up, just a different code).
