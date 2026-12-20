@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -73,8 +74,14 @@ func actum(t *testing.T, args ...string) (out, errOut string, code int) {
 func TestExamplesCheckAndTest(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join("examples", "*.act"))
 	want := []string{"notes", "csv_clean", "daily_digest", "webhook", "extract", "codemode_script", "mcp_proxy"}
-	if len(files) != len(want) {
-		t.Fatalf("expected %d examples (%v), found %v", len(want), want, files)
+	var got []string
+	for _, f := range files {
+		got = append(got, strings.TrimSuffix(filepath.Base(f), ".act"))
+	}
+	sort.Strings(got)
+	sort.Strings(want)
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("examples: want %v, found %v", want, got)
 	}
 	passed := regexp.MustCompile(`(\d+) passed, 0 failed`)
 	for _, f := range files {
@@ -133,10 +140,18 @@ func TestNotesServesOverStdio(t *testing.T) {
 		t.Fatalf("description: %q", add.Description)
 	}
 	in, _ := json.Marshal(add.InputSchema)
-	for _, s := range []string{`"title"`, `"body"`, `"Note title"`, `"required"`} {
+	for _, s := range []string{`"title"`, `"body"`, `"Note title"`} {
 		if !strings.Contains(string(in), s) {
 			t.Fatalf("inputSchema lacks %s: %s", s, in)
 		}
+	}
+	var schema struct{ Required []string }
+	if err := json.Unmarshal(in, &schema); err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(schema.Required)
+	if strings.Join(schema.Required, ",") != "body,title" {
+		t.Fatalf("required: %v, want title and body", schema.Required)
 	}
 	if out, _ := json.Marshal(add.OutputSchema); !strings.Contains(string(out), `"id"`) {
 		t.Fatalf("outputSchema: %s", out)
@@ -164,7 +179,9 @@ func startHTTP(t *testing.T, file, data string, env ...string) string {
 	}
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
 	found := make(chan string, 1)
+	exited := make(chan struct{}) // stderr closes when the child exits
 	go func() {
+		defer close(exited)
 		sc := bufio.NewScanner(stderr)
 		for sc.Scan() {
 			var ev struct{ Event, Addr string }
@@ -177,6 +194,9 @@ func startHTTP(t *testing.T, file, data string, env ...string) string {
 	select {
 	case addr := <-found:
 		return "http://" + addr
+	case <-exited:
+		t.Fatal("the server exited before it reported its address")
+		return ""
 	case <-time.After(30 * time.Second):
 		t.Fatal("the server never reported its address")
 		return ""

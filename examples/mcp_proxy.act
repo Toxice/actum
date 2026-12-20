@@ -1,5 +1,7 @@
 server proxy "Front for another MCP server"
 
+// "./data" resolves against the directory actum is launched from, and npx must be able to run the filesystem MCP server.
+// A real server may not return {content} as structured content; only the mocks in the tests below do.
 mcp files = stdio "npx -y @modelcontextprotocol/server-filesystem ./data"
 
 action read_note(path: str "File path inside the shared folder") -> str
