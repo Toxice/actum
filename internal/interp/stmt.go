@@ -3,7 +3,10 @@ package interp
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strings"
 	"sync/atomic"
 
 	"github.com/toxice/actum/internal/ast"
@@ -104,12 +107,8 @@ func (f *frame) exec1(s ast.Stmt, env *value.Env) (flow, *errs.Error) {
 		cenv.Declare(n.ErrName, errObject(err))
 		return f.execBlock(n.Catch, cenv)
 	case *ast.Expect:
-		c, err := f.cond(n.Cond, env, "expect")
-		if err != nil {
+		if err := f.expect(n, env); err != nil {
 			return flow{}, err
-		}
-		if !c {
-			return flow{}, errs.New("expect_failed", "an expect condition was false", "check the values the condition compares; log() them to see what they are")
 		}
 	case *ast.Mock:
 		return flow{}, errs.New("internal_error", "mock only works inside a test, and tests run in a later build", "move the mock into a test block")
@@ -304,4 +303,69 @@ func (f *frame) uncatchable(e *errs.Error) bool {
 		return atomic.LoadInt64(f.loops) > loopLimit
 	}
 	return false
+}
+
+var cmpOps = map[string]bool{"==": true, "!=": true, "<": true, "<=": true, ">": true, ">=": true}
+
+// expect checks one `expect` line. A failed comparison names its source and both sides (spec 5.17).
+func (f *frame) expect(n *ast.Expect, env *value.Env) *errs.Error {
+	const fix = "check the values the condition compares; log() them to see what they are"
+	b, isCmp := n.Cond.(*ast.Binary)
+	if !isCmp || !cmpOps[b.Op] {
+		c, err := f.cond(n.Cond, env, "expect")
+		if err != nil || c {
+			return err
+		}
+		return errs.At(n.Pos, "expect_failed", "expect "+f.rt.sourceAfter(n.Pos, "expect"), fix)
+	}
+	l, err := f.eval(b.L, env)
+	if err != nil {
+		return err
+	}
+	r, err := f.eval(b.R, env)
+	if err != nil {
+		return err
+	}
+	res, err := binop(b.Op, l, r)
+	if err != nil {
+		return err
+	}
+	if res == true {
+		return nil
+	}
+	return errs.At(n.Pos, "expect_failed", fmt.Sprintf("expect %s (left: %s, right: %s)", f.rt.sourceAfter(n.Pos, "expect"), show(l), show(r)), fix)
+}
+
+func show(v any) string {
+	b, err := value.Marshal(v)
+	if err != nil {
+		return fmt.Sprint(v)
+	}
+	return string(b)
+}
+
+// sourceAfter is the rest of the line at pos after the keyword, for messages that quote the code.
+// shortcut: one line only and no // handling; multi-line expects show their first line.
+func (rt *Runtime) sourceAfter(pos errs.Pos, kw string) string {
+	name := filepath.FromSlash(pos.File)
+	if !filepath.IsAbs(name) {
+		name = filepath.Join(rt.Prog.Dir, name)
+	}
+	b, err := os.ReadFile(name)
+	if err != nil {
+		return "(source not available)"
+	}
+	lines := strings.Split(string(b), "\n")
+	if pos.Line < 1 || pos.Line > len(lines) {
+		return "(source not available)"
+	}
+	r := []rune(strings.TrimRight(lines[pos.Line-1], "\r"))
+	if pos.Col >= 1 && pos.Col-1 <= len(r) {
+		r = r[pos.Col-1:]
+	}
+	s := strings.TrimSpace(strings.TrimPrefix(string(r), kw))
+	for strings.HasSuffix(s, "}") && strings.Count(s, "}") > strings.Count(s, "{") { // one-line test { expect ... }
+		s = strings.TrimSpace(strings.TrimSuffix(s, "}"))
+	}
+	return s
 }

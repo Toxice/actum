@@ -1,0 +1,19 @@
+server notes "Notes tools for agents"
+
+secret NOTION_KEY
+
+action add_note(title: str "Note title", body: str) -> {id: str}
+  "Save a note to Notion. Returns the new note's id."
+  allow net "api.notion.com"
+  retry 3 safe
+  timeout 20s
+{
+  let page = http.post("https://api.notion.com/v1/pages",
+                       {title, body}, auth: NOTION_KEY)
+  return {id: page.id}
+}
+
+test "add_note returns the id" {
+  mock http.post "api.notion.com/*" -> {id: "p1"}
+  expect add_note("a", "b").id == "p1"
+}

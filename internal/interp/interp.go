@@ -73,6 +73,20 @@ func (rt *Runtime) LoadSecrets() {
 	}
 }
 
+// SetRetrySleep replaces the backoff wait; the test runner passes a no-op. nil restores real sleeping.
+func (rt *Runtime) SetRetrySleep(f func(time.Duration)) { rt.retrySleep = f }
+
+// Eval evaluates one expression among the module constants (the test runner uses it for mock values).
+func (rt *Runtime) Eval(ctx context.Context, x ast.Expr) (any, *errs.Error) {
+	v, err := guard(func() (any, *errs.Error) {
+		if e := rt.init(); e != nil {
+			return nil, e
+		}
+		return rt.newFrame(ctx, nil, 0).eval(x, rt.root)
+	})
+	return v, rt.scrub(err)
+}
+
 // Close releases what the host keeps open, such as MCP sessions. Call it when the runtime is done.
 func (rt *Runtime) Close() error {
 	if c, ok := rt.Host.(io.Closer); ok {

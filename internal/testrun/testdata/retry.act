@@ -1,0 +1,14 @@
+server t "t"
+
+action send() -> any
+  "Post something."
+  allow net "x.com"
+  retry 2 safe
+{
+  return http.post("https://x.com/a", {a: 1})
+}
+
+test "timeout is retried" {
+  mock http.post "x.com/*" fail("timeout", "slow")
+  expect send() == null
+}
