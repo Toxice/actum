@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/toxice/actum/internal/errs"
@@ -21,11 +22,18 @@ func isLocal(addr string) (bool, *errs.Error) {
 	if err != nil {
 		return false, errs.New("bad_address", fmt.Sprintf("cannot read the address %q: %v", addr, err), "write it as host:port, for example :8080 or 127.0.0.1:8080")
 	}
-	switch host {
-	case "", "localhost", "127.0.0.1", "::1":
+	if ip := net.ParseIP(host); host == "" || strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback() {
 		return true, nil
 	}
 	return false, nil
+}
+
+// listenAddr is where to bind. An empty host means this machine only, so ":8080" listens on 127.0.0.1, not on every interface.
+func listenAddr(addr string) string {
+	if host, port, err := net.SplitHostPort(addr); err == nil && host == "" {
+		return net.JoinHostPort("127.0.0.1", port)
+	}
+	return addr
 }
 
 // build checks the start-up conditions and returns the HTTP handler and the scheduler (not yet started).
@@ -81,7 +89,7 @@ func Run(ctx context.Context, rt *interp.Runtime, addr string, dataDir string) e
 	if e != nil {
 		return e
 	}
-	ln, err := net.Listen("tcp", addr)
+	ln, err := net.Listen("tcp", listenAddr(addr))
 	if err != nil {
 		return errs.New("listen_failed", rt.ScrubText(err.Error()), "pick another port with --http, or stop the program that uses this one")
 	}

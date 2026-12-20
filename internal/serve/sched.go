@@ -32,7 +32,8 @@ func cronSpec(s ast.Schedule) (string, *errs.Error) {
 		if s.Dur <= 0 {
 			return bad("the schedule interval must be longer than zero")
 		}
-		return "@every " + s.Dur.String(), nil
+		d := max(s.Dur, time.Second) // cron ticks once a second at best, so a shorter interval means every second
+		return "@every " + d.String(), nil
 	}
 	text := strings.TrimSpace(s.Spec)
 	if rest, ok := strings.CutPrefix(text, "cron "); ok {
@@ -112,9 +113,9 @@ func (s *scheduler) job(ctx context.Context, sc ast.Schedule) func() {
 			return
 		}
 		defer busy.Store(false)
-		start := s.now()
+		start := s.now().UTC()
 		_, err := s.eval(ctx, sc.Call) // Eval already scrubs err
-		s.record(runRecord{Schedule: sc.Spec, Action: action, Start: start, End: s.now(), OK: err == nil, Error: err})
+		s.record(runRecord{Schedule: sc.Spec, Action: action, Start: start, End: s.now().UTC(), OK: err == nil, Error: err})
 	}
 }
 
@@ -131,17 +132,18 @@ func (s *scheduler) record(r runRecord) {
 	b, _ := json.Marshal(r)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := os.MkdirAll(s.dataDir, 0o755); err == nil {
-		f, err := os.OpenFile(filepath.Join(s.dataDir, "runs.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-		if err == nil {
+	err := os.MkdirAll(s.dataDir, 0o755)
+	if err == nil {
+		var f *os.File
+		if f, err = os.OpenFile(filepath.Join(s.dataDir, "runs.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
 			_, err = f.Write(append(b, '\n'))
 			f.Close()
 		}
-		if err == nil {
-			return
-		}
 	}
-	fmt.Fprintln(s.log, `{"event":"runs_log_failed","fix":"check that the data folder is writable"}`)
+	if err != nil {
+		msg, _ := json.Marshal(s.rt.ScrubText(err.Error()))
+		fmt.Fprintf(s.log, `{"event":"runs_log_failed","error":%s,"fix":"check that the data folder is writable"}`+"\n", msg)
+	}
 }
 
 func (s *scheduler) logJSON(m map[string]any) {
