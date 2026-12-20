@@ -9,6 +9,8 @@ const typeFix = "write a type such as str, int, list<Row>, map<int>, int?, {a: s
 
 // typeExpr parses a type (spec 5.3).
 func (p *parser) typeExpr() ast.TypeExpr {
+	p.enter(p.peek().Pos)
+	defer p.leave()
 	var t ast.TypeExpr
 	if first := p.peek(); first.Kind == lexer.Str {
 		e := &ast.EnumType{Pos: first.Pos}

@@ -18,7 +18,20 @@ type parser struct {
 	i    int
 
 	inTest bool // inside a test body, where mock lines are allowed
+	depth  int  // how deeply expressions, blocks and types nest right now
 }
+
+// maxNesting stops source such as [[[[...]]]] from overflowing the Go stack, which cannot be recovered.
+const maxNesting = 500
+
+// enter counts one more level of nesting; the caller defers p.leave().
+func (p *parser) enter(pos errs.Pos) {
+	if p.depth++; p.depth > maxNesting {
+		p.fail(pos, "this is nested more than 500 levels deep", "flatten it: give inner parts a name with let, or split the value into smaller pieces")
+	}
+}
+
+func (p *parser) leave() { p.depth-- }
 
 func newParser(file, src string) (*parser, *errs.Error) {
 	toks, err := lexer.Lex(file, []byte(src))

@@ -302,3 +302,25 @@ func TestParseErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestNestingIsCapped(t *testing.T) {
+	n := 200000
+	rep := func(open, close, mid string) string { return strings.Repeat(open, n) + mid + strings.Repeat(close, n) }
+	for name, src := range map[string]string{
+		"lists":  "let x = " + rep("[", "]", "1") + "\n",
+		"parens": "let x = " + rep("(", ")", "1") + "\n",
+		"minus":  "let x = " + strings.Repeat("-", n) + "1\n",
+		"not":    "let x = " + strings.Repeat("not ", n) + "true\n",
+		"record": "let x = " + rep("{a: ", "}", "1") + "\n",
+		"block":  "action a() -> int \"d\" " + rep("{ if true ", "}", "{ }") + "\n",
+		"type":   "type T = " + rep("list<", ">", "int") + "\n",
+	} {
+		_, err := Parse("t.act", []byte(src))
+		if err == nil || err.Code != "parse_error" || !strings.Contains(err.Message, "nested more than") || err.Fix == "" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := Parse("t.act", []byte("let x = "+strings.Repeat("[", 100)+"1"+strings.Repeat("]", 100)+"\n")); err != nil {
+		t.Errorf("100 levels must parse: %v", err)
+	}
+}

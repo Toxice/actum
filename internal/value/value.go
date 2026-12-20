@@ -14,10 +14,11 @@ import (
 // Object is a record or map: string keys that keep their insertion order. It is safe for concurrent use
 // (par lambdas may share one); read it only through the methods, never through the fields.
 type Object struct {
-	mu   sync.RWMutex
-	Keys []string
-	M    map[string]any
-	Kind string // "" for a plain record; "run" for a run() result (it has .json()), "basic" for basic(user, pass)
+	mu     sync.RWMutex
+	Keys   []string
+	M      map[string]any
+	frozen bool   // read-only: part of a module constant
+	Kind   string // "" for a plain record; "run" for a run() result (it has .json()), "basic" for basic(user, pass)
 }
 
 func NewObject() *Object { return &Object{M: map[string]any{}} }

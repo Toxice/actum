@@ -26,6 +26,8 @@ const notLevel = 3
 
 // expr parses an expression; |> is the loosest operator (spec 5.6).
 func (p *parser) expr() ast.Expr {
+	p.enter(p.peek().Pos)
+	defer p.leave()
 	l := p.binary(0)
 	for p.is(lexer.PipeGt) {
 		p.next()
@@ -46,6 +48,8 @@ func (p *parser) binary(lv int) ast.Expr {
 	}
 	if lv == notLevel && p.is(lexer.Not) {
 		pos := p.next().Pos
+		p.enter(pos)
+		defer p.leave()
 		return &ast.Unary{Pos: pos, Op: "not", X: p.binary(lv)}
 	}
 	l := p.binary(lv + 1)
@@ -61,6 +65,8 @@ func (p *parser) unary() ast.Expr {
 		return p.postfix()
 	}
 	pos := p.next().Pos
+	p.enter(pos)
+	defer p.leave()
 	switch x := p.unary().(type) {
 	case *ast.IntLit: // -3 is a literal
 		return &ast.IntLit{Pos: pos, Val: -x.Val}
@@ -360,6 +366,7 @@ func (p *parser) subExpr(src string, at errs.Pos) ast.Expr {
 	if err != nil {
 		panic(bail{err})
 	}
+	sub.depth = p.depth
 	sub.skipNewlines()
 	x := sub.expr()
 	sub.skipNewlines()

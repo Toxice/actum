@@ -135,3 +135,45 @@ func TestCodeModeOffByDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestCodeModeCyclicRecordIsACleanError(t *testing.T) {
+	cs, _ := newClient(t, cmSrc)
+	res := callScript(t, cs, "let a = {who: \"x\"}\na.me = a\nreturn double(x: a)\n")
+	if !res.IsError || !strings.Contains(text(res), "contains itself") {
+		t.Fatalf("cycle: %v %s", res.IsError, text(res))
+	}
+	res = callScript(t, cs, "let l = [1]\nl[0] = l\nreturn double(x: l)\n")
+	if !res.IsError || !strings.Contains(text(res), "contains itself") {
+		t.Fatalf("list cycle: %v %s", res.IsError, text(res))
+	}
+	if res = callScript(t, cs, "return double(x: 2)\n"); res.IsError { // the server is still up
+		t.Fatalf("after cycle: %s", text(res))
+	}
+}
+
+func TestCodeModeEnvIsRefused(t *testing.T) {
+	cs, _ := newClient(t, cmSrc)
+	res := callScript(t, cs, "return env(\"API_TOKEN\")\n")
+	if !res.IsError || !strings.Contains(text(res), "permission_denied") || !strings.Contains(text(res), "action arguments") || strings.Contains(text(res), "s3cr3t-token") {
+		t.Fatalf("env: %v %s", res.IsError, text(res))
+	}
+	res = callScript(t, cs, "return par([1], (x) => env(\"API_TOKEN\", \"d\"))\n")
+	if !res.IsError || strings.Contains(text(res), "s3cr3t-token") {
+		t.Fatalf("env in lambda: %v %s", res.IsError, text(res))
+	}
+}
+
+func TestCodeModeSourceLimits(t *testing.T) {
+	cs, _ := newClient(t, cmSrc)
+	res := callScript(t, cs, "let s = \""+strings.Repeat("a", 1<<20)+"\"\nreturn 1\n")
+	if !res.IsError || !strings.Contains(text(res), "too_large") || !strings.Contains(text(res), "script is larger") {
+		t.Fatalf("big source: %v %.200s", res.IsError, text(res))
+	}
+	res = callScript(t, cs, "return "+strings.Repeat("[", 100000)+"1"+strings.Repeat("]", 100000)+"\n")
+	if !res.IsError || !strings.Contains(text(res), "parse_error") {
+		t.Fatalf("deep source: %v %.200s", res.IsError, text(res))
+	}
+	if res = callScript(t, cs, "return double(x: 2)\n"); res.IsError {
+		t.Fatalf("after limits: %s", text(res))
+	}
+}

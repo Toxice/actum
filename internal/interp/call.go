@@ -239,6 +239,9 @@ func fnEnv(f *frame, a []any, _ map[string]any) (any, *errs.Error) {
 	if !ok {
 		return nil, errs.New("type_error", "env needs the variable name as a str, got "+typeOf(a[0]), `write env("NAME", default)`)
 	}
+	if f.isolated {
+		return nil, errs.New("permission_denied", "env is not available in a Code Mode script", "pass values as action arguments; an action can read env itself")
+	}
 	if f.rt.Prog.Secrets[name] || name == "ANTHROPIC_API_KEY" {
 		return nil, errs.New("secret_leak", "env("+name+") would turn a secret into plain text", "use the secret "+name+" directly, not env(\""+name+"\")")
 	}

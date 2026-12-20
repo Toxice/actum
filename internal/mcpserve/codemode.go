@@ -46,6 +46,9 @@ func addRunScript(srv *mcp.Server, rt *interp.Runtime) {
 
 // runScript parses and runs a model-written script with no permissions of its own, under the Code Mode limits.
 func runScript(ctx context.Context, rt *interp.Runtime, src string) (any, *errs.Error) {
+	if len(src) > maxResult {
+		return nil, errs.New("too_large", "the script is larger than 1 MB", "send a shorter script: loop over data instead of writing it out")
+	}
 	f, err := parser.Parse("run_script", []byte(src))
 	if err != nil {
 		return nil, err
