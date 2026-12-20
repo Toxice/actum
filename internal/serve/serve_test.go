@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/robfig/cron/v3"
 	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
@@ -24,10 +25,19 @@ import (
 // fakeHost answers every HTTP call with a body that holds the API_TOKEN value, and reads env from a map.
 type fakeHost struct {
 	host.Host
-	env map[string]string
+	env     map[string]string
+	entered chan struct{} // when set, an HTTP call signals here and then waits for release
+	release chan struct{}
 }
 
 func (h *fakeHost) HTTP(_ context.Context, r host.HTTPRequest) (*host.HTTPResponse, error) {
+	if h.release != nil {
+		select {
+		case h.entered <- struct{}{}:
+		default:
+		}
+		<-h.release
+	}
 	return &host.HTTPResponse{Status: 200, Body: []byte(`{"tok":"api-s3cr3t"}`), ContentType: "application/json"}, nil
 }
 func (h *fakeHost) Getenv(n string) (string, bool) { v, ok := h.env[n]; return v, ok }
@@ -67,6 +77,14 @@ webhook "/ping" do ping token HOOK_TOKEN
 
 func newRT(t *testing.T, src string, env map[string]string) *interp.Runtime {
 	t.Helper()
+	if env == nil {
+		env = map[string]string{"HOOK_TOKEN": "hook-secret", "API_TOKEN": "api-s3cr3t"}
+	}
+	return newRTHost(t, src, &fakeHost{env: env})
+}
+
+func newRTHost(t *testing.T, src string, h *fakeHost) *interp.Runtime {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "t.act")
 	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
@@ -75,10 +93,7 @@ func newRT(t *testing.T, src string, env map[string]string) *interp.Runtime {
 	if len(errList) > 0 {
 		t.Fatalf("load: %v", errList[0])
 	}
-	if env == nil {
-		env = map[string]string{"HOOK_TOKEN": "hook-secret", "API_TOKEN": "api-s3cr3t"}
-	}
-	rt := interp.New(p, &fakeHost{env: env})
+	rt := interp.New(p, h)
 	t.Cleanup(func() { rt.Close() })
 	return rt
 }
@@ -143,7 +158,7 @@ func TestWebhookBadToken(t *testing.T) {
 
 func TestWebhookBadBody(t *testing.T) {
 	ts := newServer(t, newRT(t, prog, nil), ":0")
-	for _, body := range []string{`{not json`, `[1,2]`, `"str"`, `{"msg":"a"} {"x":1}`, `{}`, `{"msg":5}`} {
+	for _, body := range []string{`{not json`, `[1,2]`, `"str"`, `{"msg":"a"} {"x":1}`, `{"msg":"a"} }`, `{"msg":"a"} ]`, `{}`, `{"msg":5}`} {
 		code, out := do(t, "POST", ts.URL+"/hooks/echo", body, good)
 		if code != 400 || !strings.Contains(out, `"validation_error"`) || !strings.Contains(out, `"fix"`) {
 			t.Errorf("%s: %d %s", body, code, out)
@@ -158,6 +173,27 @@ func TestWebhookRoutes(t *testing.T) {
 	}
 	if code, _ := do(t, "POST", ts.URL+"/hooks/unknown", "", good); code != 404 {
 		t.Errorf("unknown: %d", code)
+	}
+}
+
+func TestBearerSchemeIsCaseInsensitive(t *testing.T) {
+	ts := newServer(t, newRT(t, prog, nil), ":0")
+	for _, h := range []string{"bearer hook-secret", "BEARER hook-secret"} {
+		if code, body := do(t, "POST", ts.URL+"/hooks/ping", "", map[string]string{"Authorization": h}); code != 200 {
+			t.Errorf("%q: %d %s", h, code, body)
+		}
+	}
+}
+
+func TestWebhookBodyTooLarge(t *testing.T) {
+	rt := newRT(t, prog, nil)
+	rec := httptest.NewRecorder()
+	big := `{"msg":"` + strings.Repeat("a", maxBody+1) + `"}`
+	req := httptest.NewRequest("POST", "/hooks/echo", strings.NewReader(big))
+	req.Header.Set("Authorization", "Bearer hook-secret")
+	hooks(rt, rt.Prog.Webhooks).ServeHTTP(rec, req)
+	if rec.Code != 413 || !strings.Contains(rec.Body.String(), `"too_large"`) || !strings.Contains(rec.Body.String(), `"fix"`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -285,6 +321,7 @@ func TestScheduleParse(t *testing.T) {
 		want string
 	}{
 		{ast.Schedule{IsDuration: true, Dur: 5 * time.Minute}, "@every 5m0s"},
+		{ast.Schedule{IsDuration: true, Dur: 500 * time.Millisecond}, "@every 1s"}, // under a second rounds up to a second
 		{ast.Schedule{Spec: "09:00 Asia/Jerusalem"}, "CRON_TZ=Asia/Jerusalem 0 9 * * *"},
 		{ast.Schedule{Spec: "7:05 UTC"}, "CRON_TZ=UTC 5 7 * * *"},
 		{ast.Schedule{Spec: "cron 0 9 * * 1"}, "0 9 * * 1"},
@@ -294,6 +331,10 @@ func TestScheduleParse(t *testing.T) {
 		if e != nil || got != c.want {
 			t.Errorf("%+v: got %q %v, want %q", c.s, got, e, c.want)
 		}
+	}
+	sch, err := cron.ParseStandard("@every 1s")
+	if now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC); err != nil || sch.Next(now).Sub(now) != time.Second {
+		t.Errorf("the rounded schedule must tick every second: %v", err)
 	}
 	for _, spec := range []string{"25:00 UTC", "09:00 Mars/Base", "tomorrow", "cron 0 9 *", "cron 61 9 * * *"} {
 		s := ast.Schedule{Spec: spec}
@@ -431,19 +472,111 @@ func TestScheduleSkipOverlap(t *testing.T) {
 	}
 }
 
-func TestRunStopsOnCancel(t *testing.T) {
+func TestRunStampsRunsInUTC(t *testing.T) {
 	rt := newRT(t, tickProg, nil)
+	dir := t.TempDir()
+	sc := newScheduler(rt, dir)
+	zone := time.FixedZone("X", 2*3600)
+	clock := time.Date(2026, 1, 2, 3, 4, 5, 0, zone)
+	sc.now = func() time.Time { c := clock; clock = clock.Add(7 * time.Second); return c }
+	sc.job(context.Background(), rt.Prog.Schedules[0])()
+	runs := readRuns(t, dir)
+	if len(runs) != 1 || runs[0]["start"] != "2026-01-02T01:04:05Z" || runs[0]["end"] != "2026-01-02T01:04:12Z" {
+		t.Fatalf("runs: %v", runs)
+	}
+}
+
+func TestRunsLogFailureNamesTheCause(t *testing.T) {
+	rt := newRT(t, tickProg, nil)
+	file := filepath.Join(t.TempDir(), "afile")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sc := newScheduler(rt, filepath.Join(file, "sub")) // a data folder below a plain file cannot be created
+	var log syncBuf
+	sc.log = &log
+	sc.job(context.Background(), rt.Prog.Schedules[0])()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(log.String()), &m); err != nil || m["event"] != "runs_log_failed" || m["error"] == "" || m["error"] == nil {
+		t.Fatalf("log: %q %v", log.String(), err)
+	}
+}
+
+func TestIsLocal(t *testing.T) {
+	for addr, want := range map[string]bool{":8080": true, "localhost:1": true, "LocalHost:1": true, "127.0.0.1:1": true, "127.0.0.2:1": true, "[::1]:1": true, "0.0.0.0:1": false, "10.0.0.5:1": false, "example.com:1": false, "[::]:1": false} {
+		if got, e := isLocal(addr); e != nil || got != want {
+			t.Errorf("%s: got %v %v, want %v", addr, got, e, want)
+		}
+	}
+}
+
+// waitFor polls until cond holds.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for i := 0; !cond(); i++ {
+		if i > 200 {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func TestRunWithEmptyHostListensOnLoopbackOnly(t *testing.T) {
+	rt := newRT(t, tickProg, nil)
+	var log syncBuf
+	rt.Log = &log
+	ctx, cancel := context.WithCancel(context.Background())
+	res := make(chan error, 1)
+	go func() { res <- Run(ctx, rt, ":0", t.TempDir()) }()
+	waitFor(t, "the listening line", func() bool { return strings.Contains(log.String(), `"event":"listening"`) })
+	cancel()
+	if err := <-res; err != nil {
+		t.Fatal(err)
+	}
+	var m struct{ Addr string }
+	if err := json.Unmarshal([]byte(strings.SplitN(log.String(), "\n", 2)[0]), &m); err != nil || !strings.HasPrefix(m.Addr, "127.0.0.1:") {
+		t.Fatalf("listening line %q: %v", log.String(), err)
+	}
+}
+
+const slowProg = `server s "S"
+
+action slow() -> null
+  "Waits on the host."
+  allow net "api.test"
+{ http.get("https://api.test/x") }
+
+every 1s do slow()
+`
+
+// Run must return only after a running schedule has finished (spec ruling: stop cron, wait for jobs).
+func TestRunWaitsForRunningJob(t *testing.T) {
+	h := &fakeHost{env: map[string]string{}, entered: make(chan struct{}, 4), release: make(chan struct{})}
+	rt := newRTHost(t, slowProg, h)
+	var log syncBuf
+	rt.Log = &log
 	ctx, cancel := context.WithCancel(context.Background())
 	res := make(chan error, 1)
 	go func() { res <- Run(ctx, rt, "127.0.0.1:0", t.TempDir()) }()
-	time.Sleep(200 * time.Millisecond)
+	waitFor(t, "the listening line", func() bool { return strings.Contains(log.String(), `"event":"listening"`) })
+	select {
+	case <-h.entered: // the job is now inside the host call
+	case <-time.After(5 * time.Second):
+		t.Fatal("the schedule never started")
+	}
 	cancel()
+	select {
+	case err := <-res:
+		t.Fatalf("Run returned while a job was still running: %v", err)
+	case <-time.After(400 * time.Millisecond):
+	}
+	close(h.release)
 	select {
 	case err := <-res:
 		if err != nil {
 			t.Fatal(err)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("Run did not stop")
+		t.Fatal("Run did not stop after the job finished")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -28,8 +29,8 @@ func tokenOK(got, want string) bool {
 
 // bearer reads the token from the Authorization header, or from ?token= when allowQuery is set.
 func bearer(r *http.Request, allowQuery bool) string {
-	if h, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-		return strings.TrimSpace(h)
+	if h := r.Header.Get("Authorization"); len(h) > 7 && strings.EqualFold(h[:7], "bearer ") { // the scheme is case-insensitive (RFC 7235)
+		return strings.TrimSpace(h[7:])
 	}
 	if allowQuery {
 		return r.URL.Query().Get("token")
@@ -88,7 +89,11 @@ func hooks(rt *interp.Runtime, all []ast.Webhook) http.Handler {
 		}
 		args, e := readArgs(rw, r)
 		if e != nil {
-			writeErr(rt, rw, http.StatusBadRequest, e)
+			status := http.StatusBadRequest
+			if e.Code == "too_large" {
+				status = http.StatusRequestEntityTooLarge
+			}
+			writeErr(rt, rw, status, e)
 			return
 		}
 		v, e := rt.CallAction(r.Context(), w.Action, args)
@@ -109,8 +114,12 @@ func hooks(rt *interp.Runtime, all []ast.Webhook) http.Handler {
 func readArgs(w http.ResponseWriter, r *http.Request) (*value.Object, *errs.Error) {
 	const fix = "send a JSON object keyed by the action's param names, or no body"
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		return nil, errs.New("too_large", "the request body is larger than 10 MB", "send less data in the body")
+	}
 	if err != nil {
-		return nil, errs.New("validation_error", "cannot read the request body (larger than 10 MB, or cut off)", fix)
+		return nil, errs.New("validation_error", "cannot read the request body (it was cut off)", fix)
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return value.NewObject(), nil
@@ -119,7 +128,7 @@ func readArgs(w http.ResponseWriter, r *http.Request) (*value.Object, *errs.Erro
 	dec.UseNumber()
 	v, err := value.DecodeJSON(dec, 0)
 	o, isObj := v.(*value.Object)
-	if err != nil || !isObj || dec.More() {
+	if _, tail := dec.Token(); err != nil || !isObj || tail != io.EOF { // nothing but whitespace may follow the object
 		return nil, errs.New("validation_error", "the request body must be one JSON object", fix)
 	}
 	return o, nil
