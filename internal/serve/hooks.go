@@ -1,0 +1,126 @@
+package serve
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/toxice/actum/internal/ast"
+	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/interp"
+	"github.com/toxice/actum/internal/value"
+)
+
+const maxBody = 10 << 20 // 10 MB, like every other read limit
+
+// tokenOK compares in constant time. Hashing first hides the length of the real token too. An empty want never matches.
+func tokenOK(got, want string) bool {
+	if want == "" {
+		return false
+	}
+	a, b := sha256.Sum256([]byte(got)), sha256.Sum256([]byte(want))
+	return subtle.ConstantTimeCompare(a[:], b[:]) == 1
+}
+
+// bearer reads the token from the Authorization header, or from ?token= when allowQuery is set.
+func bearer(r *http.Request, allowQuery bool) string {
+	if h, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		return strings.TrimSpace(h)
+	}
+	if allowQuery {
+		return r.URL.Query().Get("token")
+	}
+	return ""
+}
+
+// writeJSON sends body (already JSON) scrubbed of secrets. If scrubbing breaks the JSON (a numeric secret,
+// say), it sends the scrubbed text as a JSON string instead.
+func writeJSON(rt *interp.Runtime, w http.ResponseWriter, status int, body []byte) {
+	s := rt.ScrubText(string(body))
+	if !json.Valid([]byte(s)) {
+		b, _ := json.Marshal(s)
+		s = string(b)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	io.WriteString(w, s)
+}
+
+func writeErr(rt *interp.Runtime, w http.ResponseWriter, status int, e *errs.Error) {
+	b, _ := json.Marshal(e)
+	writeJSON(rt, w, status, b)
+}
+
+func statusOf(e *errs.Error) int {
+	switch e.Code {
+	case "validation_error":
+		return http.StatusBadRequest
+	case "permission_denied":
+		return http.StatusForbidden
+	}
+	return http.StatusInternalServerError
+}
+
+// hooks serves POST /hooks/<path> for each webhook declaration (spec 5.14).
+func hooks(rt *interp.Runtime, all []ast.Webhook) http.Handler {
+	byPath := map[string]ast.Webhook{}
+	for _, w := range all {
+		byPath[strings.Trim(w.Path, "/")] = w
+	}
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		w, ok := byPath[strings.Trim(strings.TrimPrefix(r.URL.Path, "/hooks"), "/")]
+		if !ok {
+			writeErr(rt, rw, http.StatusNotFound, errs.New("not_found", "no webhook at "+r.URL.Path, "check the path against the webhook lines of the program"))
+			return
+		}
+		if r.Method != http.MethodPost {
+			rw.Header().Set("Allow", "POST")
+			writeErr(rt, rw, http.StatusMethodNotAllowed, errs.New("method_not_allowed", "webhooks accept POST only", "send a POST request with a JSON body"))
+			return
+		}
+		if !tokenOK(bearer(r, true), rt.Secrets[w.Token]) {
+			writeErr(rt, rw, http.StatusUnauthorized, errs.New("unauthorized", "missing or wrong webhook token", "send Authorization: Bearer <token> or ?token=<token>"))
+			return
+		}
+		args, e := readArgs(rw, r)
+		if e != nil {
+			writeErr(rt, rw, http.StatusBadRequest, e)
+			return
+		}
+		v, e := rt.CallAction(r.Context(), w.Action, args)
+		if e != nil {
+			writeErr(rt, rw, statusOf(e), e)
+			return
+		}
+		b, err := value.Marshal(v)
+		if err != nil {
+			writeErr(rt, rw, http.StatusInternalServerError, errs.New("internal_error", "cannot encode the result: "+err.Error(), "return plain values (str, int, list, record)"))
+			return
+		}
+		writeJSON(rt, rw, http.StatusOK, b)
+	})
+}
+
+// readArgs reads the JSON object body. An empty body means no arguments.
+func readArgs(w http.ResponseWriter, r *http.Request) (*value.Object, *errs.Error) {
+	const fix = "send a JSON object keyed by the action's param names, or no body"
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		return nil, errs.New("validation_error", "cannot read the request body (larger than 10 MB, or cut off)", fix)
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return value.NewObject(), nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	v, err := value.DecodeJSON(dec, 0)
+	o, isObj := v.(*value.Object)
+	if err != nil || !isObj || dec.More() {
+		return nil, errs.New("validation_error", "the request body must be one JSON object", fix)
+	}
+	return o, nil
+}

@@ -2,7 +2,12 @@ package main
 
 import (
 	"context"
+	"io"
+	"net"
+	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -50,3 +55,85 @@ func TestTypesMCPAgainstServe(t *testing.T) {
 }
 
 func slash(p string) string { return strings.ReplaceAll(p, `\`, `/`) }
+
+const httpProg = `server hooks "Hooks"
+
+secret HOOK_TOKEN
+
+action tick() -> int
+  "Tick."
+{ return 1 }
+
+action hi(who: str "Who") -> {msg: str}
+  "Say hi."
+{ return {msg: "hi " + who} }
+
+every 1s do tick()
+webhook "/hi" do hi token HOOK_TOKEN
+`
+
+// TestStdioHasNoScheduler: a stdio server is started once per client, so it must never run the schedules.
+func TestStdioHasNoScheduler(t *testing.T) {
+	f, data := write(t, httpProg), t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.Command(bin, "serve", f)
+	cmd.Env = append(os.Environ(), "ACTUM_DATA_DIR="+data, "HOOK_TOKEN=x")
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	time.Sleep(2200 * time.Millisecond) // long enough for `every 1s` to fire twice
+	if _, err := os.Stat(filepath.Join(data, "runs.jsonl")); err == nil {
+		t.Fatal("stdio mode ran a schedule")
+	}
+}
+
+// TestHTTPProcess starts `actum serve --http` for real: health, a webhook, and a schedule that writes runs.jsonl.
+func TestHTTPProcess(t *testing.T) {
+	f, data := write(t, httpProg), t.TempDir()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	cmd := exec.Command(bin, "serve", f, "--http", addr)
+	cmd.Env = append(os.Environ(), "ACTUM_DATA_DIR="+data, "HOOK_TOKEN=tok")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	base := "http://" + addr
+	for i := 0; ; i++ {
+		if res, err := http.Get(base + "/healthz"); err == nil {
+			res.Body.Close()
+			break
+		}
+		if i > 100 {
+			t.Fatal("server did not start")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	req, _ := http.NewRequest("POST", base+"/hooks/hi", strings.NewReader(`{"who":"x"}`))
+	req.Header.Set("Authorization", "Bearer tok")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || string(body) != `{"msg":"hi x"}` {
+		t.Fatalf("webhook: %d %s", res.StatusCode, body)
+	}
+	for i := 0; ; i++ {
+		if b, _ := os.ReadFile(filepath.Join(data, "runs.jsonl")); strings.Contains(string(b), `"ok":true`) {
+			break
+		}
+		if i > 80 {
+			t.Fatal("the schedule never wrote runs.jsonl")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}

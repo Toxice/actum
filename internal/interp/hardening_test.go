@@ -107,3 +107,13 @@ func TestObjectConcurrentAccess(t *testing.T) {
 		<-done
 	}
 }
+
+func TestAddScrubSkipsDuplicates(t *testing.T) {
+	rt := &Runtime{Secrets: map[string]string{}}
+	rt.addScrub("abc")
+	rt.addScrub("abc")
+	rt.addScrub("xyz")
+	if len(rt.extra) != 2 || rt.ScrubText("abc xyz") != "*** ***" {
+		t.Fatalf("extra = %v", rt.extra)
+	}
+}
