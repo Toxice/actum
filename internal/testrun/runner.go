@@ -51,28 +51,50 @@ func runTest(p *program.Program, f *ast.File, t ast.Test) (Result, *MockHost) {
 	res := Result{Name: t.Name, File: f.Path}
 	ctx := context.Background()
 
-	var body []ast.Stmt
+	// Secrets are scrubbed like real ones. A declared secret with no mock (and the implicit LLM key) gets a
+	// placeholder, so tests that only mock the network still run (the spec's own example does this).
 	secrets := map[string]string{}
+	setSecrets := func() {
+		rt.LoadSecrets()
+		names := []string{interp.LLMKeyName}
+		for name := range p.Secrets {
+			names = append(names, name)
+		}
+		for _, name := range names {
+			if _, ok := rt.Secrets[name]; !ok {
+				rt.Secrets[name] = "test-" + name
+			}
+		}
+		for k, v := range secrets {
+			rt.Secrets[k] = v
+		}
+	}
+	setSecrets()
+	// Mocks of secrets, env, time and uuid go first, so the values of the other mocks can use them.
+	var body []ast.Stmt
+	var later []*ast.Mock
 	for _, s := range t.Body.Stmts {
-		if m, ok := s.(*ast.Mock); ok {
+		m, ok := s.(*ast.Mock)
+		if !ok {
+			body = append(body, s)
+			continue
+		}
+		switch m.Target {
+		case "secret", "env", "time", "uuid":
 			if err := applyMock(ctx, rt, h, m, secrets); err != nil {
 				res.Err = err
 				return res, h
 			}
-			continue
-		}
-		body = append(body, s)
-	}
-	// Secrets are scrubbed like real ones. A declared secret with no mock gets a placeholder, so tests
-	// that only mock the network still run (the spec's own example does this).
-	rt.LoadSecrets()
-	for name := range p.Secrets {
-		if _, ok := rt.Secrets[name]; !ok {
-			rt.Secrets[name] = "test-" + name
+		default:
+			later = append(later, m)
 		}
 	}
-	for k, v := range secrets {
-		rt.Secrets[k] = v
+	setSecrets()
+	for _, m := range later {
+		if err := applyMock(ctx, rt, h, m, secrets); err != nil {
+			res.Err = err
+			return res, h
+		}
 	}
 	_, res.Err = rt.RunScript(ctx, &ast.File{Path: f.Path, Stmts: body})
 	res.OK = res.Err == nil

@@ -111,7 +111,7 @@ func (f *frame) exec1(s ast.Stmt, env *value.Env) (flow, *errs.Error) {
 			return flow{}, err
 		}
 	case *ast.Mock:
-		return flow{}, errs.New("internal_error", "mock only works inside a test, and tests run in a later build", "move the mock into a test block")
+		return flow{}, errs.New("internal_error", "a mock must sit at the top level of a test block, not inside if, for or try", "move the mock line out to the top of the test block")
 	default:
 		return flow{}, errs.New("internal_error", fmt.Sprintf("unknown statement %T", s), "report this as a bug in actum")
 	}

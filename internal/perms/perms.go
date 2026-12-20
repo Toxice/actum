@@ -94,6 +94,9 @@ func (s Set) Cmd(name string) bool {
 	return false
 }
 
+// ProgName is how a command name is compared: lower-case without .exe-like endings on Windows.
+func ProgName(b string) string { return progName(b) }
+
 func progName(b string) string {
 	if runtime.GOOS == "windows" {
 		b = strings.ToLower(b)
