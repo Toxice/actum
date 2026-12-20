@@ -1,0 +1,27 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod # the Go version of go.mod, so CI and the dev machine agree
+      - run: go vet ./...
+      - name: go test
+        if: runner.os != 'Linux'
+        run: go test ./...
+      - name: go test -race
+        if: runner.os == 'Linux'
+        run: go test -race ./...
+      - name: build all targets (windows/amd64, linux/amd64, darwin/arm64)
+        run: bash scripts/build.sh
