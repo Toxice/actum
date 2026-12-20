@@ -14,7 +14,6 @@ import (
 	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/types"
 )
 
 func cmdTypes(args []string, stdout, stderr io.Writer) int {
@@ -40,49 +39,8 @@ func cmdTypes(args []string, stdout, stderr io.Writer) int {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	typeStr := func(te interface{ String() string }, err *errs.Error) string {
-		if err != nil {
-			return "any"
-		}
-		return te.String()
-	}
 	for _, n := range names {
-		a := p.Actions[n]
-		ps := make([]string, len(a.Params))
-		for i, par := range a.Params {
-			t, err := types.FromAST(par.Type, p.Types)
-			ps[i] = par.Name + ": " + typeStr(t, err)
-			if par.Default != nil {
-				ps[i] += " = ..."
-			}
-		}
-		line := a.Name + "(" + strings.Join(ps, ", ") + ")"
-		if a.Ret != nil {
-			t, err := types.FromAST(a.Ret, p.Types)
-			line += " -> " + typeStr(t, err)
-		}
-		if d := strings.Join(strings.Fields(a.Desc), " "); d != "" {
-			line += "  // " + d
-		}
-		var tags []string
-		unrestricted := false
-		for _, al := range a.Allows {
-			switch {
-			case al.Kind == "run":
-				unrestricted = true
-			case len(al.Values) > 0:
-				tags = append(tags, "["+al.Kind+": "+strings.Join(al.Values, ", ")+"]")
-			default:
-				tags = append(tags, "["+al.Kind+"]")
-			}
-		}
-		if unrestricted {
-			tags = append(tags, "[unrestricted]")
-		}
-		if len(tags) > 0 {
-			line += "  " + strings.Join(tags, " ")
-		}
-		fmt.Fprintln(stdout, line)
+		fmt.Fprintln(stdout, p.Signature(p.Actions[n]))
 	}
 	return 0
 }
