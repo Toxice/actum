@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -50,6 +51,19 @@ func TestTypesMCPAgainstServe(t *testing.T) {
 	client := write(t, "mcp notes = stdio \""+slash(bin)+" serve "+slash(srv)+"\"\naction a() -> null \"d\" { return null }\n")
 	out, stderr, code := run(t, nil, "types", client, "--mcp", "notes")
 	if code != 0 || !strings.Contains(out, "ping(who: str)  // Say hi.") {
+		t.Fatalf("exit %d out %q err %q", code, out, stderr)
+	}
+}
+
+func TestTypesMCPJSONAgainstServe(t *testing.T) {
+	srv := write(t, serveProg)
+	client := write(t, "mcp notes = stdio \""+slash(bin)+" serve "+slash(srv)+"\"\naction a() -> null \"d\" { return null }\n")
+	out, stderr, code := run(t, nil, "types", client, "--mcp", "notes", "--json")
+	var tools []struct {
+		Name, Description string
+		InputSchema       map[string]any
+	}
+	if code != 0 || json.Unmarshal([]byte(out), &tools) != nil || len(tools) == 0 || tools[0].Name != "ping" || tools[0].Description != "Say hi." || tools[0].InputSchema["type"] != "object" {
 		t.Fatalf("exit %d out %q err %q", code, out, stderr)
 	}
 }
