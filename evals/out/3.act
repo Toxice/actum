@@ -1,0 +1,110 @@
+server price_watch "Price watcher"
+
+type Entry = {at: str, price: float}
+type Product = {price: float}
+
+let HISTORY_KEY = "prices"
+
+fn add_entry(h: list<Entry>, e: Entry) -> list<Entry> {
+  let all = h + [e]
+  if all.len() <= 48 {
+    return all
+  }
+  return all.slice(all.len() - 48, all.len())
+}
+
+action check_price() -> Entry
+  "Fetch the watched product's price and append it to the price history."
+  allow net "shop.example.net"
+  allow store
+  retry 2
+  timeout 20s
+{
+  let sku = env("WATCH_SKU", "")
+  if sku == "" {
+    fail("validation_error", "WATCH_SKU is not set", fix: "Set WATCH_SKU to the product SKU to watch")
+  }
+  let product = http.get("https://shop.example.net/api/products/{sku}") as Product
+  let entry = {at: time.now(), price: product.price}
+  store.update(HISTORY_KEY, (old) => add_entry(old, entry), [])
+  return entry
+}
+
+action price_history(limit: int = 10) -> list<Entry>
+  "Return the most recent stored prices, newest first."
+  allow store
+{
+  let newest = (store.get(HISTORY_KEY, []) as list<Entry>).reverse()
+  if limit >= newest.len() {
+    return newest
+  }
+  return newest.slice(0, limit)
+}
+
+action lowest_price() -> float?
+  "Return the lowest stored price, or null when no price is stored yet."
+  allow store
+{
+  let h = store.get(HISTORY_KEY, []) as list<Entry>
+  if h.len() == 0 {
+    return null
+  }
+  let sorted = h.sort_by((e) => e.price)
+  return sorted.first().price
+}
+
+every 30m do check_price()
+
+test "check_price stores the price with its time" {
+  mock env WATCH_SKU = "sku-1"
+  mock time "2026-01-01T09:00:00Z"
+  mock http.get "shop.example.net/api/products/*" -> {price: 19.5}
+  check_price()
+  expect price_history().len() == 1
+  expect price_history()[0].price == 19.5
+  expect price_history()[0].at == "2026-01-01T09:00:00Z"
+}
+
+test "price_history respects the limit" {
+  mock env WATCH_SKU = "sku-1"
+  mock time "2026-01-01T09:00:00Z"
+  mock http.get "shop.example.net/api/products/*" -> {price: 20}
+  check_price()
+  check_price()
+  check_price()
+  expect price_history(2).len() == 2
+  expect price_history().len() == 3
+}
+
+test "history keeps only the last 48 prices" {
+  mock env WATCH_SKU = "sku-1"
+  mock time "2026-01-01T09:00:00Z"
+  mock http.get "shop.example.net/api/products/*" -> {price: 20}
+  let n = 0
+  while n < 50 {
+    check_price()
+    n = n + 1
+  }
+  expect price_history(100).len() == 48
+}
+
+test "lowest_price is null when nothing is stored" {
+  expect lowest_price() == null
+}
+
+test "lowest_price returns the lowest stored price" {
+  mock env WATCH_SKU = "sku-1"
+  mock time "2026-01-01T09:00:00Z"
+  mock http.get "shop.example.net/api/products/*" -> {price: 25.0}
+  check_price()
+  expect lowest_price() == 25.0
+}
+
+test "check_price fails when WATCH_SKU is unset" {
+  mock env WATCH_SKU = ""
+  try {
+    check_price()
+  } catch e {
+    expect e.code == "validation_error"
+  }
+}

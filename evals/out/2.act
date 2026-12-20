@@ -1,0 +1,71 @@
+server docconv "Doc converter"
+
+type Converted = {html: str, length: int}
+
+// Only files inside ./docs, no parent-folder escapes.
+fn docs_path(path: str) -> str {
+  if not path.starts_with("./docs/") or path.contains("..") {
+    fail("validation_error", "Path must be a file inside ./docs: {path}", fix: "Use a path like ./docs/intro.md")
+  }
+  return path
+}
+
+action md_to_html(path: str) -> Converted
+  "Convert a Markdown file in ./docs to HTML with pandoc. Returns the HTML text and its length in characters."
+  allow run "pandoc"
+  timeout 30s
+{
+  let doc = docs_path(path)
+  let html = ""
+  try {
+    let r = run("pandoc", [doc, "-t", "html"])
+    html = r.out
+  } catch e {
+    fail("run_failed", "pandoc failed for {doc}: install pandoc and try again.", fix: "Install pandoc from https://pandoc.org/installing.html and make sure it is on PATH.")
+  }
+  return {html: html, length: html.len()}
+}
+
+action word_count(path: str) -> int
+  "Count the words in a Markdown file in ./docs."
+  allow read "./docs"
+  timeout 10s
+{
+  let doc = docs_path(path)
+  let text = fs.read(doc).replace("\n", " ").replace("\t", " ")
+  let words = text.split(" ").map((w) => w.trim()).filter((w) => w.len() > 0)
+  return words.len()
+}
+
+test "md_to_html returns html and length" {
+  mock run "pandoc" -> {code: 0, out: "<h1>Hi</h1>", err: ""}
+  let r = md_to_html("./docs/a.md")
+  expect r.html == "<h1>Hi</h1>"
+  expect r.length == 11
+}
+
+test "md_to_html asks for pandoc when it fails" {
+  mock run "pandoc" fail("run_failed", "exit 127")
+  let msg = ""
+  try {
+    md_to_html("./docs/a.md")
+  } catch e {
+    msg = e.message
+  }
+  expect msg.contains("install pandoc")
+}
+
+test "md_to_html rejects paths outside docs" {
+  let err_code = ""
+  try {
+    md_to_html("../secret.md")
+  } catch e {
+    err_code = e.code
+  }
+  expect err_code == "validation_error"
+}
+
+test "word_count counts words across lines" {
+  mock fs.read "./docs/a.md" -> "one two\nthree\n\n  four"
+  expect word_count("./docs/a.md") == 4
+}
