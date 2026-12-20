@@ -51,6 +51,9 @@ Actum is a small language that AI agents write and run, for MCP servers, automat
   - Windows passed.
   - Linux `-race` found NO data races. 3 timing tests failed only because -race made the 10 MB work take 5-7 s against a 3 s bound.
   - Fixed in 75f346a by changing the bounds to 30 s. Not pushed yet; the next push re-runs CI.
+- CI is GREEN on Linux (-race) and Windows after 75f346a (run 50662553382), so spec §8.7 is met.
+- MIT LICENSE (holder: Toxice). README code blocks use Swift highlighting, and `.gitattributes` maps `*.act` to Swift for coloring only (not counted in language stats).
+- Skill `skills/actum/SKILL.md` (663 words) was written by Sonnet with writing-skills and tested by 2 Haiku agents on new tasks, both passing check and test. It is not installed in ~/.claude/skills; that is the user's call.
 - README.md written with docs/logo.png, a 480 px copy of the user's logo (commit 9efe2b7). There is no licence file yet, and the README says so.
 - **Merged into local main (2026-12-20).** The full suite passed on the branch and on the merged main. There is no remote yet. When the user adds a GitHub remote and approves a push, CI runs for the first time: the first Linux run of all packages and the first `-race` run.
 - Every ruling and deferred minor is listed in `docs/v1-rulings.md`.

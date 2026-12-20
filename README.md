@@ -87,6 +87,8 @@ To use it as an MCP server in Claude Code:
 claude mcp add actum-notes -- /full/path/to/actum serve /full/path/to/examples/notes.act
 ```
 
+To teach Claude Code to write Actum, copy [skills/actum](skills/actum/SKILL.md) into `~/.claude/skills/actum/`.
+
 ## Commands
 
 ```
