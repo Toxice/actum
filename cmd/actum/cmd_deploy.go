@@ -37,6 +37,14 @@ func cmdDeploy(args []string, stdout, stderr io.Writer) int {
 	} else {
 		fmt.Fprintln(stdout, "kept the existing Dockerfile")
 	}
+	ignored, err := deploy.WriteIgnoreFiles(p.Dir)
+	if err != nil {
+		printErrs(stderr, []*errs.Error{asErr(err)}, nil, *asJSON)
+		return 1
+	}
+	for _, name := range ignored {
+		fmt.Fprintln(stdout, "wrote "+name)
+	}
 	fmt.Fprint(stdout, deploy.Instructions(p))
 	found, err := deploy.Up(p.Dir, stdout, stderr)
 	if err != nil {

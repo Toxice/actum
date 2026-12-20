@@ -94,7 +94,7 @@ func TestInstructionsListSecretsNotValues(t *testing.T) {
 	}
 	p := &program.Program{Dir: dir, Secrets: map[string]bool{"STRIPE_KEY": true, "API_KEY": true}}
 	out := Instructions(p)
-	for _, want := range []string{"API_KEY", "STRIPE_KEY", "ACTUM_TOKEN", "railway volume add --mount-path /data"} {
+	for _, want := range []string{"API_KEY", "STRIPE_KEY", "ACTUM_TOKEN", "railway variable set NAME=<value>", "railway volume add --mount-path /data"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("instructions lack %q:\n%s", want, out)
 		}
@@ -104,6 +104,86 @@ func TestInstructionsListSecretsNotValues(t *testing.T) {
 	}
 	if strings.Index(out, "API_KEY") > strings.Index(out, "STRIPE_KEY") {
 		t.Fatalf("secret names must be sorted:\n%s", out)
+	}
+}
+
+func TestWriteDockerfileRejectsLeadingDash(t *testing.T) {
+	_, err := WriteDockerfile(t.TempDir(), "-x.act")
+	var e *errs.Error
+	if !errors.As(err, &e) || e.Code != "bad_entry" {
+		t.Fatalf("want bad_entry for a leading dash, got %v", err)
+	}
+}
+
+func TestIgnoreFilesWrittenOnce(t *testing.T) {
+	dir := t.TempDir()
+	wrote, err := WriteIgnoreFiles(dir)
+	if err != nil || len(wrote) != 2 {
+		t.Fatalf("first write: %v err=%v", wrote, err)
+	}
+	for _, name := range []string{".dockerignore", ".railwayignore"} {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), ".env\n") || !strings.Contains(string(b), ".actum/\n") {
+			t.Fatalf("%s must list .env and .actum/:\n%s", name, b)
+		}
+		if strings.Contains(string(b), "actum-linux") {
+			t.Fatalf("%s must not list actum-linux:\n%s", name, b)
+		}
+	}
+	path := filepath.Join(dir, ".railwayignore")
+	if err := os.WriteFile(path, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wrote, err = WriteIgnoreFiles(dir)
+	if err != nil || len(wrote) != 0 {
+		t.Fatalf("second write must write nothing: %v err=%v", wrote, err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "mine" {
+		t.Fatalf("existing .railwayignore was overwritten: %q", b)
+	}
+}
+
+func TestUpRefusesUnignoredEnv(t *testing.T) {
+	cases := map[string]func(dir string){
+		"existing .railwayignore lacks .env": func(dir string) {
+			os.WriteFile(filepath.Join(dir, ".railwayignore"), []byte("other\n"), 0o644)
+		},
+		"no ignore file at all": func(string) {},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			os.WriteFile(filepath.Join(dir, ".env"), []byte("KEY=v\n"), 0o644)
+			setup(dir)
+			swapRailway(t,
+				func(name string) (string, error) { return name, nil },
+				func(string, io.Writer, io.Writer, string, ...string) error {
+					t.Fatal("railway up must not run while .env is unignored")
+					return nil
+				})
+			_, err := Up(dir, io.Discard, io.Discard)
+			var e *errs.Error
+			if !errors.As(err, &e) || e.Code != "secret_upload" || e.Fix == "" {
+				t.Fatalf("want secret_upload with a fix, got %v", err)
+			}
+		})
+	}
+}
+
+func TestUpProceedsWhenGitignoreListsEnv(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, ".env"), []byte("KEY=v\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("bin/\r\n/.env\r\n"), 0o644)
+	ran := false
+	swapRailway(t,
+		func(name string) (string, error) { return name, nil },
+		func(string, io.Writer, io.Writer, string, ...string) error { ran = true; return nil })
+	found, err := Up(dir, io.Discard, io.Discard)
+	if err != nil || !found || !ran {
+		t.Fatalf("found=%v ran=%v err=%v", found, ran, err)
 	}
 }
 
