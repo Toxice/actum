@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-compile actum into dist/. actum-linux is the name `actum deploy` copies into a Dockerfile.
+# Cross-compile actum into dist/. To use the local-binary Dockerfile of `actum deploy`, copy dist/actum-linux next to your .act file.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p dist

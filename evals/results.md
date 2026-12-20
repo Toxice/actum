@@ -12,15 +12,20 @@ Branch feat/actum-v1. Windows 11 dev machine; Go 1.27.
 | dist/actum-linux | linux/amd64 | 15.9 MB |
 | dist/actum-darwin-arm64 | darwin/arm64 | 15.2 MB |
 
-`actum-linux` is the name `actum deploy` copies into the Dockerfile (internal/deploy). The darwin binary was cross-compiled only, never run.
+`actum-linux` is the name `actum deploy` looks for next to the .act file (internal/deploy); copy dist/actum-linux next to your .act file to use the local-binary Dockerfile. The darwin binary was cross-compiled only, never run.
 
 ## 2. Start-up time (`actum version`, spec §8.8 target < 20 ms)
 
-Method: 20 runs of `dist/actum.exe version`, each timed with a .NET `Process.Start` / `ReadToEnd` / `WaitForExit` stopwatch (PowerShell 5.1), stdout redirected.
+**Windows** (`dist/actum.exe`): 20 runs, each timed with a .NET `Process.Start` / `ReadToEnd` / `WaitForExit` stopwatch (PowerShell 5.1), stdout redirected.
 
-- Median **41.6 ms** (min 40.1, max 48.4). Target missed on this machine.
-- Baseline on the same machine, same method: `whoami.exe` median 49.5 ms. A trivial native exe is already above 20 ms, so the cost is Windows process creation (plus antivirus scanning of a new 16 MB binary), not Actum start-up. No code was tuned. The < 20 ms target should be re-measured on Linux or macOS.
-- A first attempt with `Start-Process -Wait` measured about 1,018 ms for every run; that is PowerShell cmdlet overhead, not the binary, and was discarded.
+- Median **41.6 ms** (min 40.1, max 48.4). Above 20 ms on this machine.
+- Baseline, same machine and method: `whoami.exe` (a small system exe) median 49.5 ms. A small system exe is already above 20 ms, so the cost is bounded by Windows process creation, not Actum start-up. Antivirus scanning of the new 16 MB binary may add to it (a guess, not measured). No code was tuned.
+- A first attempt with `Start-Process -Wait` measured about 1,018 ms per run; that is PowerShell cmdlet overhead, not the binary, and was discarded.
+
+**Linux** (`dist/actum-linux`, WSL2 Ubuntu-24.04): 20 runs of `version`, each timed with `date +%s%N` before and after, binary copied to WSL `/tmp` (copy deleted afterwards).
+
+- Median **3.7 ms** (min 3.0, max 6.5). Baseline `/bin/true`, same method: median 1.5 ms (min 1.3, max 2.3).
+- Spec §8.8 (< 20 ms) is **met on Linux**; on Windows it is bounded by process creation.
 
 ## 3. Haiku writability eval (spec §8.6)
 
@@ -52,6 +57,7 @@ Guide changes: none needed.
 - `initialize` → protocol 2025-06-18, serverInfo `notes` 0.1.0, capabilities `tools`.
 - `tools/list` → 2 tools: `add_note` (inputSchema title, body required; outputSchema `{id: str}`; readOnlyHint false) and `preview_note` (outputSchema `{line: str}`; readOnlyHint true). The `title` description "Note title" came through.
 - `tools/call add_note {title:"a", body:"b"}` → `isError: true`, content is a JSON error record with `code: "http_error"`, message `POST api.notion.com returned 401 ...`, a `fix`, `where: notes.act:11:14`, `retryable: false`, `status: 401`. The call reached the real api.notion.com, which rejected the dummy key. The dummy key value appears nowhere in stdout or stderr (grep count 0); stderr was empty.
+- `tools/call preview_note {title:"Hi", body:"there"}` (no network needed) → success, `structuredContent: {"line":"Hi: there"}` plus the same JSON as a text content block, no `isError`. This covers spec §8.2 "returns structured content".
 - The server exited cleanly (exit 0) when stdin closed.
 
 In-Claude-Code check (`claude mcp add actum-notes -- <abs>/dist/actum.exe serve <abs>/examples/notes.act`) left for the user.
