@@ -1,0 +1,9 @@
+server t "t"
+
+action save(body: str) -> any
+  "Save."
+  allow net "x.com"
+  retry 3
+{
+  return http.post("https://x.com/a", body)
+}

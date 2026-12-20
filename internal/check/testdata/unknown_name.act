@@ -1,0 +1,7 @@
+server t "t"
+
+action show(title: str) -> str
+  "Show a title."
+{
+  return titel
+}
