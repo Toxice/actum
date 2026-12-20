@@ -8,7 +8,6 @@ import (
 	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/types"
 )
 
 var (
@@ -96,8 +95,8 @@ func (c *checker) actionRules(a *ast.Action, s *sig) {
 		if !snakeRe.MatchString(p.Name) {
 			c.add(p.Pos, "bad_name", "param name "+p.Name+" is not snake_case", "use snake_case, for example "+snakeize(p.Name))
 		}
-		if s.types[i] == types.Secret {
-			c.add(p.Pos, "secret_leak", "action param "+p.Name+" has type secret, so it would appear in the tool schema", "declare the secret with `secret NAME` and use it inside the action, or take a secret in a fn param")
+		if hasSecret(s.types[i]) {
+			c.add(p.Pos, "secret_leak", "action param "+p.Name+" has a secret type, so it would appear in the tool schema", "declare the secret with `secret NAME` and use it inside the action, or take a secret in a fn param")
 		}
 	}
 }

@@ -207,3 +207,30 @@ func TestClosest(t *testing.T) {
 		t.Fatal("closest")
 	}
 }
+
+func TestZeroArgCallsDoNotPanic(t *testing.T) {
+	var calls []string
+	for name := range globalFns {
+		calls = append(calls, name+"()")
+	}
+	for mod, m := range mods {
+		for fn := range m {
+			calls = append(calls, mod+"."+fn+"()")
+		}
+	}
+	for _, call := range calls {
+		t.Run(call, func(t *testing.T) {
+			es := checkSrc(t, act("  allow net \"x.com\"\n", "  let x = "+call+"\n  return x"))
+			if e := find(es, "internal_error"); e != nil {
+				t.Fatalf("checker panicked: %v", e)
+			}
+		})
+	}
+}
+
+func TestPanicBecomesInternalError(t *testing.T) {
+	e := panicError("boom")
+	if e.Code != "internal_error" || e.Fix == "" || !strings.Contains(e.Message, "boom") {
+		t.Fatalf("got %+v", e)
+	}
+}

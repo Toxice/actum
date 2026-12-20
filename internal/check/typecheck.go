@@ -14,6 +14,26 @@ func unwrap(t types.Type) types.Type {
 	return t
 }
 
+// hasSecret reports whether t is secret or wraps it (secret?, list<secret>, map<secret>, a record with one).
+func hasSecret(t types.Type) bool {
+	switch x := t.(type) {
+	case *types.Optional:
+		return hasSecret(x.Inner)
+	case *types.List:
+		return hasSecret(x.Elem)
+	case *types.Map:
+		return hasSecret(x.Elem)
+	case *types.Record:
+		for _, f := range x.Fields {
+			if hasSecret(f.T) {
+				return true
+			}
+		}
+		return false
+	}
+	return t == types.Secret
+}
+
 func known(t types.Type) bool { return t != nil && t != types.Any }
 
 func isNum(t types.Type) bool { return t == types.Int || t == types.Float }
@@ -81,7 +101,7 @@ func (c *checker) expect(e ast.Expr, got, want types.Type, what string) {
 // val evaluates e where a secret must not go: a secret is reported and the value becomes any.
 func (c *checker) val(e ast.Expr, sc *scope, how string) types.Type {
 	t := c.expr(e, sc)
-	if t == types.Secret {
+	if hasSecret(t) {
 		c.leak(e.P(), how)
 		return types.Any
 	}
