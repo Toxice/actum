@@ -290,7 +290,7 @@ Every error, at check time or run time, is one record:
  "retryable": false, "status": 401}
 ```
 
-- Built-in codes: `parse_error type_error unknown_name missing_description permission_denied secret_leak missing_secret validation_error http_error run_failed mcp_error llm_error timeout loop_limit not_found not_mocked null_access index_error too_large internal_error expect_failed`; warnings: `unsafe_retry_hint missing_secret`.
+- Built-in codes: `parse_error type_error unknown_name missing_description permission_denied secret_leak missing_secret validation_error http_error run_failed mcp_error llm_error timeout loop_limit not_found not_mocked null_access index_error too_large internal_error expect_failed`. Check-time codes: `bad_name duplicate_name server_statements unknown_secret webhook_token webhook_unknown_action use_script`. Server, deploy and MCP codes: `mcp_transport bad_schedule bad_address listen_failed serve_failed unauthorized method_not_allowed bad_entry missing_binary secret_upload railway_failed read_failed write_failed`. Warnings: `unsafe_retry_hint missing_secret`.
 - `fail(code, message, fix:)` raises a user error, and its `code` must be `snake_case`.
 - Every built-in error has a `fix` hint. An `unknown_name` lists the closest names ("did you mean `title`?"). A `permission_denied` gives the exact clause to add (`add: allow net "api.notion.com"`). A `type_error` shows the expected and actual types.
 - `try { } catch e { }` catches everything except `timeout` of the whole action and `loop_limit`.
