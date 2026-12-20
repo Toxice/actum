@@ -2,9 +2,13 @@ package host
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/toxice/actum/internal/value"
@@ -21,8 +25,17 @@ type echoOut struct {
 
 // TestMCPHelper is the child process of the MCP tests: a tiny go-sdk server on stdio (it is skipped in a normal run).
 func TestMCPHelper(t *testing.T) {
-	if os.Getenv("ACTUM_MCP_HELPER") != "1" {
+	mode := os.Getenv("ACTUM_MCP_HELPER")
+	if mode == "" {
 		t.Skip("child process of the MCP tests")
+	}
+	if mode == "hang" { // never answers the handshake; leaves a heartbeat so the test can tell when it is dead
+		for {
+			f, _ := os.OpenFile(os.Getenv("ACTUM_MCP_BEAT"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+			f.WriteString(".")
+			f.Close()
+			time.Sleep(50 * time.Millisecond)
+		}
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "helper", Version: "1"}, nil)
 	mcp.AddTool(s, &mcp.Tool{Name: "echo", Description: "echoes"}, func(_ context.Context, _ *mcp.CallToolRequest, in echoIn) (*mcp.CallToolResult, echoOut, error) {
@@ -70,6 +83,68 @@ func TestMCPCallStdio(t *testing.T) {
 	}
 	if got, _ = r.MCP(ctx, "h", "plain_text", nil); got != "just words" {
 		t.Errorf("plain text = %v", got)
+	}
+}
+
+func TestMCPDialTimeoutKillsChild(t *testing.T) {
+	beat := filepath.Join(t.TempDir(), "beat")
+	t.Setenv("ACTUM_MCP_HELPER", "hang")
+	t.Setenv("ACTUM_MCP_BEAT", beat)
+	r := NewReal(t.TempDir(), nil).(*Real)
+	defer r.Close()
+	ctx, cancel := context.WithTimeout(WithMCPServer(context.Background(), MCPServer{Kind: "stdio", Target: `"` + os.Args[0] + `" -test.run=^TestMCPHelper$`}), time.Second)
+	defer cancel()
+	if _, err := r.MCP(ctx, "h", "echo", nil); err != context.DeadlineExceeded {
+		t.Fatalf("err = %v, want deadline exceeded", err)
+	}
+	size := func() int64 {
+		st, _ := os.Stat(beat)
+		if st == nil {
+			return 0
+		}
+		return st.Size()
+	}
+	if size() == 0 {
+		t.Fatal("the child never started")
+	}
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(600 * time.Millisecond) {
+		a := size()
+		time.Sleep(600 * time.Millisecond)
+		if a == size() {
+			return // the heartbeat stopped: the child is gone
+		}
+	}
+	t.Fatal("the child process is still running after the call timed out")
+}
+
+func TestMCPBearerNotSentToRedirectTarget(t *testing.T) {
+	var gotAuth []string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = append(gotAuth, r.Header.Get("Authorization"))
+		w.WriteHeader(500)
+	}))
+	defer other.Close()
+	var firstAuth string
+	home := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		firstAuth = r.Header.Get("Authorization")
+		http.Redirect(w, r, other.URL+"/mcp", http.StatusTemporaryRedirect)
+	}))
+	defer home.Close()
+	r := NewReal(t.TempDir(), nil).(*Real)
+	defer r.Close()
+	ctx, cancel := context.WithTimeout(WithMCPServer(context.Background(), MCPServer{Kind: "http", Target: home.URL, Token: "tok-123"}), 3*time.Second)
+	defer cancel()
+	_, err := r.MCP(ctx, "web", "x", nil)
+	if err == nil || firstAuth != "Bearer tok-123" {
+		t.Fatalf("err=%v firstAuth=%q", err, firstAuth)
+	}
+	for _, a := range gotAuth {
+		if a != "" {
+			t.Errorf("the redirect target got Authorization %q", a)
+		}
+	}
+	if len(gotAuth) != 0 {
+		t.Errorf("the redirect was followed (%d requests)", len(gotAuth))
 	}
 }
 

@@ -71,7 +71,8 @@ func (r *Real) LLM(ctx context.Context, q LLMRequest) (string, error) {
 		return "", tooLarge("the LLM reply")
 	}
 	var out struct {
-		Content []struct {
+		StopReason string `json:"stop_reason"`
+		Content    []struct {
 			Type, Text, Name string
 			Input            json.RawMessage
 		}
@@ -90,6 +91,9 @@ func (r *Real) LLM(ctx context.Context, q LLMRequest) (string, error) {
 	}
 	if jerr != nil {
 		return "", errs.New("llm_error", "the LLM reply is not JSON: "+trim(raw, 300), "try again; if it keeps happening check ACTUM_ANTHROPIC_URL")
+	}
+	if out.StopReason == "max_tokens" {
+		return "", errs.New("llm_error", "the reply was cut off at max_tokens", "raise max_tokens:, or ask for a shorter answer")
 	}
 	var text strings.Builder
 	for _, c := range out.Content {

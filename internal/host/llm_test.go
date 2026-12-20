@@ -75,6 +75,16 @@ func TestLLMErrors(t *testing.T) {
 	}
 }
 
+func TestLLMTruncated(t *testing.T) {
+	for _, schema := range []map[string]any{nil, {"type": "object"}} {
+		fakeAnthropic(t, [2]any{200, `{"stop_reason":"max_tokens","content":[{"type":"text","text":"cut of"}]}`})
+		_, err := NewReal(t.TempDir(), nil).LLM(context.Background(), LLMRequest{Prompt: "p", Schema: schema, APIKey: "k"})
+		if e, ok := err.(*errs.Error); !ok || e.Code != "llm_error" || !strings.Contains(e.Fix, "max_tokens") {
+			t.Errorf("schema %v: err = %+v", schema, err)
+		}
+	}
+}
+
 func TestLLMNoToolReply(t *testing.T) {
 	fakeAnthropic(t, [2]any{200, `{"content":[{"type":"text","text":"no"}]}`})
 	_, err := NewReal(t.TempDir(), nil).LLM(context.Background(), LLMRequest{Prompt: "p", Schema: map[string]any{"type": "object"}, APIKey: "k"})

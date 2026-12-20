@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -172,9 +173,10 @@ func dial(ctx context.Context, name string, s MCPServer) (*mcp.ClientSession, er
 		}
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Stderr = os.Stderr // the server's own log lines go to stderr, never to our stdout
-		t = &mcp.CommandTransport{Command: cmd}
+		t = &mcp.CommandTransport{Command: cmd, TerminateDuration: 2 * time.Second}
 	case "http":
-		hc := &http.Client{}
+		// no redirects: bearer would be re-added on every hop, so it could reach another host
+		hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		if s.Token != "" {
 			hc.Transport = bearer{s.Token}
 		}
@@ -187,17 +189,23 @@ func dial(ctx context.Context, name string, s MCPServer) (*mcp.ClientSession, er
 		err error
 	}
 	done := make(chan result, 1)
+	// A server that never answers the handshake must not leak: cancelling dctx makes Connect give up and stop
+	// the child. A session that did connect is not tied to dctx, so it outlives the call.
+	dctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	go func() {
-		cs, err := mcp.NewClient(&mcp.Implementation{Name: "actum", Version: "1"}, nil).Connect(context.WithoutCancel(ctx), t, nil)
+		cs, err := mcp.NewClient(&mcp.Implementation{Name: "actum", Version: "1"}, nil).Connect(dctx, t, nil)
 		done <- result{cs, err}
 	}()
 	select {
 	case r := <-done:
 		if r.err != nil {
+			cancel()
 			return nil, transport(name, r.err)
 		}
+		_ = cancel // kept alive on purpose: cancelling dctx would end the session
 		return r.cs, nil
 	case <-ctx.Done():
+		cancel()
 		go func() {
 			if r := <-done; r.cs != nil {
 				r.cs.Close()
