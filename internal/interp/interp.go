@@ -148,6 +148,9 @@ func (rt *Runtime) scrub(e *errs.Error) *errs.Error {
 	return &c
 }
 
+// ScrubText hides every secret value (and derived form) in s; the CLI uses it on what it prints.
+func (rt *Runtime) ScrubText(s string) string { return rt.scrubText(s) }
+
 func (rt *Runtime) addScrub(s string) {
 	rt.scrubMu.Lock()
 	rt.extra = append(rt.extra, s)

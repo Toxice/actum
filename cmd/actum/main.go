@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/toxice/actum/internal/check"
@@ -75,14 +76,27 @@ func usageErr(stderr io.Writer, msg string) int {
 	return 2
 }
 
-// scrubText hides secret values in text the CLI prints.
-func scrubText(s string, secrets []string) string {
-	for _, v := range secrets {
-		if v != "" {
-			s = strings.ReplaceAll(s, v, "***")
+// scrubber hides secret values, longest first so "abcdef" is not left as "***def". The run path uses the
+// runtime scrubber instead; this one serves commands that have no runtime.
+func scrubber(secrets []string) func(string) string {
+	ss := append([]string(nil), secrets...)
+	sort.Slice(ss, func(i, j int) bool { return len(ss[i]) > len(ss[j]) })
+	return func(s string) string {
+		for _, v := range ss {
+			if v != "" {
+				s = strings.ReplaceAll(s, v, "***")
+			}
 		}
+		return s
 	}
-	return s
+}
+
+// asErr turns an error from a helper into an error record.
+func asErr(err error) *errs.Error {
+	if e, ok := err.(*errs.Error); ok {
+		return e
+	}
+	return errs.New("internal_error", err.Error(), "check the file is readable")
 }
 
 func humanErr(e *errs.Error) string {
@@ -100,19 +114,18 @@ func humanErr(e *errs.Error) string {
 	return line
 }
 
-// printErrs writes errors scrubbed with secrets: a JSON array when asJSON, else one line each.
-func printErrs(w io.Writer, list []*errs.Error, secrets []string, asJSON bool) {
-	out := make([]*errs.Error, len(list))
-	for i, e := range list {
-		out[i] = errs.Scrub(e, secrets)
+// printErrs writes errors through scrub (nil means no secrets): a JSON array when asJSON, else one line each.
+func printErrs(w io.Writer, list []*errs.Error, scrub func(string) string, asJSON bool) {
+	if scrub == nil {
+		scrub = func(s string) string { return s }
 	}
 	if asJSON {
-		b, _ := json.Marshal(append([]*errs.Error{}, out...))
-		fmt.Fprintln(w, scrubText(string(b), secrets))
+		b, _ := json.Marshal(append([]*errs.Error{}, list...))
+		fmt.Fprintln(w, scrub(string(b)))
 		return
 	}
-	for _, e := range out {
-		fmt.Fprintln(w, scrubText(humanErr(e), secrets))
+	for _, e := range list {
+		fmt.Fprintln(w, scrub(humanErr(e)))
 	}
 }
 
@@ -132,8 +145,8 @@ func loadChecked(file string, withCheck, asJSON bool, stderr io.Writer) (*progra
 		printErrs(stderr, list, nil, asJSON)
 		return p, false
 	}
-	if len(list) > 0 && !asJSON {
-		printErrs(stderr, list, nil, false)
+	if len(list) > 0 {
+		printErrs(stderr, list, nil, asJSON)
 	}
 	return p, true
 }

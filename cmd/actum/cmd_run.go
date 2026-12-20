@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/toxice/actum/internal/errs"
@@ -47,7 +46,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	}
 	dotenv, derr := host.LoadDotEnv(filepath.Join(p.Dir, ".env"))
 	if derr != nil {
-		fmt.Fprintln(stderr, derr)
+		printErrs(stderr, []*errs.Error{asErr(derr)}, nil, *asJSON)
 		return 1
 	}
 	dataDir := os.Getenv("ACTUM_DATA_DIR")
@@ -56,11 +55,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	}
 	rt := interp.New(p, host.NewReal(dataDir, dotenv))
 	defer rt.Close() // also closes the host, so stdio MCP children end with the command
-	var secrets []string
-	for _, v := range rt.Secrets {
-		secrets = append(secrets, v)
-	}
-	sort.Strings(secrets)
+	scrub := rt.ScrubText
 
 	var res any
 	var rerr *errs.Error
@@ -70,16 +65,16 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		res, rerr = rt.CallAction(context.Background(), action, callArgs)
 	}
 	if rerr != nil {
-		printErrs(stderr, []*errs.Error{rerr}, secrets, *asJSON)
+		printErrs(stderr, []*errs.Error{rerr}, scrub, *asJSON)
 		return 1
 	}
 	if res != nil {
 		b, merr := value.Marshal(res)
 		if merr != nil {
-			printErrs(stderr, []*errs.Error{errs.New("internal_error", "cannot print the result: "+merr.Error(), "return plain values (str, int, list, record)")}, secrets, *asJSON)
+			printErrs(stderr, []*errs.Error{errs.New("internal_error", "cannot print the result: "+merr.Error(), "return plain values (str, int, list, record)")}, scrub, *asJSON)
 			return 1
 		}
-		fmt.Fprintln(stdout, scrubText(string(b), secrets))
+		fmt.Fprintln(stdout, scrub(string(b)))
 	}
 	return 0
 }
