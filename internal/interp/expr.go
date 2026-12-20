@@ -419,6 +419,9 @@ func deepEqual(a, b any, depth int) bool {
 		if !ok || len(x) != len(y) {
 			return false
 		}
+		if len(x) > 0 && &x[0] == &y[0] {
+			return true // the same list: also keeps a value shared many times from being walked once per path
+		}
 		for i := range x {
 			if !deepEqual(x[i], y[i], depth+1) {
 				return false
@@ -429,6 +432,9 @@ func deepEqual(a, b any, depth int) bool {
 		y, ok := b.(*value.Object)
 		if !ok || x.Len() != y.Len() {
 			return false
+		}
+		if x == y {
+			return true
 		}
 		ks, vs := x.Entries()
 		for i, k := range ks {
