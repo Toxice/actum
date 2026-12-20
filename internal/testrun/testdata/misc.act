@@ -1,0 +1,34 @@
+server t "t"
+
+action info() -> {t: str, a: str, b: str, c: str, e: str}
+  "Time, ids, env."
+{
+  return {t: time.now(), a: uuid(), b: uuid(), c: uuid(), e: env("MODE")}
+}
+
+action leak() -> str
+  "Fails with a secret in the text."
+  allow net "x.com"
+{
+  return http.get("https://x.com/a", headers: {"X-Key": KEY})
+}
+
+secret KEY
+
+test "fixed values" {
+  mock time "2026-01-01T09:00:00Z"
+  mock uuid "id-1", "id-2"
+  mock env MODE = "test"
+  let r = info()
+  expect r.t == "2026-01-01T09:00:00Z"
+  expect r.a == "id-1"
+  expect r.b == "id-2"
+  expect r.c == "id-1"
+  expect r.e == "test"
+}
+
+test "mock secret is scrubbed" {
+  mock secret KEY = "hunter2hunter2"
+  mock http.get "x.com/*" fail("boom", "bad key hunter2hunter2")
+  try { leak() } catch e { expect e.message == "bad key ***" }
+}
