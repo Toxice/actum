@@ -57,7 +57,7 @@ An agent that builds a tool in Python or TypeScript writes the same plumbing eve
 
 A short guide teaches the language to an agent: `actum guide` prints it in under 1,500 words. In our test, 5 Haiku agents given only that guide each wrote a program for a new task, and all 5 passed `actum check` on the first try ([evals/results.md](evals/results.md)).
 
-**When to use something else:** Actum is for tools around agents, not for apps, UIs or heavy computation. It has no package manager, formatter or editor plugin yet, and it serves MCP tools only (no resources or prompts). It calls other languages only by running their command line (`run`). If you need a library from Python or npm inside the tool itself, use that ecosystem's MCP SDK.
+**When to use something else:** Actum is for tools around agents, not for apps, UIs or heavy computation. It has no package manager, formatter or language server yet, and it serves MCP tools only (no resources or prompts). It calls other languages only by running their command line (`run`). If you need a library from Python or npm inside the tool itself, use that ecosystem's MCP SDK.
 
 ## Install
 
@@ -88,6 +88,8 @@ claude mcp add actum-notes -- /full/path/to/actum serve /full/path/to/examples/n
 ```
 
 To teach Claude Code to write Actum, copy [skills/actum](skills/actum/SKILL.md) into `~/.claude/skills/actum/`.
+
+For syntax highlighting of `.act` files in VS Code, install the extension in [editors/vscode](editors/vscode/README.md) (copy or symlink it into `~/.vscode/extensions/toxice.actum-0.1.0`, or package a `.vsix` with `npx @vscode/vsce package`).
 
 ## Commands
 
