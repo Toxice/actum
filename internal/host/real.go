@@ -1,10 +1,10 @@
 package host
 
 import (
-	"context"
 	"crypto/rand"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/toxice/actum/internal/errs"
@@ -15,6 +15,9 @@ type Real struct {
 	dataDir string
 	dotenv  map[string]string
 	store   *fileStore
+
+	mcpMu    sync.Mutex
+	mcpConns map[string]*mcpConn
 }
 
 // NewReal makes the real host. dataDir holds store.json; dotenv holds the values of the .env file.
@@ -42,14 +45,6 @@ func (r *Real) Getenv(name string) (string, bool) {
 	}
 	v, ok := r.dotenv[name]
 	return v, ok
-}
-
-func (r *Real) LLM(context.Context, LLMRequest) (string, error) {
-	return "", errs.New("internal_error", "llm is not available in this build yet", "llm arrives in a later build")
-}
-
-func (r *Real) MCP(context.Context, string, string, any) (any, error) {
-	return nil, errs.New("internal_error", "mcp is not available in this build yet", "mcp arrives in a later build")
 }
 
 func tooLarge(what string) *errs.Error {
