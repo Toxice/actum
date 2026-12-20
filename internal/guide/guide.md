@@ -10,7 +10,7 @@ use "./shared.act"           // imports types, fns, actions
 secret TODO_KEY              // env, then .env
 type Status = "open" | "done"
 type Task = {id: str, title: str, status: Status, due: str?}
-let BASE = "https://api.todo.dev/v1"   // constant
+let BASE = "https://api.todo.dev/v1"   // constant, read-only
 fn double(x: int) -> int { return x * 2 }   // private helper
 ```
 
@@ -158,7 +158,7 @@ webhook "/orders" do save_order token HOOK_TOKEN
 - `:8080` binds 127.0.0.1. A non-local host (`0.0.0.0:8080`) requires `ACTUM_TOKEN`; when set, `/mcp` needs `Authorization: Bearer $ACTUM_TOKEN`, on localhost too.
 - Webhook `token` is required, sent as Bearer or `?token=`. JSON body maps to params by name. Status: 200, 400 (validation, bad body), 401, 403, 413 (`too_large`), 500.
 - Schedule runs append to `.actum/runs.jsonl`.
-- `codemode` adds tool `run_script`: statements only; sees this server's actions and built-ins, not its fns, constants or secrets; no permissions, 30 s, 1 MB result.
+- `codemode` adds tool `run_script`: statements only; sees this server's actions and built-ins, not its fns, constants, secrets or `env()`; no permissions, 30 s, 1 MB result.
 
 ## Tests
 
@@ -206,7 +206,7 @@ actum guide [--full]
 actum deploy f.act
 ```
 
-`deploy` writes `Dockerfile`, `.dockerignore`, `.railwayignore` if absent, and prints `railway variable set NAME=<value>` per secret and `railway volume add --mount-path /data`. It refuses `railway up` while `.env` exists unless `.railwayignore` or `.gitignore` lists it.
+`deploy` needs `actum-linux` beside `f.act`; writes `Dockerfile`, `.dockerignore`, `.railwayignore` if absent, and prints `railway variable set NAME=<value>` per secret and `railway volume add --mount-path /data`. It refuses `railway up` while `.env` exists unless `.railwayignore` or `.gitignore` lists it.
 
 ## Examples
 
