@@ -1,0 +1,144 @@
+# Actum v1: decisions made on your behalf
+
+These lines are exported from the build ledger, `.superpowers/sdd/2026-12-19-actum-v1/progress.md`, on 2026-12-20. Each line names what was decided, why, and what it costs if the decision is wrong. Please read them and flag any you disagree with.
+
+## Rulings (in order)
+- | 1 | git init in Step 5 | Repo already created by controller. Ruling: skip git init — harmless. |
+- | 9 self | testdata line "let x: ... not needed" is a stray note | Ruling: type_error case uses `1 + "a"` — plan text intent — none if wrong |
+- Task 1: Ruling: `<`/`>` continuation (plan-mandated Important) — remove Lt/Gt from continuation; spec+plan text corrected — spec examples `as list<Row>` need it; cost if wrong: multi-line comparisons need parens.
+- Task 1: Ruling: BOM handling promoted into fix round (Review Focus 1 Windows input) — cheap, Windows-relevant.
+- Task 1: Ruling: `retryable` always serialized (test wins over brief) — plan text corrected.
+- Ruling: scoped re-reviews of small fix diffs use Sonnet (skill: cheap-to-mid tier); full task reviews stay Opus per user rule — cost if wrong: one more Opus pass
+- Task 2: Ruling: named arg `as:` must parse a type (spec §5.8 llm.ask as: T) — add ast.TypeArg{T TypeExpr} Expr node, parsed when arg name is `as`; ruled into fix round 1 since Task 8 depends on it.
+- Task 2: Ruling: `else`/`catch` at line start gets a specific Fix ("put it on the same line as the closing }") — ruled into fix round 1: agent-writability is the language's goal.
+- Ruling: user (via side chat) said stop at 65% usage and write handoff — read as the 5-hour plan limit (47% at Task 3 dispatch); check between tasks. Task 2 re-review DID finish (all addressed) — no re-run needed.
+- Task 3: Ruling: top-level `let` — in a file with a `server` line every top-level let is a Const (immutable module constant, spec §5.4); in a script every top-level let is a Stmt (ordered, reassignable). Not by UPPER_CASE. Implementer chose case-based; to be changed in fix round with review findings.
+- Task 3: Ruling: `allow mcp`/`allow write` test ruled into fix round 1 (mcp is a keyword; Task 8 depends on it).
+- Task 4: Ruling: string escapes stay strict; paths in Actum source are written with `/` (works on Windows; perms accept both separators at runtime). Review Focus 1 path test (Task 6) uses `"./data"` and a runtime path containing `\`. Guide must say "write paths with /". Cost if wrong: agents writing `.\data` get a parse error with a fix hint.
+- Task 4: Ruling: in a used (non-entry) file, top-level lets are module constants (loader moves them to Consts); any other top-level statement in a used file is an error `use_script` ("a used file may only contain declarations"). Ruled into Task 4 fix round.
+- Task 4: Ruling: ruled into fix round 1 — secret fmt leak (security; store value behind pointer), durations marshal as "30s" strings (schema consistency), Assignable(T?, T)=true (spec §5.3: no null-check error; runtime validates).
+- Task 5: Ruling: accept implementer choices — strict bool conditions (no truthiness), records/lists by reference, consts not deep-frozen, slice clamps, single-name for over record walks keys. Note: TDD not followed (no RED); tests exist (~200 rows) — reviewer judges coverage.
+- Task 5: Ruling: catch rule follows spec §5.16 — only the CURRENT action's own deadline (and loop_limit) is uncatchable; a nested action's timeout or a call's timeout is catchable. Ruled into fix round 1 (Task 6 run/http timeouts depend on it).
+- Task 5: Ruling: ruled into fix round 1 — scrubbing gaps (scrub raw and JSON/%q-escaped forms, longest-first via errs ordering) and a depth cap (~1000) in decodeJSON, deepEqual, value.Marshal (hostile input / cycles crash the process).
+- Task 6: Ruling: Important #2 (partly plan-mandated base-name compare in perms.Cmd) ruled INTO fix round — a command with a path separator must match an allow value that has a path (compared after Abs); .exe/.cmd/.bat/.com stripping only for bare PATH names. Why: spec §5.9 intent is least privilege; write+run would grant arbitrary exec. Cost if wrong: `allow run "python"` no longer allows `/usr/bin/python` — agents write the full path or bare name. Not a syntax change.
+- Task 6: Ruling: Minors #2 (drop secret-valued headers on host change / https→http downgrade), #3 (scrub run .json() error), #6 (LoadDotEnv raw Go errors across package boundary — global constraint) promoted into fix round 1 — cheap, security/constraint.
+- Task 7: dispatched (base 1862f86), Sonnet. Ruling: one logical http call incl. its redirect chain = one attempt; user-supplied Idempotency-Key header is kept, not overwritten; fn calls inherit the calling action's retry policy; mcpCall/llmCall kinds defined now but wrapped in Task 8 — cost if wrong: small rework in Task 8.
+- Task 7: Ruling: raw http.request IS retried on 408/425/429/5xx (spec §5.11 "each http call"); when attempts run out it returns the last response record as before. Cost if wrong: an agent wanting the first 503 record waits through retries — only when it wrote `retry N`.
+- Task 7: Ruling: run exit code >125 (signal kill) is transient (only retried under safe, as runCall already is); 1–125 never retried — spec §5.11 wording. Cost if wrong: a killed program reruns under safe.
+- Task 7: Ruling: jitter applied after the 30s cap (30s ±20%, plan test "≤36s") — promoted Minor 1. Also promoted: test that two writes in one action get different keys (Minor 3); log built-in reuses rt.logLine (Minor 8).
+- Task 7: Ruling: keep sleeping into the action deadline (Minor 2) — current behavior stands; TestRetryStopsAtTimeout encodes it. Cost if wrong: long backoff ends as uncatchable action timeout instead of catchable error; revisit in final review.
+- Task 8: dispatched (base ff5fac4), Sonnet. Ruling: the as: validation retry-once is separate from the action retry policy (it happens inside one logical llm call; transport 429/529 retries wrap each request via f.retry(llmCall)); MCP session cache is mutex-guarded (par) and sessions close when the runtime ends — cost if wrong: small rework.
+- Task 8: Ruling: promoted Minors 1 (bearer RoundTripper sends token on redirects — security), 2 (scrub "after one retry" llm_error), 4 (stop_reason max_tokens → llm_error), 5 (quote test binary path) into fix round 1 — cheap.
+- Task 9: dispatched (base e73e080), Sonnet. Ruling: checker reuses internal/perms for literal permission checks (same semantics as runtime, incl. Task 6 path-form allow run) and types.Closest for suggestions (check.Closest delegates); 'write call' for unsafe_retry_hint = any HTTP method except GET/HEAD, run, mcp tool calls (matches Task 7); a secret as a query: value is secret_leak (Task 6 runtime rule); Task 4 deferred optional-field assignability left as is.
+- Task 9: Ruling: add a recover() in check.Check turning any panic into one internal_error (with Fix) — defense in depth for an agent-facing gate; cost: hides bugs less loudly (still reported).
+- Task 9: Ruling: promoted Minor 4 (fn f(k: secret = KEY) default wrongly flagged) and Minor 5 (duplicate unknown-method noise after secret_leak) into fix round 1.
+- Task 10: dispatched (base 34efdbc), Sonnet. Ruling: permissions are enforced in tests as at runtime (mocks replace the host, not the allow checks); retry backoff sleeps are no-ops in the test runner (attempts still recorded); each test gets a fresh Runtime and calls Runtime.Close; MCP mocks read the server name from the call (ctx carries details via host.WithMCPServer) — cost if wrong: small rework.
+- Task 10: Ruling: promoted Minors 1 (stale "later build" msg for nested mock), 2 (run mock matching: reuse perms bare-name rules — strip .exe/.cmd/.bat/.com, both separators, case-insensitive on Windows), 5 (set secrets/env before evaluating other mock values), 6 (no Go fmt of non-string mock values — type_error or JSON), 7 (fresh copy of mcp/run mock values per call), 8 (tests for mock run/mcp/llm + not_mocked fix per kind) into fix round 1.
+- Task 11: Ruling: internal/guide/guide.go embeds with //go:embed *.md into an embed.FS; the builder commits only guide.go and a small placeholder full.md (Task 15 fills it); guide.md stays untracked per user — 'actum guide' reads guide.md from the FS and prints a short fallback if absent, so a clean checkout still builds. Cost if wrong: Task 15 adjusts guide.go slightly. Task 11 dispatched (base f409602), Sonnet; carries the Task 8 load-bearing items (defer Runtime.Close; one Real per Runtime; types --mcp reveals auth secret + scrubs).
+- Task 11: Ruling: promoted Minors 1-7 (warnings under --json, .env error as JSON, types --mcp env lookup via host + surface .env error, types --mcp 60s timeout, allow-tag format single space + one [unrestricted], FAIL lines scrubbed, TestMain temp dir cleanup on build failure) into fix round 1 — all small.
+- Task 12: dispatched (base 1983307), Sonnet. Ruling: one Runtime + one host.Real per served program for the server lifetime (deferred Close); every tool result (structured + text) and error is scrubbed with rt.ScrubText (successful HTTP body echoes are not scrubbed in-runtime); Code Mode scripts run in the same Runtime with an empty perm set; Code Mode expect/sourceAfter limit accepted. Cost if wrong: small rework.
+- Task 12: Ruling: actions take data, not functions — reject any action argument that is or contains a *value.Func with type_error at the action boundary (applies to every caller, not only Code Mode). Why: spec §5.15 sandbox; actions are an API surface (MCP tools never receive functions anyway). Not a syntax change. Cost if wrong: a fn-to-action callback pattern is lost; agents use fns for that.
+- Task 12: Ruling: promoted Minors 1 (scrub can corrupt structured JSON — fall back to text-only when invalid), 2 (Code Mode: reject non-statement declarations with a clear error), 3 (Code Mode scripts must not resolve the program's private fns/consts — spec: fns not exposed), 7 (SIGTERM triggers Close), 8 (scriptTimeout package var + ms test), plus the brief's par-over-two-actions test into fix round 1.
+- Task 12: Ruling: Code Mode scripts see only actions + builtins (no secrets, consts, fns) — accepted; secrets hidden is safer, scripts pass data to actions.
+- Task 13: dispatched (base 9d1ff5a), Sonnet. Ruling: addScrub skips a value already in rt.extra (dedupe, long-running serve); ACTUM_TOKEN read like other env (process env, then .env) and, when set, enforced on /mcp even on localhost; empty webhook body = {}; schedule call is evaluated with rt.Eval on the ast.Call; injectable now() is used for runs.jsonl start/end; schedule failures log ok:false with the scrubbed error JSON; ctx cancel shuts down the http.Server and stops cron, waiting for running jobs. Cost if wrong: small rework.
+- Task 13: Ruling: empty host means loopback — bind 127.0.0.1:<port>; any loopback IP and case-insensitive localhost count as local. Why: spec §5.15 token rule only protects if "local" really is local; documented example is :8080. Cost if wrong: users wanting LAN access write 0.0.0.0:8080 and set ACTUM_TOKEN.
+- Task 13: Ruling: promoted Minors 1 (inject now + UTC stamps), 2 (sub-second test), 3 (too_large 413 for >10MB body), 4 (log OS error on runs.jsonl write), 5 (case-insensitive Bearer), 6 (reject trailing } ]), 8 (cancel test waits for running job) into fix round 1 — all small.
+- Task 14: dispatched (base ead42f1), Haiku. Ruling: volume command verified = `railway volume add --mount-path /data`; railway IS on PATH on this machine, so the railway lookup + exec go through package vars (lookPath/runCmd) that tests replace — no test or builder ever runs `railway up`; deploy loads + checks the program first (loadChecked) and stops on errors; entry in CMD is written relative to dir with `/`, and an entry with chars outside [A-Za-z0-9._/-] is rejected (shell quoting); local-binary Dockerfile = `FROM alpine:3.21` + `COPY actum-linux /usr/local/bin/actum` + chmod, same WORKDIR/COPY/ENV/CMD. Cost if wrong: small rework.
+- Task 14: Ruling: keep COPY . . (brief text) but write .dockerignore + .railwayignore (only if absent) listing .env and .actum/, and refuse `railway up` (secret_upload) when .env exists and neither .railwayignore nor .gitignore has a `.env`/`/.env` line (railway up honors .gitignore — verified via --help). Why: spec §deploy is the authority over the plan's Dockerfile text. Cost if wrong: a user with an unusual ignore pattern (e.g. `*.env`) is refused and adds a plain `.env` line.
+- Task 14: Ruling: promoted Minors (variables syntax → `railway variable set NAME=<value>` verified via --help; CLI success-path test with empty PATH; entry must not start with `-`) into fix round 1.
+- Task 15: Ruling: guide.md (side-chat Opus, written from spec before impl) gets an Opus update pass folding in the implementation rulings (16 listed: < > continuation, |> as, / paths, use-files in entry folder, strict bool, catch rule, secret query/headers, lambda secret capture, allow run forms, retry semantics, mock llm key, actions take data, Code Mode scope, readOnlyHint, serve --http + token rules, deploy ignore guard), ≤1500 words, no syntax change; Opus edits only guide.md, uncommitted; the Sonnet Task 15 builder commits it with examples + acceptance tests. Started in parallel with the Task 14 re-review (read-only, disjoint files).
+- Task 15: dispatched (base 6287438), Sonnet (agent aea9dad4ace8f55bc). Ruling: builder commits guide.md unchanged and reports guide errors for Opus; full.md = spec §5 verbatim; acceptance tests drive the built binary as subprocesses; no test depends on python or railway. Cost if wrong: small rework.
+- Task 15: Ruling: fix the spec §5.17 sample text to use the existing `\{` escape (spec §5.2) and re-copy §5 into full.md — text fix, not a syntax change; reviewer ran the fixed sample (1 passed). Cost if wrong: none.
+- Task 15: Ruling: promoted Minors 2 (compare example base names, not count), 3 (assert schema required == [title, body]), 4 (stop waiting for "listening" when the child exits), 5 (comment in mcp_proxy.act that ./data is relative to the launch dir and the server must exist), 6 (one sentence in spec §5.8: after the retry, a mismatched `as:` answer raises llm_error with the validation path; re-copy full.md) into fix round 1 — all small.
+- Task 16: Ruling: controller runs the eval (Step 3) — a builder cannot dispatch subagents. Inputs in sdd/eval/ (guide.txt = `actum guide` output, task-N.txt = the quoted task text only, no must-include list); 5 Haiku agents told to read only those two files, run nothing, write evals/out/N.act. Controller runs check --json and sends errors back once. Cost if wrong: re-run.
+- Task 16: Ruling: Step 5 `claude mcp add` changes the user's Claude Code config — not done by agents; the builder does the equivalent check with a stdio MCP client (tools/list + a call with dummy NOTION_KEY → clean http_error) and results.md says the in-Claude-Code check is left for the user. Cost if wrong: user runs one command.
+- Task 16: Ruling: promoted Minors 1 (drop evals/out/ from .gitignore), 2 (.gitattributes *.go text eol=lf — ends the CRLF gofmt noise; *.act left alone), 3 (build.sh executable bit), 4 (say deploy finds actum-linux next to the .act file, not in dist/) and the ⚠️ structuredContent check (show a successful tools/call returns structuredContent, e.g. a tool needing no network, or record why not) into fix round 1 — all small.
+- Ruling: C2 — env() unavailable in Code Mode scripts (spec §5.15: scripts see actions + builtins with no permissions; env reads process secrets-in-all-but-name). Cost if wrong: scripts needing config get it via action args.
+- Ruling: I1 — const values deep-frozen (frozen flag on containers set at const eval; mutation → type_error). Reverses Task 5 "consts not deep-frozen". Cost if wrong: agents copy before mutating.
+- Ruling: I2 — webhook drops body keys that are not action params; binding errors → 400. Cost if wrong: a typo'd field is silently ignored.
+- Ruling: I4 — spec §6 wins over plan: --json gives JSON output for test, types, deploy. Cost if wrong: extra output mode.
+- Ruling: I5 — deploy without actum-linux next to the entry stops with missing_binary instead of writing a go-install Dockerfile (module unpublished). Cost if wrong: restore go-install path after publishing.
+- Ruling: I6 — add GitHub Actions CI file but do not push (user approval needed); unverified until pushed.
+- Ruling: M1 — reverses Task 7 ruling: a backoff that would cross the action deadline returns the last error (catchable). Cost if wrong: fewer attempts near the deadline.
+- Ruling: fix wave also takes D1 (exit code <0 transient), M12 (one snake_case regex), M10 (spec §5.16 code list, text only). Other 11 final-review Minors + 55 ledger minors stay deferred.
+- Final: parked — hasFunc DAG blow-up — Ruling: real and load-bearing (Code Mode/serve CPU DoS), ~3-line fix (add a done set beside onPath); no second fix wave per skill → surfaced to the user to approve a small follow-up fix. Marshal/Validate not checked for the same blow-up.
+
+## Deferred minor findings
+- Task 1: minor (deferred): `1_.5` accepted as float.
+- Task 1: minor (deferred): `1e5` gets duration fix hint.
+- Task 2: minor (deferred): bare block `{ let x }` gives misleading Fix.
+- Task 2: minor (deferred): -9223372036854775808 rejected.
+- Task 2: minor (deferred): ParseFloat range error ignored (+Inf).
+- Task 2: minor (deferred): interpolation re-lex padding is O(file) per string (quadratic).
+- Task 2: minor (deferred): interpEnd/strEnd duplicate lexer scanning rules.
+- Task 2: minor (deferred): error tables don't assert intended message.
+- Task 2: minor (deferred): `x |> f() as T` is an error — mention in guide (Task 15).
+- Task 2: minor (deferred): local var named `any` in parser.go:109.
+- Task 3: minor (deferred): gofmt -l flags expr.go/types.go — run gofmt over the tree before final review.
+- Task 3: minor (deferred): `retry 1_0` rejected (Atoi without stripping _).
+- Task 3: minor (deferred): `timeout 0s` silently means default.
+- Task 3: minor (deferred): mock FailMsg not asserted by value.
+- Task 4: minor (deferred): server/schedules/webhooks in used files silently ignored — checker (Task 9) could warn.
+- Task 4: minor (deferred): recursive type / chained failure gives misleading "declare it" fix.
+- Task 4: minor (deferred): secret names don't share value namespace (no duplicate_name with let/fn of same name).
+- Task 4: minor (deferred): `seen` set after parse — duplicate parse_error; case-different cycle on Windows missed.
+- Task 4: minor (deferred): absolute `use` path gives confusing not_found.
+- Task 4: minor (deferred): Validate(Any, secret) passes vs Assignable false — inconsistent, no leak.
+- Task 4: minor (deferred): TestSchemaRecord built by hand.
+- Task 4: minor (deferred): TestLoadUse still has `server lib` in b.act (report claimed removed); new TestLoadUseScript covers no-server path.
+- Task 4: minor (deferred): parseDuration falls back to time.ParseDuration — accepts "1h30m", "-5s" etc.
+- Task 4: minor (deferred): optional-flagged record field not assignable to required field, while T?→T is true — decide in Task 9.
+- Task 5: minor (deferred): nested-action timeout message can name the inner action when the outer deadline fired.
+- Task 5: minor (deferred): par test doesn't prove siblings stop early.
+- Task 5: minor (deferred): race detector not run (no cgo) — run on CI/Linux later.
+- Task 5: minor (deferred): value.Object Keys/M still exported — accessors by convention only.
+- Task 6: minor (deferred): store lock unlock doesn't check ownership token; stale-lock check-then-act race; long update lambda (>30s) lets lock go stale.
+- Task 6: minor (deferred): TestRunSecretEnv can't fail (go env never prints probe) — use helper-process pattern.
+- Task 6: minor (deferred): symlinks not resolved in path checks; run cwd: not permission-checked — at least document in guide (Task 15).
+- Task 6: minor (deferred): Real.ReadFile Stat-then-ReadFile — file growth bypasses 10 MB cap; use LimitReader.
+- Task 6: minor (deferred): store null key silently becomes "" — require str.
+- Task 6: minor (deferred): no test for Windows drive-letter case; RED output missing for host and interp.
+- Task 6: minor (deferred): rt.extra scrub list grows per basic() http call with no dedupe — matters for long-running serve (Task 12): dedupe or scope per run.
+- Task 6: minor (deferred): path-form allow run must match exactly (no .exe stripping for paths) — document in guide (Task 15).
+- Task 7: minor (deferred): no end-to-end network-error retry test (closed listener).
+- Task 7: minor (deferred): policy table doesn't assert returned error identity.
+- Task 7: minor (deferred): run retry test depends on `go` on PATH + 1ms timeout firing.
+- Task 7: minor (deferred): secret-log test uses no secret value.
+- Task 7: minor (deferred): signal-killed child has ExitCode -1 on Unix, so `r.Code > 125` misses it — use `> 125 || < 0`.
+- Task 7: minor (deferred): raw request + transient status + non-JSON body now returns http_error (was validation_error) — both errors, no record; accepted.
+- Task 8: minor (deferred): MCP tool results have no size cap (consider 10 MB too_large).
+- Task 8: minor (deferred): TestMCPStdioEndToEnd never calls rt.Close(); no test for concurrent first dial under par or reconnect after drop.
+- Task 8: minor (deferred) LOAD-BEARING for Tasks 11-13: Runtime.Close / (*Real).Close have no caller — CLI run/test/serve must defer Close; host wrappers (Tasks 10, 12) must forward ctx (MCP server details travel in ctx via host.WithMCPServer).
+- Task 8: minor (deferred) LOAD-BEARING for Tasks 12-13: MCP session cache lives on Real keyed by server name — create one Real per Runtime, or key by Kind+Target.
+- Task 8: minor (deferred): modules.go 907 lines — split later if it grows.
+- Task 9: minor (deferred): unsafe_retry_hint misses writes inside fns called from a retry action.
+- Task 9: minor (deferred): no test linking check builtin tables to interp's (drift risk) — add exported accessor + test.
+- Task 9: minor (deferred): TestMore/TestSecretLeakSuite don't assert lines.
+- Task 9: minor (deferred) for guide (Task 15): lambda capture of a global secret is rejected — show for-loop or fn(k: secret) pattern.
+- Task 10: minor (deferred): sourceAfter re-reads file from disk (in-memory programs get "(source not available)", trailing // comments included) — record Expect source span in parser later; matters for Code Mode (Task 12).
+- Task 10: minor (deferred): http mock glob drops ? and [...]; host case not lowered.
+- Task 10: minor (deferred): MockHost.UUID builds a new Real per unmocked call.
+- Task 11: minor (deferred): types --mcp has no end-to-end test — add when serve (Task 12) can act as a stdio fixture.
+- Task 11: minor (deferred): types --mcp scrubber replaces raw token only (no JSON/%q forms) — escaped token could leak via --json error; test cmd discards .env load error.
+- Task 12: minor (deferred): 1 MB cap only on the final value (no intermediate size limit; par limit unbounded).
+- Task 12: minor (deferred): result marshalled twice.
+- Task 12: minor (deferred) for guide: readOnlyHint ignores actions called transitively.
+- Task 12: minor (deferred): serve usage line omits [--json]; HTTPHandler round trip left to Task 13.
+- Task 12: minor (deferred): hasFunc has no cycle guard (check whether self-referencing records are buildable; value.Marshal same exposure); Code Mode lambda test doesn't assert host call count 0.
+- Task 12: minor (deferred): Code Mode scripts can name declared mcp servers (name.tool) — blocked by the allow mcp gate with empty perms; add an explicit test.
+- Task 13: minor (deferred): after srv.Close() fallback, in-flight webhook handlers may still run while cmd_serve closes the host (needs >5s webhook at shutdown) — comment or WaitGroup.
+- Task 13: minor (deferred): "listening" log goes through scheduler's logJSON — package-level logger would separate concerns.
+- Task 13: minor (deferred): no natural RED (impl before tests); scrub-mutation RED not captured.
+- Task 13: minor (deferred): "Authorization: Bearer " (empty token) on webhooks now falls through to ?token= — harmless.
+- Task 14: minor (deferred): a kept Dockerfile may point at a different entry — warn when its CMD lacks the entry.
+- Task 14: minor (deferred): `use "../lib.act"` outside p.Dir is not in the build context → container fails at startup; guide/deploy should say entry folder must contain every used file.
+- Task 14: minor (deferred): commit trailer names Haiku (harness instruction) — no code impact.
+- Task 14: minor (deferred): TestInstructionsListSecretsNotValues cannot fail (Instructions never reads files) — kept, CLI test is the real guard.
+- Task 14: minor (deferred): guard ignores a user-owned .dockerignore lacking .env (local docker build could bake it); `.env*`/`*.env` patterns refused conservatively; .env.local variants unguarded.
+- Task 15: minor (deferred): guide could say `try` is a statement (8 words of room) — add only if Task 16 evals show `let x = try`.
+- Task 15: minor (deferred): startHTTP select can race found vs exited if child prints listening then exits at once — only on a crashing server.
+- Task 15: minor (deferred): mcp_proxy.act ./data is launch-dir relative; real filesystem server structured content unverified (commented in example).
+- Final: minor (deferred): frozenErr hint suggests CONFIG.merge({}) (shallow) — add json.parse(json.stringify(CONFIG)) as the deep copy.
+- Final: minor (deferred): parser nesting cap misses long binary/postfix/else-if chains (1 MB script cap keeps them safe).
+- Final: minor (deferred): guide.md (1,492 words) silent on read-only consts, deploy needing actum-linux, env() refused in Code Mode, --json on test/types/deploy — reviewer suggests 6 words ("// constant, read-only"; "needs actum-linux next to f.act").
+- Final: minor (deferred): deploy --json "railway":"ran" branch untested; CI + -race never run (needs a push).
