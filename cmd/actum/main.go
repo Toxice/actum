@@ -21,6 +21,7 @@ const usage = `usage: actum <command> [args]
   run file.act [action] [--args '{json}'] [key=value ...] [--json]
   test file.act [--json]
   types file.act [--mcp name] [--json]
+  serve file.act
   guide [--full]
   version`
 
@@ -43,6 +44,8 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 		return cmdTest(rest, stdout, stderr)
 	case "types":
 		return cmdTypes(rest, stdout, stderr)
+	case "serve":
+		return cmdServe(rest, stdout, stderr)
 	case "guide":
 		return cmdGuide(rest, stdout, stderr)
 	case "version":
