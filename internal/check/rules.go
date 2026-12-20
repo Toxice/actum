@@ -11,7 +11,7 @@ import (
 )
 
 var (
-	snakeRe  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	snakeRe  = errs.Snake
 	pascalRe = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
 	upperRe  = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 )

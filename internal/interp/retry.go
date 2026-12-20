@@ -57,6 +57,9 @@ func withRetry(ctx context.Context, pol retryPolicy, kind callKind, do func(atte
 		if errors.As(err, &ra) && ra.after > 0 {
 			d = min(ra.after, backoffCap)
 		}
+		if dl, ok := ctx.Deadline(); ok && time.Now().Add(d).After(dl) {
+			return err // the wait would end past the action's deadline: report the real cause, not an uncatchable timeout
+		}
 		if pol.Log != nil {
 			var ee *errs.Error
 			errors.As(err, &ee)

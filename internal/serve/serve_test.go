@@ -580,3 +580,17 @@ func TestRunWaitsForRunningJob(t *testing.T) {
 		t.Fatal("Run did not stop after the job finished")
 	}
 }
+
+func TestWebhookIgnoresExtraBodyFields(t *testing.T) {
+	ts := newServer(t, newRT(t, prog, nil), ":0")
+	body := `{"msg":"hi","action":"opened","repository":{"id":1,"name":"x"},"sender":null,"n":[1,2]}`
+	if code, out := do(t, "POST", ts.URL+"/hooks/echo", body, good); code != 200 || out != `{"msg":"hi"}` {
+		t.Fatalf("extra fields: %d %s", code, out)
+	}
+	if code, out := do(t, "POST", ts.URL+"/hooks/echo", `{"action":"opened","repository":{}}`, good); code != 400 || !strings.Contains(out, `"validation_error"`) {
+		t.Fatalf("missing param stays a 400: %d %s", code, out)
+	}
+	if code, out := do(t, "POST", ts.URL+"/hooks/ping", `{"action":"opened"}`, good); code != 200 || out != "1" {
+		t.Fatalf("no params: %d %s", code, out)
+	}
+}

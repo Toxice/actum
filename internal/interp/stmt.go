@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync/atomic"
 
@@ -19,8 +18,6 @@ type flow struct {
 	ret bool
 	val any
 }
-
-var snake = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
 
 func (f *frame) execBlock(b *ast.Block, env *value.Env) (flow, *errs.Error) {
 	return f.execStmts(b.Stmts, value.NewEnv(env))
@@ -273,7 +270,7 @@ func (f *frame) fail(n *ast.Fail, env *value.Env) *errs.Error {
 	if err != nil {
 		return err
 	}
-	if !snake.MatchString(code) {
+	if !errs.Snake.MatchString(code) {
 		return errs.New("type_error", fmt.Sprintf("fail code %q is not snake_case", code), "use lowercase words joined by underscores, like bad_input")
 	}
 	msg, err := str(n.Msg, "message")
