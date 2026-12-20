@@ -1,0 +1,78 @@
+server t "t"
+
+mcp gh = stdio "some-server"
+
+secret KEY
+
+action ask() -> str
+  "Ask the model."
+  allow llm
+{
+  return llm.ask("hi")
+}
+
+action py() -> any
+  "Run python."
+  allow run "python"
+{
+  return run("python", ["a.py"]).out
+}
+
+action tool() -> any
+  "Call a tool."
+  allow mcp "gh"
+{
+  let r = gh.create({a: 1})
+  r.n = 99
+  return r
+}
+
+action tool_n() -> any
+  "Call a tool, return n."
+  allow mcp "gh"
+{
+  return gh.create({a: 1}).n
+}
+
+action get() -> any
+  "Get with a key."
+  allow net "x.com"
+{
+  return http.get("https://x.com/a")
+}
+
+test "llm mock is reachable" {
+  mock llm -> "x"
+  expect ask() == "x"
+}
+
+test "run mock matches by name" {
+  mock run "python" -> {code: 0, out: "ok", err: ""}
+  expect py() == "ok"
+}
+
+test "mcp mock returns a fresh copy each call" {
+  mock mcp gh.create -> {n: 1}
+  tool()
+  expect tool_n() == 1
+}
+
+test "mock value may use a secret" {
+  mock http.get "x.com/*" -> {k: KEY}
+  expect get().k != null
+}
+
+test "mock value with env" {
+  mock env MODE = "m"
+  mock http.get "x.com/*" -> {k: env("MODE")}
+  expect get().k == "m"
+}
+
+test "non-string run out is a type error" {
+  mock run "python" -> {code: 0, out: [1], err: ""}
+  expect py() == "ok"
+}
+
+test "mock inside try" {
+  if true { mock llm -> "x" }
+}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/actum/internal/perms"
 	"github.com/toxice/actum/internal/value"
 )
 
@@ -103,9 +104,9 @@ func (h *MockHost) HTTP(_ context.Context, r host.HTTPRequest) (*host.HTTPRespon
 }
 
 func (h *MockHost) Run(_ context.Context, r host.RunRequest) (*host.RunResult, error) {
-	base := filepath.Base(r.Cmd)
+	base := r.Cmd[strings.LastIndexAny(r.Cmd, `/\`)+1:] // both separators, on every OS
 	h.record("run " + base)
-	m, ok := h.find("run", func(p string) bool { return p == base })
+	m, ok := h.find("run", func(p string) bool { return perms.ProgName(p) == perms.ProgName(base) })
 	if !ok {
 		return nil, notMocked("run "+base, fmt.Sprintf("run %q", base))
 	}
@@ -122,11 +123,17 @@ func (h *MockHost) Run(_ context.Context, r host.RunRequest) (*host.RunResult, e
 			res.Code = int(n)
 		}
 	}
-	if s, ok := o.Get("out"); ok {
-		res.Out = []byte(fmt.Sprint(s))
-	}
-	if s, ok := o.Get("err"); ok {
-		res.Err = []byte(fmt.Sprint(s))
+	for _, f := range []struct {
+		key string
+		dst *[]byte
+	}{{"out", &res.Out}, {"err", &res.Err}} {
+		if v, ok := o.Get(f.key); ok {
+			s, isStr := v.(string)
+			if !isStr {
+				return nil, errs.New("type_error", "in a run mock, "+f.key+" must be text", `write mock run "cmd" -> {code: 0, out: "text", err: ""}`)
+			}
+			*f.dst = []byte(s)
+		}
 	}
 	return res, nil
 }
@@ -157,7 +164,11 @@ func (h *MockHost) MCP(_ context.Context, server, tool string, _ any) (any, erro
 	if m.fail != nil {
 		return nil, m.fail
 	}
-	return m.val, nil
+	b, err := value.Marshal(m.val) // a fresh copy per call, so in-place changes never leak into the next call
+	if err != nil {
+		return nil, errs.New("type_error", "cannot use this mock value: "+err.Error(), "mock plain data only")
+	}
+	return value.Unmarshal(b)
 }
 
 // fileKey makes two spellings of one path equal.
@@ -178,7 +189,11 @@ func (h *MockHost) ReadFile(path string) ([]byte, error) {
 		if m.fail != nil {
 			return nil, m.fail
 		}
-		return []byte(fmt.Sprint(m.val)), nil
+		s, isStr := m.val.(string)
+		if !isStr {
+			return nil, errs.New("type_error", "a fs.read mock must be text", `write mock fs.read "path" -> "text"`)
+		}
+		return []byte(s), nil
 	}
 	return h.files.ReadFile(path)
 }

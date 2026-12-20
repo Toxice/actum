@@ -73,6 +73,9 @@ func (rt *Runtime) LoadSecrets() {
 	}
 }
 
+// LLMKeyName is the implicit secret `allow llm` reads; the test runner gives it a placeholder.
+const LLMKeyName = llmKeyName
+
 // SetRetrySleep replaces the backoff wait; the test runner passes a no-op. nil restores real sleeping.
 func (rt *Runtime) SetRetrySleep(f func(time.Duration)) { rt.retrySleep = f }
 
