@@ -182,7 +182,8 @@ func TestCodeModeSharedValueIsTooLarge(t *testing.T) {
 	cs, _ := newClient(t, cmSrc)
 	start := time.Now()
 	res := callScript(t, cs, "let a = json.parse(\"[1]\")\nlet i = 0\nwhile i < 30 {\n  a = [a, a]\n  i = i + 1\n}\nreturn a\n")
-	if !res.IsError || !strings.Contains(text(res), "too_large") || time.Since(start) > 3*time.Second {
+	// generous: -race slows the 10 MB write ~10x; the bug this guards was a multi-minute hang
+	if !res.IsError || !strings.Contains(text(res), "too_large") || time.Since(start) > 30*time.Second {
 		t.Fatalf("%v %.200s after %v", res.IsError, text(res), time.Since(start))
 	}
 }

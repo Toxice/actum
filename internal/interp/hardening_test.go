@@ -207,7 +207,8 @@ func TestSharedValueAsJSONIsTooLarge(t *testing.T) {
 	src := "action t() -> any \"d\" { let a = json.parse(\"[1]\")\n let i = 0\n while i < 30 { a = [a, a]\n i = i + 1 }\n return a.to_json() }\naction s() -> any \"d\" { let a = json.parse(\"[1]\")\n let i = 0\n while i < 30 { a = [a, a]\n i = i + 1 }\n return json.stringify(a) }\n"
 	for _, n := range []string{"t", "s"} {
 		start := time.Now()
-		if _, err := call(t, src, n, nil); err == nil || err.Code != "too_large" || !strings.Contains(err.Message, "10 MB") || time.Since(start) > 3*time.Second {
+		// generous: -race slows the 10 MB write ~10x; the bug this guards was a multi-minute hang
+		if _, err := call(t, src, n, nil); err == nil || err.Code != "too_large" || !strings.Contains(err.Message, "10 MB") || time.Since(start) > 30*time.Second {
 			t.Errorf("%s: %v after %v", n, err, time.Since(start))
 		}
 	}
@@ -216,7 +217,8 @@ func TestSharedValueAsJSONIsTooLarge(t *testing.T) {
 func TestInterpolatingHugeSharedValueIsFast(t *testing.T) {
 	src := "action t() -> str \"d\" { let a = json.parse(\"[1]\")\n let i = 0\n while i < 30 { a = [a, a]\n i = i + 1 }\n return \"x {a}\" }\n"
 	start := time.Now()
-	if got, err := call(t, src, "t", nil); err != nil || got != `"x \u003cvalue larger than 10 MB\u003e"` || time.Since(start) > 3*time.Second {
+	// generous: -race slows the 10 MB write ~10x; the bug this guards was a multi-minute hang
+	if got, err := call(t, src, "t", nil); err != nil || got != `"x \u003cvalue larger than 10 MB\u003e"` || time.Since(start) > 30*time.Second {
 		t.Fatalf("got %s %v after %v", got, err, time.Since(start))
 	}
 }
