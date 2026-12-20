@@ -1,0 +1,36 @@
+server receipts "Receipt extraction"
+
+type Item = {name: str, quantity: float, price: float}
+type Receipt = {merchant: str, date: str, currency: "USD" | "EUR" | "GBP" | "ILS", total: float, items: list<Item>}
+
+action extract_receipt(text: str "Raw OCR text of a shop receipt") -> Receipt
+  "Extract merchant, ISO date, currency, total and line items from receipt text. Fails with total_mismatch when the total differs from the item sum."
+  allow llm
+  retry 2
+{
+  let r = llm.ask("Extract this shop receipt. Date as an ISO string. Currency is one of USD, EUR, GBP, ILS.\n\n{text}", as: Receipt)
+  let sum = r.items.map((i) => i.price).sum()
+  let total = r.total
+  let diff = total - sum
+  if diff > 0.01 or diff < -0.01 {
+    fail("total_mismatch", "Receipt total {total} does not match item sum {sum}", fix: "Check the OCR text; the total must equal the sum of the item prices")
+  }
+  return r
+}
+
+test "extract_receipt returns the receipt" {
+  mock llm -> {merchant: "Corner Shop", date: "2026-03-04", currency: "EUR", total: 5.5, items: [{name: "Milk", quantity: 2.0, price: 3.0}, {name: "Bread", quantity: 1.0, price: 2.5}]}
+  expect extract_receipt("raw ocr text").total == 5.5
+  expect extract_receipt("raw ocr text").merchant == "Corner Shop"
+}
+
+test "extract_receipt fails on total mismatch" {
+  mock llm -> {merchant: "Corner Shop", date: "2026-03-04", currency: "EUR", total: 9.0, items: [{name: "Milk", quantity: 2.0, price: 3.0}, {name: "Bread", quantity: 1.0, price: 2.5}]}
+  let code = ""
+  try {
+    extract_receipt("raw ocr text")
+  } catch e {
+    code = e.code
+  }
+  expect code == "total_mismatch"
+}

@@ -1,0 +1,42 @@
+server repo_assistant "Repo assistant over a workspace filesystem" codemode
+
+mcp files = stdio "npx -y @modelcontextprotocol/server-filesystem ./workspace"
+
+type FileLines = {path: str, lines: int}
+
+action list_files(dir: str "Directory inside the workspace") -> list<str>
+  "List the entries of a workspace directory."
+  allow mcp "files"
+{
+  let text = files.list_directory({path: dir}) as str
+  return text.split("\n")
+}
+
+action read_file(path: str "File path inside the workspace") -> str
+  "Read a text file from the workspace."
+  allow mcp "files"
+{
+  return files.read_file({path: path}) as str
+}
+
+action summarize_files(paths: list<str> "Workspace file paths") -> list<FileLines>
+  "Return each path with its line count. Reads at most 4 files at once."
+{
+  return par(paths, (p) => ({path: p, lines: read_file(p).split("\n").len()}), limit: 4)
+}
+
+test "list_files returns the directory entries" {
+  mock mcp files.list_directory -> "[FILE] a.md\n[FILE] b.md"
+  expect list_files("docs") == ["[FILE] a.md", "[FILE] b.md"]
+}
+
+test "read_file returns the file text" {
+  mock mcp files.read_file -> "hello\nworld"
+  expect read_file("a.md") == "hello\nworld"
+}
+
+test "summarize_files counts lines per file" {
+  mock mcp files.read_file -> "one\ntwo\nthree"
+  expect summarize_files(["a.md"]).len() == 1
+  expect summarize_files(["a.md", "b.md"])[1] == {path: "b.md", lines: 3}
+}
