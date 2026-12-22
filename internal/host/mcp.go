@@ -135,6 +135,7 @@ func (r *Real) drop(name string, cs *mcp.ClientSession) {
 
 // Close ends every open MCP session (and so stops the stdio servers this host started).
 func (r *Real) Close() error {
+	r.closeGRPC()
 	r.mcpMu.Lock()
 	conns := r.mcpConns
 	r.mcpConns = nil

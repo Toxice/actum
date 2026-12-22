@@ -58,6 +58,7 @@ type Host interface {
 	Run(ctx context.Context, r RunRequest) (*RunResult, error)
 	LLM(ctx context.Context, r LLMRequest) (string, error)
 	MCP(ctx context.Context, server, tool string, args any) (any, error)
+	GRPC(ctx context.Context, r GRPCRequest) (any, error)
 	Ask(ctx context.Context, r AskRequest) (any, error)
 	ReadFile(path string) ([]byte, error)
 	WriteFile(path string, b []byte) error

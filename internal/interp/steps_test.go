@@ -10,8 +10,8 @@ import (
 	"github.com/toxice/actum/internal/steps"
 )
 
-// pending are the steps of design 5.4 with no evaluator yet: GRPC waits for Tasks 17-18.
-var pending = map[string]bool{"GRPC": true}
+// pending are the steps of design 5.4 with no evaluator yet: none.
+var pending = map[string]bool{}
 
 // TestEveryStepImplemented: a step the parser and checker accept must not fail as "not built" when it runs.
 func TestEveryStepImplemented(t *testing.T) {

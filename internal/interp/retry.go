@@ -23,6 +23,7 @@ const (
 	llmCall    callKind = "llmCall"
 	actionCall callKind = "actionCall"
 	askCall    callKind = "askCall"
+	grpcCall   callKind = "grpcCall"
 )
 
 const (

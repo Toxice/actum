@@ -18,6 +18,9 @@ type Real struct {
 
 	mcpMu    sync.Mutex
 	mcpConns map[string]*mcpConn
+
+	grpcMu    sync.Mutex
+	grpcConns map[string]*grpcConn
 }
 
 // NewReal makes the real host. dataDir holds store.json; dotenv holds the values of the .env file.
