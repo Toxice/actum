@@ -2,25 +2,45 @@
 
 Actum is a small programming language that AI agents write and run. Its jobs are MCP servers, automation actions, schedules, webhooks and Code Mode scripts. The interpreter is a single Go binary. This file is written so that any coding agent (Gemini, Claude or another) can pick up the work.
 
-## Status (2026-12-22)
+## Status (2026-12-22, end of day)
 
-**v2 is BUILT and reviewed twice, on local branch `v2-build` (not pushed). Waiting for the user's decision on pushing and merging:**
-- Plan: `docs/superpowers/plans/2026-12-22-actum-v2.md`. 23 tasks in 6 milestones; the first working language is Task 10.
-- Answers: an action with no `timeout` gets the larger of 60 s and its written step timeouts; `mock WRITE "path"` needs no value; the untracked v1 examples were moved to `.superpowers/v1-examples/`. Two more questions are asked when the gRPC milestone starts.
-- **Milestones 1 and 2 done and reviewed (Tasks 1-15):** the whole CLI runs v2: check, test, run, types, serve (stdio and HTTP), Code Mode, schedules, webhooks, deploy. `internal/v1` is deleted except nothing: Task 21 removed the rest.
-- **Hooks (Task 16) and A2A (Tasks 19-20) done and reviewed.** Live tests: see below.
-- **Grammar, guide, skill, README (Tasks 21-22) done and reviewed.** Version 0.2.0. Decisions: `docs/v2-rulings.md` (complete up to Task 22; later ones are in the ledger).
-- **gRPC (Tasks 17-18) done and reviewed.** Licences allow the new libraries; their texts are in `THIRD_PARTY_LICENSES.md`. Tested live over TLS.
-- **Eval (Task 23) done twice** with Haiku, guide only. `check` on the first try: 4 of 5, then 5 of 5. Own tests green on the first try: 5 of 5, then 3 of 5. The user keeps the chain syntax. See `evals/results.md`.
-- **User changes of 2026-12-22, built:** `header()` and `catch("code", X)` may repeat on one step; A2A 0.3 next to 1.0. Both are in the design doc.
-- **Live tests:** hooks in Claude Code 2.1.355 (deny, note, stop, broken file) work. A2A 1.0 and 0.3 work both ways with the official a2a-sdk 1.4.1. Gemini CLI could not be tried (Google refuses this login); Antigravity has no A2A.
-- **First review (fresh Opus):** 7 findings, all fixed, attacks repeated.
-- **Second review (Antigravity, Gemini):** 32 findings, 31 real and fixed, 1 rejected (R1). The controller repeated the main attacks after batch one (4d4e5d1) and R2, R4-R6 and Q4 on the final build; the others are covered by their own tests only.
-- **Final check (17ef9ec):** suite, vet and gofmt green on Windows; store lock tests and all 13 examples green on Linux (WSL); 6 processes x 25 updates = 150 kept, with an old lock file present; A2A script green in all combinations.
-- **Left to do:** the push and merge decision (CI then runs `-race` for the first time on v2); `bash scripts/build.sh`, since `dist/` still holds v1; optionally a third eval, because the checker is stricter now and the guide changed a little.
-- **v1 on `main` (pushed, private) has the same code, so very likely the same Windows command injection** (not tried there), in `run` with `.bat`/`.cmd` programs such as npm. Merging v2 closes it.
-- Not checked: CONFIRM and REWRITE hooks live (they need a person), `-race`, macOS (only vetted).
-- Progress ledger: `.superpowers/sdd/2026-12-22-actum-v2/progress.md` (gitignored). Sonnet writes the code, Opus reviews.
+**Actum v2 is built (all 23 tasks) and reviewed twice. Branch `v2-build` is on GitHub since 2026-12-22, without a pull request (the user asked for none). `main` is still v1. CI on the branch is RED: 3 tests, see below.**
+
+- Pushed: up to `8c321ff`. Local only, not pushed: the `actum.exe` icon (`ad4ad64`, from a side chat; the user asked for a commit only) and this handoff.
+- Version 0.2.0. The whole CLI runs v2: check, test, run, types, serve (stdio and HTTP), Code Mode, schedules, webhooks, hooks, gRPC, A2A 1.0 and 0.3, deploy. v1's code is gone from the branch.
+
+### CI run 51168976327 (first run on v2, first `-race` run): fix these first
+
+The log is kept in `.superpowers/checks/ci-51168976327.txt`. All three passed locally on Windows. The causes are read from the log and the code; none is fixed or reproduced yet.
+
+1. **`TestSendMessageOnce`, Linux, DATA RACE.** `internal/a2a/client_test.go:200` reads `a.seen` while the test's own fake server writes it (line 61). A fault in the test, not in Actum: guard the fake agent's fields with a mutex.
+2. **`TestLimits`, Linux with `-race`, took 81 s, limit 30 s.** `internal/interp/interp_test.go:478`. Probably only the cost of the race detector. Time the rows to be sure; then give the limit more room under `-race`, do not drop it.
+3. **`TestGRPCStatusAndLimits`, Windows.** `internal/host/grpc_test.go:198`. Probably a real, small bug: when a step's time runs out, the server's own DEADLINE_EXCEEDED can arrive just before our context reports it, so `grpcError` in `internal/host/grpc.go` gives `grpc_error` instead of `timeout`. Reproduce it with a test first.
+
+The CI step "build all targets" did not run, because the tests failed before it.
+
+### What was tested
+
+- **Reviews:** a fresh Opus reviewer (7 findings, all fixed) and Antigravity with Gemini (32 findings: 31 fixed, 1 rejected). The user wants a second vendor in reviews: it found what the first one missed. The controller repeated the main attacks after the fixes; the rest is covered by their own tests only.
+- **Evals:** Haiku, guide only. `check` on the first try: 4 of 5, then 5 of 5. Own tests green on the first try: 5 of 5, then 3 of 5. The causes are fixed, not measured again. The user keeps the chain syntax. See `evals/results.md`.
+- **Live:** hooks in Claude Code (deny, note, stop, broken file); gRPC over TLS against a public demo; A2A both ways with the official a2a-sdk 1.4.1, both versions.
+- **Linux (WSL):** store lock tests and all 13 examples.
+- **Not checked:** CONFIRM and REWRITE hooks live (they need a person), macOS (only vetted), Gemini CLI over A2A (Google refuses this login; Antigravity has no A2A).
+
+### Decisions of the user during the build
+
+- An action with no `timeout` gets the larger of 60 s and its written step timeouts. `mock WRITE "path"` needs no value.
+- gRPC: `protocompile` is allowed (licence checked), field names stay as in the `.proto` file.
+- `header()` with different names and `catch("code", X)` with different codes may repeat on one step. A2A 0.3 is supported next to 1.0.
+- Usage credits may be used when the plan limit is reached.
+- The two untracked v1 examples were moved to `.superpowers/v1-examples/`.
+
+### Good to know
+
+- **v1 on `main` very likely has a Windows command injection** in `run` with `.bat`/`.cmd` programs such as npm (same code as v2 had; not tried there). Merging v2 closes it.
+- Decisions made while building, and small things left open: `docs/v2-rulings.md`.
+- Local, gitignored help in `.superpowers/`: `sdd/2026-12-22-actum-v2/progress.md` (the full ledger); `checks/a2a/run.sh` (A2A test: needs `python -m venv v` there and `pip install "a2a-sdk[http-server]" uvicorn`, then `bash run.sh <actum.exe>`); `checks/attacks/` (the reviewers' attacks as programs); `checks/reviews/` (Antigravity's reports).
+- `dist/` still holds v1 binaries: run `bash scripts/build.sh` before a deploy.
 
 **v2 design APPROVED by the user 2026-12-21:**
 - Design doc: `docs/superpowers/specs/2026-12-21-actum-v2-design.md`. A strict DSL for agent harness work: Terraform-style `{ }` blocks, action bodies as dot chains (the dot is a reading aid only; no variables, loops, lambdas or user functions), native HTTP verbs, gRPC calls, A2A (calling plus serving an agent card), `RUN`, required descriptions on every tool and input, inferred permissions, and harness hooks for Claude Code.
@@ -120,7 +140,7 @@ All enforced by the code and covered by tests:
 
 ## What is left (pick with the user)
 
-0. **v2 (current focus):** push `v2-build`, watch CI, merge: each step only after the user says so.
+0. **v2 (current focus):** make CI green (3 tests, see Status), push when the user agrees, then the merge decision.
 1. **v1.1 cleanup:** triage the postponed small findings in `docs/v1-rulings.md` (section "Deferred minor findings") and isolate `ANTHROPIC_API_KEY` in `internal/interp/llm_mcp_test.go` (3 tests fail locally when `ANTHROPIC_API_KEY` is set in the process environment).
 2. **In-Claude-Code check** (the user runs it): `claude mcp add actum-notes -- <abs>/dist/actum.exe serve <abs>/examples/notes.act`. A stdio stand-in already passed.
 3. **Skill:** `skills/actum/SKILL.md` is not installed anywhere. It was tested by 2 agents but not compared against agents without it.
@@ -135,4 +155,4 @@ All enforced by the code and covered by tests:
 
 Prompt:
 
-"Actum v2 is built and reviewed on local branch `v2-build`. Read HANDOFF.md. Push the branch, open a pull request, and watch CI (it runs the race detector for the first time on v2). Fix what CI finds, tests first, then ask me before merging into `main`. Merging also closes the Windows command injection that v1 still has there."
+"Continue Actum v2 on branch `v2-build` in `C:\Users\Mor\Documents\vscode projects\actum`. Read HANDOFF.md first. Fix the 3 failing CI tests listed under Status: reproduce each one before you change code, use superpowers:systematic-debugging and superpowers:test-driven-development, and never weaken a test just to get it green. Sonnet or Haiku write code, Opus reviews. Run the full suite, then ask me before you push the branch, and again before you merge into `main`. No pull request unless I ask."
