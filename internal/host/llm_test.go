@@ -65,7 +65,7 @@ func TestLLMErrors(t *testing.T) {
 	for _, c := range []struct {
 		status int
 		retry  bool
-	}{{429, true}, {529, true}, {400, false}, {401, false}} {
+	}{{408, true}, {429, true}, {500, true}, {502, true}, {503, true}, {504, true}, {529, true}, {400, false}, {401, false}, {404, false}} {
 		fakeAnthropic(t, [2]any{c.status, `{"type":"error","error":{"type":"x","message":"slow down sk-test-key?"}}`})
 		_, err := NewReal(t.TempDir(), nil).LLM(context.Background(), LLMRequest{Prompt: "p", APIKey: "k"})
 		e, ok := err.(*errs.Error)

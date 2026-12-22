@@ -72,10 +72,14 @@ func llmStep(f *frame, s *ast.Step) (any, *errs.Error) {
 			q.Schema = map[string]any{"type": "object", "properties": map[string]any{"value": q.Schema}, "required": []string{"value"}}
 		}
 	}
+	o, err := f.sending(s, 0) // once: asking again after a bad answer is the same step
+	if err != nil {
+		return nil, err
+	}
 	prompt := q.Prompt
 	for try := 0; ; try++ {
 		var raw string
-		if err := f.attempt(s, llmCall, func(ctx context.Context, _ int) error {
+		if err := f.send(s, o, llmCall, func(ctx context.Context, _ int) error {
 			out, e := f.rt.Host.LLM(ctx, q)
 			raw = out
 			return e

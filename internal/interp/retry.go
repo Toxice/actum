@@ -104,14 +104,14 @@ func (p retryPolicy) backoff(n int) time.Duration {
 }
 
 // transient is a failure that may go away by itself: network errors, call timeouts, 408/425/429/5xx
-// (the host and the HTTP steps mark these Retryable), MCP transport errors, and LLM 429/529.
+// (the host and the HTTP steps mark these Retryable), MCP transport errors, and LLM 408/429/5xx.
 func transient(err error) bool {
 	var ee *errs.Error
 	if !errors.As(err, &ee) {
 		return false
 	}
 	return ee.Retryable || ee.Code == "timeout" || ee.Code == "mcp_transport" ||
-		(ee.Code == "llm_error" && (ee.Status == 429 || ee.Status == 529))
+		(ee.Code == "llm_error" && (ee.Status == 408 || ee.Status == 429 || ee.Status >= 500))
 }
 
 // opt finds the option of s called name.
@@ -137,36 +137,42 @@ func (f *frame) duration(s *ast.Step) (time.Duration, *errs.Error) {
 	return d, err
 }
 
-// policy is the retry option of s; without one nothing is repeated. A bad value is reported by attempt.
-func (f *frame) policy(s *ast.Step) retryPolicy {
-	p := retryPolicy{Sleep: f.rt.retrySleep, Jitter: f.rt.retryJitter, Log: f.rt.logLine}
-	if o, ok := f.opt(s, "retry"); ok {
-		n, err := f.count(o)
-		if err == nil {
-			p.Max, p.Safe = n, o.Safe
+// sending is one step's retry and timeout, read once: an option argument may have effects.
+type sending struct {
+	policy retryPolicy
+	limit  time.Duration // for each try; 0: only the action's own limit
+}
+
+// sending reads the options of s. limit is what applies without a timeout(), as an api block's does.
+func (f *frame) sending(s *ast.Step, limit time.Duration) (sending, *errs.Error) {
+	o := sending{policy: retryPolicy{Sleep: f.rt.retrySleep, Jitter: f.rt.retryJitter, Log: f.rt.logLine}, limit: limit}
+	if r, ok := f.opt(s, "retry"); ok {
+		n, err := f.count(r)
+		if err != nil {
+			return o, err
 		}
+		o.policy.Max, o.policy.Safe = n, r.Safe
 	}
-	return p
+	d, err := f.duration(s)
+	if d > 0 {
+		o.limit = d
+	}
+	return o, err
 }
 
 // attempt runs one outgoing call: the step's timeout covers each try, then retry applies.
 func (f *frame) attempt(s *ast.Step, kind callKind, do func(ctx context.Context, n int) error) *errs.Error {
-	return f.try(s, 0, kind, do)
+	o, err := f.sending(s, 0)
+	if err != nil {
+		return err
+	}
+	return f.send(s, o, kind, do)
 }
 
-// try is attempt with a time limit for steps that have no timeout of their own (an api block's).
-func (f *frame) try(s *ast.Step, limit time.Duration, kind callKind, do func(ctx context.Context, n int) error) *errs.Error {
-	if o, ok := f.opt(s, "retry"); ok {
-		if _, err := f.count(o); err != nil {
-			return err
-		}
-	}
-	if d, err := f.duration(s); err != nil {
-		return err
-	} else if d > 0 {
-		limit = d
-	}
-	err := withRetry(f.ctx, f.policy(s), kind, func(n int) error {
+// send is attempt with the options already read.
+func (f *frame) send(s *ast.Step, o sending, kind callKind, do func(ctx context.Context, n int) error) *errs.Error {
+	limit := o.limit
+	err := withRetry(f.ctx, o.policy, kind, func(n int) error {
 		if limit == 0 {
 			return do(f.ctx, n)
 		}
