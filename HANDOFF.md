@@ -9,7 +9,15 @@ Actum is a small programming language that AI agents write and run. Its jobs are
 - Answers: an action with no `timeout` gets the larger of 60 s and its written step timeouts; `mock WRITE "path"` needs no value; the untracked v1 examples were moved to `.superpowers/v1-examples/`. Two more questions are asked when the gRPC milestone starts.
 - **Milestones 1 and 2 done and reviewed (Tasks 1-15):** the whole CLI runs v2: check, test, run, types, serve (stdio and HTTP), Code Mode, schedules, webhooks, deploy. `internal/v1` is deleted except the lexer and old examples that the VS Code grammar test reads (Task 21 removes them).
 - **Hooks (Task 16) and A2A (Tasks 19-20) done and reviewed.** Not tried inside live Claude Code or against another vendor's agent.
-- Next: grammar and guide (21-22), gRPC (17-18, needs the user's two answers), evals and final review (23).
+- **Grammar, guide, skill, README (Tasks 21-22) done and reviewed.** Version 0.2.0. Decisions: `docs/v2-rulings.md` (complete up to Task 22; later ones are in the ledger).
+- **Eval (Task 23, first half) done:** Haiku, guide only: 4 of 5 programs pass `check` on the first try, 5 of 5 on the second. Meets the bar, but v1 had 5 of 5 on the first try, so design section 8 item 5 says: decide on the chain syntax with the user before going on. The one failure was `.as(text)`: `text` is a step name and the guide does not warn. Details: `evals/results.md`.
+- **STOPPED HERE for the user's decisions:**
+  1. Keep the chain syntax? Recommended: yes, and fix three guide gaps (step names cannot be used in `.as()`; `retry(n)` means n more tries on temporary failures; a folder in `allow` is written `"./docs"`), then run the 5 tasks again and record both runs.
+  2. gRPC: may we add `github.com/bufbuild/protocompile` to read `.proto` files, and keep field names as written there (`amount_cents`)? Recommended: yes to both.
+  3. May `.header(...)` and `.catch("code", ...)` repeat on one step? The design refuses any option twice. Recommended: yes, for those two only.
+  4. `examples/codemode_script.act` is 19 lines, over the 10% growth limit (17). `TestLineCount` pins it. Recommended: accept.
+- **Left to build:** gRPC (Tasks 17-18), whole-branch review (Task 23 Step 4), the user's own check inside Claude Code. `GRPC` passes `check` today but fails when it runs.
+- Not checked: hooks inside live Claude Code, A2A against another vendor's agent, `-race` (CI runs it, and the branch is not pushed). `dist/` still holds v1 binaries: run `bash scripts/build.sh` before a deploy.
 - Progress ledger: `.superpowers/sdd/2026-12-22-actum-v2/progress.md` (gitignored). Sonnet writes the code, Opus reviews.
 
 **v2 design APPROVED by the user 2026-12-21:**
@@ -40,7 +48,7 @@ Facts:
 
 1. Read these, in order:
    - `README.md`: what Actum is, install, commands.
-   - `internal/guide/guide.md`: the whole language in 1,498 words; the source of truth for syntax.
+   - `internal/guide/guide.md`: the whole v2 language in under 1,500 words; the source of truth for syntax.
    - `skills/actum/SKILL.md`: the workflow for writing Actum programs, and the mistakes agents make most.
 2. Build and test:
    ```sh
@@ -59,20 +67,25 @@ Facts:
 
 | Path | What |
 |---|---|
-| `cmd/actum/` | CLI: check, run, serve, test, types, guide, deploy, version |
+| `cmd/actum/` | CLI: check, run, serve, test, types, hook, hooks print, guide, deploy, version |
+| `internal/steps` | The one table of every step and option; parser, checker, evaluator and grammar tests read it |
 | `internal/lexer`, `parser`, `ast` | Front end |
+| `internal/program` | Loading, `use`, inferred permissions, time limits |
 | `internal/types`, `check` | Types and the checker (secrets, permissions, retries) |
-| `internal/interp`, `value` | Interpreter, values, retries, secret scrubbing |
+| `internal/interp`, `value` | Chain evaluator, values, retries, secret scrubbing |
 | `internal/host`, `perms` | Outside world (http, run, fs, store, llm, mcp) and `allow` checks |
 | `internal/testrun` | `test` blocks and mocks |
 | `internal/mcpserve`, `serve` | MCP server (stdio and HTTP), Code Mode, webhooks, schedules |
+| `internal/hook`, `a2a` | Claude Code hook JSON; A2A client and card (the A2A server is in `internal/serve/a2a.go`) |
 | `internal/deploy` | Dockerfile and Railway setup |
-| `internal/guide` | `guide.md` (agent guide) and `full.md` (a copy of spec §5) |
-| `examples/` | 7 checked and tested programs |
+| `internal/guide` | `guide.md` (agent guide) and `full.md` (a copy of v2 design §5) |
+| `examples/` | 12 checked and tested programs; the 5 eval solutions are in `evals/expected/` |
 | `editors/vscode/` | VS Code syntax highlighting & language configuration extension for `.act` files, with Go grammar tests |
 | `evals/` | Agent-writability test: tasks, the 5 programs, results |
 | `acceptance_test.go` | End-to-end tests that drive the built binary |
-| `docs/superpowers/specs/2026-12-19-actum-language-design.md` | The approved spec, the binding authority |
+| `docs/superpowers/specs/2026-12-21-actum-v2-design.md` | The approved v2 design, the binding authority (v1's is next to it) |
+| `docs/superpowers/plans/2026-12-22-actum-v2.md` | The 23-task v2 build plan |
+| `docs/v2-rulings.md` | Every decision made during the v2 build |
 | `docs/superpowers/plans/2026-12-19-actum-v1.md` | The 16-task build plan (done) |
 | `docs/v1-rulings.md` | Every decision made during the build, and every postponed small finding |
 
@@ -90,21 +103,22 @@ Facts:
 
 ## Language rules that are easy to break
 
-These are all enforced by the code and covered by tests:
-- Secrets go only to `auth:`, a `headers:` value, `env:` of `run`, `basic()`, or a `fn` param typed `secret`. Never into a query, a log, an error, a result, a collection, `any`, an LLM prompt, or a lambda capture.
-- `retry N` means N+1 attempts. Without `safe`, only GET, HEAD and LLM calls retry. With `safe`, HTTP writes share one `Idempotency-Key`. A backoff that would cross the action deadline returns the last error instead.
-- Constants are deep-frozen. Copy them with `.merge({})` or `.slice(0)` (both shallow), or `json.parse(json.stringify(x))` (deep).
-- Actions take data, not functions.
-- A Code Mode script sees only actions and built-ins: no fns, no constants, no secrets, no `env()`. It runs with no permissions, a 30 s timeout, at most 1 MB of source and a 1 MB result.
+All enforced by the code and covered by tests:
+- Secrets go only to `auth()`, `basic()`, a `header()` value, `env({...})` and the `auth` of an `api` or `mcp` block. Nowhere else.
+- `retry(n)` means n more tries, for GET, HEAD, OPTIONS and LLM only. Everything else needs `retry(n, safe)`; HTTP writes then share one `Idempotency-Key`. `ASK` never retries.
+- An option may appear once per step. `.as()` cannot take the name of a step, option, action or api.
+- Conditions must be bool.
+- `KV(k)` locks the key only when a `SAVE` of it can follow in the same action or its callees. A wait ends after 5 s.
+- A Code Mode script sees only actions and lowercase steps: no effects, scripts, hooks, secrets or settings. 30 s, 1 MB of source, 1 MB result.
+- Hooks can only tighten. A failing `before_tool` hook exits 2 (blocks) unless `fail = open`; a `stop` hook never exits 2.
+- Permissions are inferred from literals; the final host is checked before every request and redirect.
 - `serve --http :8080` binds 127.0.0.1. A non-local host needs `ACTUM_TOKEN`.
-- Webhooks ignore body fields that are not params. Bodies over 10 MB get 413.
-- `deploy` needs `actum-linux` (from `bash scripts/build.sh`) next to the `.act` file. Without it, deploy stops with `missing_binary`.
-- JSON output is capped at 10 MB (`too_large`).
-- Paths in Actum code use `/`. `<` and `>` do not continue a line. `try` is a statement.
+- One action call handles at most 1,000,000 items. JSON output is capped at 10 MB.
+- If a test run stalls, check whether the PC slept before suspecting the code.
 
 ## What is left (pick with the user)
 
-0. **v2 (current focus):** build the approved plan, from the first task the ledger does not list as complete.
+0. **v2 (current focus):** the four decisions above, then gRPC, then the whole-branch review.
 1. **v1.1 cleanup:** triage the postponed small findings in `docs/v1-rulings.md` (section "Deferred minor findings") and isolate `ANTHROPIC_API_KEY` in `internal/interp/llm_mcp_test.go` (3 tests fail locally when `ANTHROPIC_API_KEY` is set in the process environment).
 2. **In-Claude-Code check** (the user runs it): `claude mcp add actum-notes -- <abs>/dist/actum.exe serve <abs>/examples/notes.act`. A stdio stand-in already passed.
 3. **Skill:** `skills/actum/SKILL.md` is not installed anywhere. It was tested by 2 agents but not compared against agents without it.
@@ -119,4 +133,4 @@ These are all enforced by the code and covered by tests:
 
 Prompt:
 
-"Build Actum v2. Read HANDOFF.md, then `docs/superpowers/plans/2026-12-22-actum-v2.md` and the design doc it names. Use superpowers:executing-plans and superpowers:test-driven-development. Start at the first unchecked task, work on branch `v2-build`, tick the steps as you go, and stop at the next stop point with HANDOFF.md updated."
+"Finish Actum v2 on branch `v2-build`. Read HANDOFF.md, the plan `docs/superpowers/plans/2026-12-22-actum-v2.md`, and the ledger `.superpowers/sdd/2026-12-22-actum-v2/progress.md`. My decisions: 1 = ..., 2 = ..., 3 = ..., 4 = ... . Then do Tasks 17-18 (gRPC), repeat the eval after any guide change, run the whole-branch review of Task 23, and stop with HANDOFF.md updated. Do not push or merge."
