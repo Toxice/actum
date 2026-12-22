@@ -209,7 +209,7 @@ func TestWebhookBodyTooLarge(t *testing.T) {
 	big := `{"msg":"` + strings.Repeat("a", maxBody+1) + `"}`
 	req := httptest.NewRequest("POST", "/hooks/echo", strings.NewReader(big))
 	req.Header.Set("Authorization", "Bearer hook-secret")
-	hooks(rt, rt.Prog.Webhooks).ServeHTTP(rec, req)
+	hooks(newCalls(rt), rt.Prog.Webhooks).ServeHTTP(rec, req)
 	if rec.Code != 413 || !strings.Contains(rec.Body.String(), `"too_large"`) || !strings.Contains(rec.Body.String(), `"fix"`) {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}

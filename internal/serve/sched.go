@@ -28,6 +28,7 @@ type scheduler struct {
 	eval    func(context.Context, *ast.Schedule) (any, *errs.Error)
 	cron    *cron.Cron
 	mu      sync.Mutex // guards runs.jsonl and the log
+	calls   *calls     // the running webhook and A2A calls
 }
 
 func newScheduler(rt *interp.Runtime, dataDir string) *scheduler {

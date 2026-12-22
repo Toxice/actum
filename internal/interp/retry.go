@@ -216,3 +216,6 @@ func (rt *Runtime) logLine(s string) {
 	defer rt.logMu.Unlock()
 	fmt.Fprintln(rt.Log, s)
 }
+
+// LogLine writes one line, its secrets hidden, to Log.
+func (rt *Runtime) LogLine(s string) { rt.logLine(rt.scrubText(s)) }
