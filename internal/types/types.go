@@ -26,6 +26,7 @@ var (
 	Any      Type = &basic{"any"}
 	Duration Type = &basic{"duration"}
 	Secret   Type = &basic{"secret"}
+	Never    Type = &basic{"never"} // what FAIL gives; it cannot be written in source
 )
 
 var builtin = map[string]Type{"str": Str, "int": Int, "float": Float, "bool": Bool, "null": Null, "any": Any, "duration": Duration, "secret": Secret}
@@ -44,6 +45,69 @@ type Field struct {
 
 type Record struct{ Fields []Field }
 
+// Union is a value that is one of several types, as when() gives. Build it with NewUnion.
+type Union struct{ Alts []Type }
+
+func (t *Union) String() string {
+	s := make([]string, len(t.Alts))
+	for i, a := range t.Alts {
+		s[i] = a.String()
+	}
+	return strings.Join(s, " | ")
+}
+
+// NewUnion joins types: nested unions are flattened, Never and repeats are dropped, null makes the rest
+// optional, and any wins.
+func NewUnion(ts ...Type) Type {
+	var alts []Type
+	seen := map[string]bool{}
+	null, any_ := false, false
+	var add func(t Type)
+	add = func(t Type) {
+		switch x := t.(type) {
+		case *Union:
+			for _, a := range x.Alts {
+				add(a)
+			}
+			return
+		case *Optional:
+			null = true
+			add(x.Inner)
+			return
+		}
+		switch {
+		case t == Never:
+		case t == Null:
+			null = true
+		case t == Any:
+			any_ = true
+		case !seen[t.String()]:
+			seen[t.String()] = true
+			alts = append(alts, t)
+		}
+	}
+	for _, t := range ts {
+		add(t)
+	}
+	var out Type
+	switch {
+	case any_:
+		return Any
+	case len(alts) == 0 && null:
+		return Null
+	case len(alts) == 0:
+		return Never
+	case len(alts) == 1:
+		out = alts[0]
+	default:
+		out = &Union{Alts: alts}
+	}
+	if null {
+		return &Optional{Inner: out}
+	}
+	return out
+}
+
 // Func is the type of a fn or lambda. It cannot be written in source.
 type Func struct {
 	Params []Type
@@ -53,7 +117,8 @@ type Func struct {
 func (t *List) String() string { return "list<" + t.Elem.String() + ">" }
 func (t *Map) String() string  { return "map<" + t.Elem.String() + ">" }
 func (t *Optional) String() string {
-	if _, ok := t.Inner.(*Enum); ok {
+	switch t.Inner.(type) {
+	case *Enum, *Union:
 		return "(" + t.Inner.String() + ")?"
 	}
 	return t.Inner.String() + "?"
