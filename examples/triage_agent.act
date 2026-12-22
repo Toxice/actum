@@ -1,0 +1,30 @@
+server "triage_agent" {
+  description = "Sorts support messages into a queue and an urgency"
+  a2a {
+    action   = triage
+    version  = "1.0.0"
+    examples = ["My card was charged twice", "How do I export my data?"]
+  }
+}
+
+type Triage = {queue: "billing" | "account" | "other", urgent: bool}
+
+action "triage" {
+  description = "Decide which support queue a message belongs to and whether it is urgent."
+  input { message: str "The customer's message, as written" }
+  output = Triage
+  do {
+    LLM("Classify this support message: {input.message}")
+      .system("Queues: billing, account, other. Urgent means money was lost or the account is locked.")
+  }
+}
+
+test "triage returns the model's classification" {
+  mock LLM = {queue: "billing", urgent: true}
+  expect triage(message: "Charged twice!").get("queue") == "billing"
+}
+
+test "a reply of the wrong shape is an llm_error" {
+  mock LLM = {queue: "sales"}
+  expect triage(message: "Hi") fails "llm_error"
+}

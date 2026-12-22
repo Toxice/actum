@@ -1,4 +1,4 @@
-// Package serve runs an Actum program over HTTP: MCP at /mcp, webhooks, /healthz and the scheduler (design 5.6).
+// Package serve runs an Actum program over HTTP: MCP at /mcp, A2A at /a2a, webhooks, /healthz and the scheduler (design 5.6).
 package serve
 
 import (
@@ -64,6 +64,10 @@ func build(ctx context.Context, rt *interp.Runtime, addr, dataDir string) (http.
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", requireToken(rt, token, mcpserve.HTTPHandler(mcpserve.Build(rt))))
 	mux.Handle("/hooks/", hooks(rt, rt.Prog.Webhooks))
+	if s := rt.Prog.Server; s != nil && s.A2A != nil && rt.Prog.Actions[s.A2A.Action] != nil {
+		mux.Handle("GET /.well-known/agent-card.json", agentCard(rt, token != ""))
+		mux.Handle("/a2a", requireToken(rt, token, a2aEndpoint(rt)))
+	}
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"ok":true}`)
