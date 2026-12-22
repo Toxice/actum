@@ -43,6 +43,7 @@ type Runtime struct {
 	settingErr map[string]*errs.Error
 	perms      map[string]perms.Set
 	limits     map[string]time.Duration
+	locks      map[*ast.Step]bool // the KV steps that take a lock
 
 	retrySleep  func(time.Duration) // tests replace these two; nil means real sleeping and math/rand
 	retryJitter func() float64
@@ -55,9 +56,10 @@ type Runtime struct {
 // New builds a runtime. Secrets and settings are read from the host's environment (then .env) now.
 func New(p *program.Program, h host.Host) *Runtime {
 	rt := &Runtime{Prog: p, Host: h, Secrets: map[string]string{}, Log: os.Stderr,
-		perms: map[string]perms.Set{}, limits: map[string]time.Duration{}}
+		perms: map[string]perms.Set{}, limits: map[string]time.Duration{}, locks: map[*ast.Step]bool{}}
 	for name, a := range p.Actions {
 		rt.perms[name], rt.limits[name] = p.Permissions(a), p.Limit(a)
+		maps.Copy(rt.locks, p.Locks(a))
 	}
 	rt.LoadSecrets()
 	rt.loadSettings()
@@ -186,10 +188,11 @@ type frame struct {
 	codemode bool
 	calls    []string // actions on the call stack
 	live     *atomic.Int32
+	holds    *holds // key locks of this action call or map item
 }
 
 func (rt *Runtime) newFrame(ctx context.Context) *frame {
-	return &frame{rt: rt, ctx: ctx, loops: new(int64), live: new(atomic.Int32)}
+	return &frame{rt: rt, ctx: ctx, loops: new(int64), live: new(atomic.Int32), holds: &holds{}}
 }
 
 // run is the boundary of every entry point: a panic becomes an error, and errors are scrubbed.
@@ -211,7 +214,11 @@ func (rt *Runtime) Call(ctx context.Context, name string, args *value.Object) (a
 
 // Eval evaluates one expression outside any action: test lines and mock values.
 func (rt *Runtime) Eval(ctx context.Context, x ast.Expr) (any, *errs.Error) {
-	return rt.run(func() (any, *errs.Error) { return rt.newFrame(ctx).eval(x) })
+	return rt.run(func() (any, *errs.Error) {
+		f := rt.newFrame(ctx)
+		defer f.holds.release()
+		return f.eval(x)
+	})
 }
 
 // RunCodeMode runs a model-written chain: it sees the actions and the pure steps, nothing else.
@@ -219,6 +226,7 @@ func (rt *Runtime) RunCodeMode(ctx context.Context, c *ast.Chain) (any, *errs.Er
 	return rt.run(func() (any, *errs.Error) {
 		f := rt.newFrame(ctx)
 		f.codemode, f.it, f.input = true, value.NewObject(), value.NewObject()
+		defer f.holds.release()
 		return f.eval(c)
 	})
 }

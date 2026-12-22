@@ -494,13 +494,20 @@ func (f *frame) mapStep(s *ast.Step, xs []any) (any, *errs.Error) {
 	if err := f.charge(len(xs)); err != nil {
 		return nil, err
 	}
+	// each item is its own scope: a key it takes is free again when it ends
+	each := func(v any) (any, *errs.Error) {
+		g := *f
+		g.holds = &holds{parent: f.holds}
+		defer g.holds.release()
+		return g.item(x, v)
+	}
 	out := make([]any, len(xs))
 	if !f.hasEffect(x) || f.ordered() {
 		for i, v := range xs {
 			if err := f.check(); err != nil {
 				return nil, err
 			}
-			if out[i], err = f.item(x, v); err != nil {
+			if out[i], err = each(v); err != nil {
 				return nil, err
 			}
 		}
@@ -520,7 +527,7 @@ func (f *frame) mapStep(s *ast.Step, xs []any) (any, *errs.Error) {
 		}
 		one := func() {
 			defer func() { <-sem }()
-			out[i], fails[i] = guard(func() (any, *errs.Error) { return f.item(x, v) })
+			out[i], fails[i] = guard(func() (any, *errs.Error) { return each(v) })
 			if fails[i] != nil {
 				failed.Store(true)
 			}

@@ -1,0 +1,51 @@
+server "price_watch" { description = "Price watcher" }
+
+setting WATCH_SKU
+
+type Entry = {at: str, price: float}
+
+action "check_price" {
+  description = "Fetch the watched product's price and append it to the price history."
+  output = Entry
+  timeout = 20s
+  do {
+    GET("https://shop.example.net/api/products/{WATCH_SKU}").retry(2)
+      .then({at: NOW(), price: _.price}).as(entry)
+      .tap(KV("prices", []).append(entry).last(48).SAVE("prices"))
+  }
+}
+
+action "price_history" {
+  description = "Return the most recent stored prices, newest first."
+  input { limit: int = 10 "How many entries to return" }
+  output = list<Entry>
+  do { KV("prices", []).reverse().take(input.limit) }
+}
+
+action "lowest_price" {
+  description = "Return the lowest stored price, or null when no price is stored yet."
+  output = float?
+  do { KV("prices", []).sort_by(_.price).first().get("price") }
+}
+
+schedule "watch" { every = 30m, action = check_price }
+
+test "check_price stores the price with its time" {
+  mock setting WATCH_SKU = "sku-1"
+  mock NOW = "2026-01-01T09:00:00Z"
+  mock GET "shop.example.net/api/products/*" = {price: 19.5}
+  call check_price()
+  expect price_history() == [{at: "2026-01-01T09:00:00Z", price: 19.5}]
+}
+
+test "history keeps only the last 48 prices" {
+  mock setting WATCH_SKU = "sku-1"
+  mock NOW = "2026-01-01T09:00:00Z"
+  mock GET "shop.example.net/api/products/*" = {price: 20}
+  call range(50).map(check_price())
+  expect price_history(limit: 100).len() == 48
+}
+
+test "lowest_price is null when nothing is stored" {
+  expect lowest_price() == null
+}

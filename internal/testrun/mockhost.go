@@ -37,7 +37,9 @@ type MockHost struct {
 	next  int
 }
 
-func newMockHost() *MockHost { return &MockHost{store: &memStore{m: map[string]json.RawMessage{}}} }
+func newMockHost() *MockHost {
+	return &MockHost{store: &memStore{m: map[string]json.RawMessage{}, fail: map[string]*errs.Error{}}}
+}
 
 // find records the call and returns the first mock of the target whose pattern matches.
 func (h *MockHost) find(target, name string) (mock, bool) {
@@ -152,11 +154,18 @@ func (h *MockHost) Getenv(string) (string, bool) { return "", false }
 
 // memStore is the per-test store. Values are kept as JSON so a stored record is never shared with the code.
 type memStore struct {
-	mu sync.Mutex
-	m  map[string]json.RawMessage
+	host.KeyLocks // the same locking as the file store, inside one process
+
+	mu   sync.Mutex
+	m    map[string]json.RawMessage
+	fail map[string]*errs.Error // mock KV "key" fails "code"
 }
 
 func (s *memStore) get(k string) (any, bool, error) {
+	if e := s.fail[k]; e != nil {
+		c := *e
+		return nil, false, &c
+	}
 	raw, ok := s.m[k]
 	if !ok {
 		return nil, false, nil

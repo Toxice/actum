@@ -44,6 +44,9 @@ type Store interface {
 	Delete(k string) error
 	Keys(prefix string) ([]string, error)
 	Update(k string, f func(old any, ok bool) (any, error)) error
+	// Lock holds k against every other Lock of it, in this process and in others, until unlock is called
+	// (design 5.9). It does not stop Get or Set. It gives up after 5 s or when ctx ends.
+	Lock(ctx context.Context, k string) (unlock func(), err error)
 }
 
 // Host methods return *errs.Error for failures the language knows (too_large, http_error, run_failed),

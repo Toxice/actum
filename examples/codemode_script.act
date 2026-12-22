@@ -1,0 +1,19 @@
+use "./notes.act"
+use "./daily_digest.act"
+
+script "record_previews" {
+  output = list<int>
+  do {
+    ["alpha", "beta", "gamma"]
+      .map(preview_note(title: _, body: "from a script"))
+      .map(record_day(note: _.line).get("count")).limit(1)
+      .as(counts)
+      .tap(LOG("recorded {counts.len()} entries"))
+  }
+}
+
+test "preview_note and record_day work through map" {
+  mock NOW = "2026-01-01T09:00:00Z"
+  expect record_previews() == [1, 2, 3]
+  expect read_digest().get("1.note") == "beta: from a script"
+}

@@ -160,6 +160,7 @@ func (c *checker) action(a *ast.Action) {
 	}
 	c.in, c.input = a.Kind, c.inputType(a)
 	got := c.expr(a.Body, env{sc: newScope(nil), it: c.input})
+	c.locks(a)
 	if a.Output != nil {
 		c.expect(last(a.Body), got, c.typeOf(a.Output), "the result of "+a.Name)
 	}

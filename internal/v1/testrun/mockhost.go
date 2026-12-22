@@ -233,6 +233,8 @@ func (h *MockHost) Getenv(name string) (string, bool) {
 
 // memStore is the per-test store. Values are kept as JSON so a stored record is never shared with the code.
 type memStore struct {
+	host.KeyLocks // unused by v1, which has no key locks
+
 	mu sync.Mutex
 	m  map[string]json.RawMessage
 }
