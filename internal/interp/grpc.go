@@ -27,11 +27,19 @@ func (f *frame) plaintext(host string) *errs.Error {
 	if ip := net.ParseIP(host); host == "localhost" || ip != nil && ip.IsLoopback() {
 		return nil
 	}
-	if f.allowNames(host) {
+	if f.testing || f.allowNames(host) {
 		return nil
 	}
 	return errs.New("permission_denied", "grpc:// sends everything in plain text, and "+host+" is another machine",
-		`use grpcs://, or if plain text is meant add: allow { net = ["`+host+`"] }`)
+		f.plaintextFix(host))
+}
+
+// plaintextFix says how to reach host: a hook takes no allow, so only TLS is left to it.
+func (f *frame) plaintextFix(host string) string {
+	if f.act != nil && f.act.Kind == "hook" {
+		return "use grpcs://"
+	}
+	return `use grpcs://, or if plain text is meant add: allow { net = ["` + host + `"] }`
 }
 
 // grpcStep calls one gRPC method (design 5.11).

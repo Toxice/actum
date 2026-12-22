@@ -46,9 +46,9 @@ func (f *frame) secretValue(x ast.Expr) (any, *errs.Error) {
 	if !ok || len(r.Path) > 0 || !f.rt.Prog.Secrets[r.Name] {
 		return f.eval(x)
 	}
-	v, ok := f.rt.Secrets[r.Name]
-	if !ok {
-		return nil, place(errs.New("missing_secret", "the secret "+r.Name+" is not set", "set "+r.Name+" in the environment or in .env next to "+f.rt.entryName()), r.Pos)
+	v, err := f.rt.secret(r.Name)
+	if err != nil {
+		return nil, place(err, r.Pos)
 	}
 	return value.NewSecret(r.Name, v), nil
 }
@@ -264,14 +264,14 @@ func (f *frame) body(x ast.Expr, headers map[string]string) ([]byte, *errs.Error
 
 // allowed refuses a host the action has no permission for; it is asked before every request and redirect.
 func (f *frame) allowed(u *url.URL) *errs.Error {
-	if f.perms.Host(u.Hostname()) {
+	if f.testing || f.perms.Host(u.Hostname()) {
 		return nil
 	}
 	who := "this script"
 	if f.act != nil {
 		who = f.act.Kind + " " + f.act.Name
 	}
-	return errs.New("permission_denied", who+" may not call "+u.Hostname(), `add: allow { net = ["`+u.Hostname()+`"] }`)
+	return errs.New("permission_denied", who+" may not call "+u.Hostname(), f.allowFix(`add: allow { net = ["`+u.Hostname()+`"] }`))
 }
 
 func httpStep(f *frame, s *ast.Step) (any, *errs.Error) {
@@ -386,6 +386,14 @@ func origin(u *url.URL) string {
 		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
 	}
 	return u.Scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
+}
+
+// allowFix is fix, unless the block is a hook, which takes no allow.
+func (f *frame) allowFix(fix string) string {
+	if f.act != nil && f.act.Kind == "hook" {
+		return "a hook takes no allow block: write the target as text in the code, or move the call into a script with its own allow and call that script"
+	}
+	return fix
 }
 
 // short is s for a message: secrets are hidden before the cut, which could otherwise split one.

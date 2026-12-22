@@ -89,7 +89,7 @@ func runStep(f *frame, s *ast.Step) (any, *errs.Error) {
 	}
 	name := filepath.Base(strings.ReplaceAll(cmd, `\`, "/"))
 	byPath := strings.ContainsAny(cmd, `/\`)
-	if !f.perms.Cmd(cmd) {
+	if !f.testing && !f.perms.Cmd(cmd) {
 		if byPath { // a program given by path needs that path in the allow
 			name = filepath.ToSlash(cmd)
 		} else {
@@ -212,7 +212,7 @@ func (f *frame) denied(what, key, val string) *errs.Error {
 	if f.act != nil {
 		who = f.act.Kind + " " + f.act.Name
 	}
-	return errs.New("permission_denied", who+" may not "+what, "add: allow { "+key+" = ["+strconv.Quote(val)+"] }")
+	return errs.New("permission_denied", who+" may not "+what, f.allowFix("add: allow { "+key+" = ["+strconv.Quote(val)+"] }"))
 }
 
 // pathArg is the path of READ or WRITE. Where text comes before a {...}, that value may not be an absolute
@@ -268,10 +268,13 @@ func (f *frame) file(s *ast.Step, write bool) (string, *errs.Error) {
 	if write {
 		verb, key, can = "write", "write", f.perms.CanWrite
 	}
+	if f.testing {
+		return abs, nil
+	}
 	if can(p) {
 		if !literal(s.Args[0].Value) && f.protected(abs) && !f.named(abs, write) {
 			return "", errs.New("permission_denied", "a path built at run time may not "+verb+" "+f.short(filepath.ToSlash(p), 200)+": .env, the data folder and the program's files are protected",
-				"write the path as a literal in the code, or name that exact file in allow { "+key+" = [...] }")
+				f.allowFix("write the path as a literal in the code, or name that exact file in allow { "+key+" = [...] }"))
 		}
 		return abs, nil
 	}

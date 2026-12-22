@@ -87,7 +87,7 @@ func run(ctx context.Context, rt *interp.Runtime, h *MockHost, t *ast.Test) *err
 		var err *errs.Error
 		switch l.Kind {
 		case "call":
-			_, err = rt.Eval(ctx, l.X)
+			_, err = rt.TestLine(ctx, l.X)
 		case "expect":
 			err = expect(ctx, rt, l)
 		}
@@ -105,7 +105,7 @@ func expect(ctx context.Context, rt *interp.Runtime, l ast.TestLine) *errs.Error
 		return errs.At(l.Pos, "expect_failed", msg, fix)
 	}
 	if l.FailCode != "" {
-		v, err := rt.Eval(ctx, l.X)
+		v, err := rt.TestLine(ctx, l.X)
 		switch {
 		case err == nil:
 			return failed(l.Src+": want the error "+strconv.Quote(l.FailCode)+", got no error: "+show(v), "make the call fail, or expect its result")
@@ -116,7 +116,7 @@ func expect(ctx context.Context, rt *interp.Runtime, l ast.TestLine) *errs.Error
 	}
 	b, ok := l.X.(*ast.Binary)
 	if !ok || !slices.Contains([]string{"==", "!=", "<", "<=", ">", ">="}, b.Op) {
-		v, err := rt.Eval(ctx, l.X)
+		v, err := rt.TestLine(ctx, l.X)
 		if err != nil {
 			return err
 		}
@@ -129,11 +129,11 @@ func expect(ctx context.Context, rt *interp.Runtime, l ast.TestLine) *errs.Error
 		return errs.At(l.Pos, "type_error", "expect needs a condition, got "+show(v), "compare the value, as in expect x == 1")
 	}
 	// the two sides are evaluated here, once, so the message can show both
-	left, err := rt.Eval(ctx, b.L)
+	left, err := rt.TestLine(ctx, b.L)
 	if err != nil {
 		return err
 	}
-	right, err := rt.Eval(ctx, b.R)
+	right, err := rt.TestLine(ctx, b.R)
 	if err != nil {
 		return err
 	}
@@ -161,7 +161,7 @@ func applyMock(ctx context.Context, rt *interp.Runtime, h *MockHost, l ast.TestL
 	var v any
 	if l.HasValue {
 		var err *errs.Error
-		if v, err = rt.Eval(ctx, l.X); err != nil { // once per test: every call gets the same value
+		if v, err = rt.TestLine(ctx, l.X); err != nil { // once per test: every call gets the same value
 			return err
 		}
 	}
@@ -172,8 +172,21 @@ func applyMock(ctx context.Context, rt *interp.Runtime, h *MockHost, l ast.TestL
 		}
 		return s, nil
 	}
+	var fails *errs.Error
+	if l.FailCode != "" {
+		what := l.Target
+		if what == "secret" || what == "setting" {
+			what += " " + l.Pattern
+		}
+		fails = errs.New(l.FailCode, "the mock of "+what+" failed", "this failure comes from a mock in the test; change or remove the mock to see the real path")
+		fails.Retryable = l.FailCode == "timeout"
+	}
 	switch l.Target {
 	case "secret":
+		if fails != nil {
+			rt.FailSecret(l.Pattern, fails)
+			return nil
+		}
 		s, err := text()
 		if err != nil {
 			return err
@@ -181,16 +194,21 @@ func applyMock(ctx context.Context, rt *interp.Runtime, h *MockHost, l ast.TestL
 		rt.Secrets[l.Pattern] = s
 		return nil
 	case "setting":
-		if err := rt.SetSetting(l.Pattern, v); err != nil {
+		var err *errs.Error
+		if fails != nil {
+			err = rt.FailSetting(l.Pattern, fails)
+		} else {
+			err = rt.SetSetting(l.Pattern, v)
+		}
+		if err != nil {
 			err.Where = l.Pos.String()
 			return err
 		}
 		return nil
 	}
 	m := mock{target: l.Target, pattern: l.Pattern, val: v}
-	if l.FailCode != "" {
-		m.fail = errs.New(l.FailCode, "the mock of "+l.Target+" failed", "this failure comes from a mock in the test; change or remove the mock to see the real path")
-		m.fail.Retryable = l.FailCode == "timeout"
+	if fails != nil {
+		m.fail = fails
 	} else if l.Target == "NOW" {
 		s, err := text()
 		if err != nil {

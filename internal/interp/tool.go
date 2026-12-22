@@ -36,7 +36,7 @@ func (f *frame) callTool(s *ast.Step, target string, args any) (any, *errs.Error
 	if d == nil {
 		return nil, errs.New("unknown_name", "there is no mcp server "+strconv.Quote(f.short(server, 80)), `declare it: mcp "name" { stdio = "command" }`)
 	}
-	if !slices.Contains(f.perms.MCP, server) {
+	if !f.testing && !slices.Contains(f.perms.MCP, server) {
 		return nil, f.denied("call the mcp server "+server, "mcp", server)
 	}
 	if _, ok := args.(*value.Object); args != nil && !ok {
@@ -49,9 +49,9 @@ func (f *frame) callTool(s *ast.Step, target string, args any) (any, *errs.Error
 	// the Host interface only carries the server's name, so its address and token go in the context
 	srv := host.MCPServer{Kind: d.Kind, Target: d.Target, Hide: f.rt.Prog.SecretEnv()}
 	if d.Auth != "" {
-		tok, ok := f.rt.Secrets[d.Auth]
-		if !ok {
-			return nil, errs.New("missing_secret", "the secret "+d.Auth+" is not set", "set "+d.Auth+" in the environment or in .env next to "+f.rt.entryName())
+		tok, err := f.rt.secret(d.Auth)
+		if err != nil {
+			return nil, err
 		}
 		srv.Token = tok
 	}

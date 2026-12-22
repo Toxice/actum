@@ -58,7 +58,7 @@ test "saved books are counted" {
 
 - An action needs `description`, `output` (`output = Type` or `output { name: type "desc" }`), one `do` block, and a description on every input. A default makes an input optional. Optional: `timeout = 20s` (default 60s, or longer step timeouts summed), `allow { }`.
 - `script "name" { do { } }` is a chain that is not a tool.
-- Names: actions and scripts `snake_case`, types `PascalCase`, secrets and settings `UPPER_CASE`.
+- Names: actions, scripts and `FAIL` codes `snake_case`, types `PascalCase`, secrets and settings `UPPER_CASE`.
 - Calls to actions and scripts name every argument: `save_book(id: "a")`.
 - `use "./other.act"` imports another file's declarations (not its tests).
 
@@ -66,7 +66,7 @@ test "saved books are counted" {
 
 A `do` body is one chain, `head.step().step()`. `_` is the value flowing along (first `input`); the last is the output.
 
-- A chain starts with a step, a name, a literal or `( )`. Operators (`+ - * / % == != < <= > >= and or not`) go inside `( )` or step arguments: `then(_ + 1)`.
+- A chain starts with a step, name, literal or `( )`; no step follows `( )`, use `then`. Operators (`+ - * / % == != < <= > >= and or not`) go inside `( )` or step arguments: `then(_ + 1)`.
 - A dot with `(...)` is the next step. A dot without is a field path, only on `_`, `input` or a name. After a step use `.get("a.b")`.
 - Name a value to reach it later: `.as(book)`, then `book.title`. Names of steps and options (`text`, `first`, `query`, `model`) are taken.
 - Arguments are explicit: `.then(save_book(id: _))`. Inside them `_` is the current value; in `map filter find any all sort_by`, the item.
@@ -105,8 +105,8 @@ or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s
 
 - HTTP sends a record or list as JSON, parses JSON answers, and raises `http_error` on non-2xx. `raw()` returns `{status, headers, body}` and does not raise.
 - `retry(n)` adds n tries, for temporary failures only. Plain, it is only for `GET HEAD OPTIONS LLM`. Anything that writes, action calls included, needs `retry(n, safe)`; HTTP writes then send one `Idempotency-Key`.
-- `catch` runs after retries and follows HTTP, `TOOL RUN LLM ASK READ WRITE`, an action call, `then` or `map`; in it `_` is `{code, message, fix, where, retryable}`.
-- `RUN` returns stdout as text; a failing program raises `run_failed`.
+- `catch` runs after retries and follows HTTP, `GRPC TOOL RUN LLM ASK READ WRITE`, an action call, `then` or `map`; in it `_` is `{code, message, fix, where, retryable}`.
+- `RUN` returns stdout text; failure raises `run_failed`.
 - `KV(k)...SAVE(k)` in one chain is atomic. Fetch first, then `KV`. A read in a called action or `map` item loses its lock too early (`lock_released_early`).
 - `TOOL` returns text unless the server sends structured content; use `.json()`. `LLM` needs `ANTHROPIC_API_KEY` and returns text, or a validated value when `check(T)` follows it, or it is the action's last step and `output` is not `str`.
 - `GRPC("grpcs://h:443/pkg.Service/Method", {...})`: schema from `actum types f.act --grpc grpcs://h:443` or `.proto(file)`. `grpc://` is localhost only.
@@ -176,7 +176,7 @@ test "guard" {
 
 ## Tests
 
-Lines are `mock`, `call X`, `expect cond` and `expect X fails "code"`. Mock `GET "host/path*"` (each verb), `TOOL "server/tool"`, `RUN "prog"`, `ASK "host"`, `LLM`, `READ "path"`, `WRITE "path"`, `KV "key"`, `secret X`, `setting X`, and `NOW` and `UUID` like any step (a list gives one per call), with `= value` or `fails "code"` (`WRITE` may have neither). Unmocked outside calls fail `not_mocked`. Each test's store starts empty.
+Lines are `mock`, `call X`, `expect cond` and `expect X fails "code"`. Mock `GET "host/path*"` (each verb), `TOOL "server/tool"`, `RUN "prog"`, `ASK "host"`, `GRPC "host/pkg.Service/Method"`, `LLM`, `READ "path"`, `WRITE "path"`, `KV "key"`, `secret X`, `setting X`, `NOW` and `UUID` (`UUID` may take a list), with `= value` or `fails "code"` (`WRITE` may have neither). Unmocked outside calls fail `not_mocked`. Each test's store starts empty.
 
 ## Common mistakes
 

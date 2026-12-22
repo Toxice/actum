@@ -22,7 +22,7 @@ func cmdTest(args []string, stdout, stderr io.Writer) int {
 	if len(pos) != 1 {
 		return usageErr(stderr, "test needs one file")
 	}
-	p, ok := loadChecked(pos[0], false, *asJSON, stderr)
+	p, ok := loadChecked(pos[0], true, *asJSON, stderr) // a test must not pass on a program that cannot be served
 	if !ok {
 		return 1
 	}

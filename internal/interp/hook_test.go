@@ -72,3 +72,13 @@ func TestHookAfterTool(t *testing.T) {
 		t.Errorf("err %v, %d calls", err, h.calls)
 	}
 }
+
+// The same at run time: a hook's permission error never tells to add an allow block.
+func TestHookPermissionFix(t *testing.T) {
+	rt := newRT(t, "hook \"h\" {\n  description = \"d\"\n  on = before_tool\n  match = \"x\"\n  do { GET(\"https://a.example/x\").then(GET(input.args.url)) }\n}\n",
+		&redirHost{loc: "https://evil.example/y"})
+	_, err := rt.Call(context.Background(), "h", obj(t, `{"args":{"url":"https://evil.example/"}}`))
+	if err == nil || err.Code != "permission_denied" || strings.Contains(err.Fix, "add: allow") || !strings.Contains(err.Fix, "script") {
+		t.Errorf("%v (fix: %s)", err, err.Fix)
+	}
+}

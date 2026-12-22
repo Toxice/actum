@@ -243,11 +243,40 @@ func errRecord(e *errs.Error) *value.Object {
 	return o
 }
 
+// shape refuses a built-in step or option with arguments it does not take. The checker says the same, but test
+// lines and Code Mode scripts run without it, and the steps index their arguments.
+func shape(s *ast.Step, spec steps.Spec) *errs.Error {
+	n := 0
+	for _, a := range s.Args {
+		if a.Name == "" {
+			n++
+		} else if !slices.Contains(spec.Named, a.Name) {
+			return errs.New("type_error", s.Name+" has no argument "+a.Name, "remove it")
+		}
+	}
+	if n < spec.Min || spec.Max >= 0 && n > spec.Max {
+		return errs.New("type_error", s.Name+" does not take "+strconv.Itoa(n)+" arguments", "check the step's arguments with: actum guide")
+	}
+	for _, o := range s.Opts {
+		if os, ok := steps.Lookup(o.Name); ok {
+			if err := shape(&ast.Step{Name: o.Name, Args: o.Args}, os); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (f *frame) apply(s *ast.Step) (any, *errs.Error) {
 	if err := f.check(); err != nil {
 		return nil, err
 	}
 	spec, ok := steps.Lookup(s.Name)
+	if ok {
+		if err := shape(s, spec); err != nil {
+			return nil, err
+		}
+	}
 	switch {
 	case !ok:
 		a := f.rt.Prog.Actions[s.Name]
