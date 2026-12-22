@@ -59,21 +59,16 @@ func grpcStep(f *frame, s *ast.Step) (any, *errs.Error) {
 		}
 		q.Dir = f.rt.Prog.FileDir(s.Pos.File)
 	}
+	seen := map[string]bool{}
 	for _, o := range s.Opts {
 		if o.Name != "header" {
 			continue
 		}
-		name, err := arg[string](f, o, 0, "the header name as a str")
+		name, text, _, err := f.header(o, seen)
 		if err != nil {
 			return nil, err
 		}
-		v, err := f.secretValue(o.Args[1].Value)
-		if err != nil {
-			return nil, err
-		}
-		if q.Meta[strings.ToLower(name)], err = plain("header "+name, v); err != nil {
-			return nil, err
-		}
+		q.Meta[strings.ToLower(name)] = text
 	}
 	if o, ok := f.opt(s, "auth"); ok { // after header(), as for HTTP
 		a, err := f.authorization(o.Args[0].Value)
