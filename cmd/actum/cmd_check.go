@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/toxice/actum/internal/check"
-	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/actum/internal/v1/check"
+	"github.com/toxice/actum/internal/v1/program"
 )
 
 func cmdCheck(args []string, stdout, stderr io.Writer) int {

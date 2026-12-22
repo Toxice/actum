@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/lexer"
+	"github.com/toxice/actum/internal/v1/lexer"
 )
 
 type packageManifest struct {
@@ -382,7 +382,7 @@ func TestGrammarRegexesCompile(t *testing.T) {
 
 func extractLexerKeywords(t *testing.T) []string {
 	t.Helper()
-	tokenPath := filepath.Join("..", "..", "internal", "lexer", "token.go")
+	tokenPath := filepath.Join("..", "..", "internal", "v1", "lexer", "token.go")
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, tokenPath, nil, 0)
 	if err != nil {
@@ -580,7 +580,7 @@ func TestExamplesTokenizeCleanly(t *testing.T) {
 	g := loadGrammar(t)
 	eng := newTMEngine(t, g)
 
-	files, err := filepath.Glob(filepath.Join("..", "..", "examples", "*.act"))
+	files, err := filepath.Glob(filepath.Join("..", "..", "internal", "v1", "testdata", "examples", "*.act"))
 	if err != nil {
 		t.Fatalf("glob examples: %v", err)
 	}

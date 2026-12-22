@@ -10,7 +10,7 @@ import (
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/testrun"
+	"github.com/toxice/actum/internal/v1/testrun"
 )
 
 // Named cmd_testcmd.go because Go reads any *_test.go file as test-only code.

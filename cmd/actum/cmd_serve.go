@@ -11,9 +11,9 @@ import (
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/interp"
-	"github.com/toxice/actum/internal/mcpserve"
-	"github.com/toxice/actum/internal/serve"
+	"github.com/toxice/actum/internal/v1/interp"
+	"github.com/toxice/actum/internal/v1/mcpserve"
+	"github.com/toxice/actum/internal/v1/serve"
 )
 
 // cmdServe serves the program as an MCP server: over stdio by default, or over HTTP (with webhooks and schedules)

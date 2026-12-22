@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/actum/internal/v1/program"
 )
 
 const localBinDockerfile = "FROM alpine:3.21\n" +

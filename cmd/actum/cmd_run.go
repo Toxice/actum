@@ -12,7 +12,7 @@ import (
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/interp"
+	"github.com/toxice/actum/internal/v1/interp"
 	"github.com/toxice/actum/internal/value"
 )
 
