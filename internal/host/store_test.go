@@ -73,6 +73,15 @@ func TestHelperProcess(t *testing.T) {
 			}
 		}
 		os.Exit(0)
+	case "keylock":
+		st := NewReal(os.Getenv("ACTUM_HELPER_DIR"), nil).Store()
+		for i := 0; i < 50; i++ {
+			if err := lockedInc(st, "n"); err != nil {
+				os.Stderr.WriteString(err.Error())
+				os.Exit(1)
+			}
+		}
+		os.Exit(0)
 	case "big":
 		buf := make([]byte, 1<<20)
 		for i := range buf {

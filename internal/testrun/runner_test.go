@@ -240,3 +240,27 @@ func TestUsedFilesTestsAreIgnored(t *testing.T) {
 		t.Fatalf("report = %+v, warnings %v", r, p.Warnings)
 	}
 }
+
+// The store of a test is in memory, seeded by mock KV, and locks like the file store.
+func TestStore(t *testing.T) {
+	wantAll(t, `script "add" { input { n: int }, do { KV("items", []).append(input.n).SAVE("items") } }
+action "count" { description = "d", output = any, do { KV("items", []).len() } }
+action "many" { description = "d", output = any, do { KV("items", []).tap(range(20).map(add(n: _))).then(KV("items")).SAVE("items").len() } }
+test "first writes" {
+  expect count() == 0
+  call add(n: 1)
+  expect count() == 1
+}
+test "second sees nothing" { expect count() == 0 }
+test "seeded" {
+  mock KV "items" = [1, 2]
+  expect count() == 2
+}
+test "seed fails" {
+  mock KV "items" fails "store_down"
+  expect count() fails "store_down"
+}
+test "no lost update" { expect many() == 20 }`, map[string]string{
+		"first writes": "", "second sees nothing": "", "seeded": "", "seed fails": "", "no lost update": "",
+	})
+}

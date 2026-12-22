@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/toxice/actum/internal/errs"
@@ -22,7 +23,11 @@ const (
 
 // fileStore is dataDir/store.json guarded by dataDir/store.lock, so several processes may share it (spec 5.8).
 // shortcut: one JSON file, rewritten whole on each change; move to SQLite or bbolt past a few MB.
-type fileStore struct{ dir string }
+type fileStore struct {
+	dir   string
+	queue KeyLocks // one waiter per key and process goes to the lock table
+	held  sync.Map // key -> owner id of the lock this process holds
+}
 
 func (s *fileStore) lock() (func(), error) {
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
@@ -54,9 +59,10 @@ func storeErr(msg, fix string) *errs.Error {
 	return e
 }
 
-func (s *fileStore) load() (map[string]json.RawMessage, error) {
+// read is a JSON object file of the data folder; a missing or empty file is an empty object.
+func (s *fileStore) read(name string) (map[string]json.RawMessage, error) {
 	m := map[string]json.RawMessage{}
-	b, err := os.ReadFile(filepath.Join(s.dir, "store.json"))
+	b, err := os.ReadFile(filepath.Join(s.dir, name))
 	if os.IsNotExist(err) || (err == nil && len(bytes.TrimSpace(b)) == 0) {
 		return m, nil
 	}
@@ -64,13 +70,14 @@ func (s *fileStore) load() (map[string]json.RawMessage, error) {
 		err = json.Unmarshal(b, &m)
 	}
 	if err != nil {
-		return nil, storeErr("store.json cannot be read: "+err.Error(), "fix or delete "+filepath.Join(s.dir, "store.json"))
+		return nil, storeErr(name+" cannot be read: "+err.Error(), "fix or delete "+filepath.Join(s.dir, name))
 	}
 	return m, nil
 }
 
-func (s *fileStore) save(m map[string]json.RawMessage) error {
-	b, err := json.Marshal(m)
+// write replaces a file of the data folder in one step.
+func (s *fileStore) write(name string, v any) error {
+	b, err := json.Marshal(v)
 	if err != nil {
 		return storeErr("cannot write the store: "+err.Error(), "report this as a bug in actum")
 	}
@@ -84,14 +91,14 @@ func (s *fileStore) save(m map[string]json.RawMessage) error {
 		os.Remove(tmp.Name())
 		return storeErr("cannot write the store: "+errors.Join(werr, cerr).Error(), "check the free disk space")
 	}
-	dst := filepath.Join(s.dir, "store.json")
+	dst := filepath.Join(s.dir, name)
 	for i := 0; ; i++ { // on Windows a virus scanner can hold the file for a moment
 		if err = os.Rename(tmp.Name(), dst); err == nil {
 			return nil
 		}
 		if i == 4 {
 			os.Remove(tmp.Name())
-			return storeErr("cannot replace store.json: "+err.Error(), "check that the file is not open in another program")
+			return storeErr("cannot replace "+name+": "+err.Error(), "check that the file is not open in another program")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -104,7 +111,7 @@ func (s *fileStore) do(f func(m map[string]json.RawMessage) (changed bool, err e
 		return err
 	}
 	defer unlock()
-	m, err := s.load()
+	m, err := s.read("store.json")
 	if err != nil {
 		return err
 	}
@@ -112,7 +119,7 @@ func (s *fileStore) do(f func(m map[string]json.RawMessage) (changed bool, err e
 	if err != nil || !changed {
 		return err
 	}
-	return s.save(m)
+	return s.write("store.json", m)
 }
 
 func encode(v any) (json.RawMessage, error) {
@@ -141,7 +148,13 @@ func (s *fileStore) Set(k string, v any) error {
 	if err != nil {
 		return err
 	}
-	return s.do(func(m map[string]json.RawMessage) (bool, error) { m[k] = raw; return true, nil })
+	return s.do(func(m map[string]json.RawMessage) (bool, error) {
+		if err := s.stillOwned(k); err != nil {
+			return false, err
+		}
+		m[k] = raw
+		return true, nil
+	})
 }
 
 func (s *fileStore) Delete(k string) error {

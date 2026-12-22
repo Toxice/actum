@@ -3,6 +3,7 @@ package interp
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -173,6 +174,10 @@ func at(xs []any, seg string) any {
 
 // step runs one step or action call, then its catch.
 func (f *frame) step(s *ast.Step) (any, *errs.Error) {
+	var before []string // the keys held before a step that may swallow its error
+	if _, ok := f.opt(s, "catch"); ok {
+		before = slices.Collect(maps.Keys(f.holds.m))
+	}
 	v, err := f.apply(s)
 	if err == nil {
 		return v, nil
@@ -189,6 +194,11 @@ func (f *frame) step(s *ast.Step) (any, *errs.Error) {
 			}
 			if code != err.Code {
 				continue
+			}
+		}
+		for key := range f.holds.m { // what the failed step took will never reach its SAVE
+			if !slices.Contains(before, key) {
+				f.holds.drop(key)
 			}
 		}
 		g := *f
@@ -297,7 +307,8 @@ func (f *frame) call(a *ast.Action, args *value.Object) (any, *errs.Error) {
 	ctx, cancel := context.WithTimeout(f.ctx, f.rt.limits[a.Name])
 	defer cancel()
 	g := &frame{rt: f.rt, ctx: ctx, act: a, perms: f.rt.perms[a.Name], it: in, input: in, loops: new(int64),
-		depth: f.depth + 1, calls: append(slices.Clip(f.calls), a.Name), live: f.live}
+		depth: f.depth + 1, calls: append(slices.Clip(f.calls), a.Name), live: f.live, holds: &holds{parent: f.holds}}
+	defer g.holds.release()
 	if slices.Contains(f.calls, a.Name) { // recursion shares one budget, or it could grow without end
 		g.loops = f.loops
 	}

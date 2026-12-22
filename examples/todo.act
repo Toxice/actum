@@ -1,0 +1,64 @@
+server "todo" { description = "A small to-do list that agents can read and update" }
+
+type Task = {id: str, title: str, done: bool, priority: "low" | "high"}
+
+action "add_task" {
+  description = "Add a task to the list and return it."
+  input {
+    title:    str                     "What needs doing"
+    priority: "low" | "high" = "low"  "Task priority"
+  }
+  output = Task
+  do {
+    input.title.trim()
+      .when(_ == "", FAIL("empty_title", "A task needs a title", fix: "pass a non-empty title"))
+      .then({id: UUID(), title: _, done: false, priority: input.priority}).as(task)
+      .tap(KV("tasks", []).append(task).SAVE("tasks"))
+  }
+}
+
+action "complete_task" {
+  description = "Mark a task as done."
+  input { id: str "The task id from add_task" }
+  output = Task
+  do {
+    KV("tasks", []).as(stored)
+      .find(_.id == input.id)
+      .when(_ == null, FAIL("not_found", "No task with id {input.id}", fix: "call list_tasks to see the ids"))
+      .merge({done: true}).as(finished)
+      .tap(stored.map(when(_.id == input.id, finished)).SAVE("tasks"))
+  }
+}
+
+action "list_tasks" {
+  description = "List tasks, high priority first."
+  input { only_open: bool = true "Hide finished tasks" }
+  output { tasks: list<Task> "The tasks", summary: str "Counts in one line" }
+  do {
+    KV("tasks", [])
+      .filter(not (input.only_open and _.done))
+      .sort_by(_.priority == "low").as(shown)
+      .filter(_.priority == "high").as(high)
+      .then({tasks: shown, summary: "{shown.len()} tasks, {high.len()} high priority"})
+  }
+}
+
+test "tasks come back high priority first" {
+  mock UUID = ["a", "b"]
+  call add_task(title: "Buy milk")
+  call add_task(title: "Submit homework", priority: "high")
+  expect list_tasks().get("tasks.0.title") == "Submit homework"
+  expect list_tasks().get("summary") == "2 tasks, 1 high priority"
+}
+
+test "a completed task leaves the open list" {
+  mock UUID = ["a"]
+  call add_task(title: "Buy milk")
+  expect complete_task(id: "a").get("done") == true
+  expect list_tasks().get("tasks").len() == 0
+  expect list_tasks(only_open: false).get("tasks").len() == 1
+}
+
+test "an empty title is refused" {
+  expect add_task(title: "   ") fails "empty_title"
+}

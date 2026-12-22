@@ -211,6 +211,16 @@ func applyMock(ctx context.Context, rt *interp.Runtime, h *MockHost, l ast.TestL
 			h.uuids = append(h.uuids, s)
 		}
 	}
+	if l.Target == "KV" { // a seed, not an answer: the store is real from here on
+		if m.fail != nil {
+			h.store.fail[l.Pattern] = m.fail
+			return nil
+		}
+		if err := h.store.Set(l.Pattern, v); err != nil {
+			return value.AsErr(err, errs.New("type_error", err.Error(), "seed plain data only"))
+		}
+		return nil
+	}
 	h.mocks = append(h.mocks, m)
 	return nil
 }

@@ -2,42 +2,57 @@ package ast
 
 // Walk calls f for x and every expression under it, in source order: heads, steps, options, arguments, record
 // values, list items and string interpolations.
-func Walk(x Expr, f func(Expr)) {
+func Walk(x Expr, f func(Expr)) { walk(x, f, nil) }
+
+// WalkAfter calls f in the order the code runs: a step after its arguments, and before its options.
+func WalkAfter(x Expr, f func(Expr)) { walk(x, nil, f) }
+
+func walk(x Expr, before, after func(Expr)) {
 	if x == nil {
 		return
 	}
-	f(x)
+	visit := func(f func(Expr)) {
+		if f != nil {
+			f(x)
+		}
+	}
+	visit(before)
+	f := func(y Expr) { walk(y, before, after) }
+	if s, ok := x.(*Step); ok {
+		for _, a := range s.Args {
+			f(a.Value)
+		}
+		visit(after)
+		for _, o := range s.Opts {
+			f(o)
+		}
+		return
+	}
+	defer visit(after)
 	switch x := x.(type) {
 	case *Chain:
-		Walk(x.Head, f)
+		f(x.Head)
 		for _, s := range x.Steps {
-			Walk(s, f)
-		}
-	case *Step:
-		for _, a := range x.Args {
-			Walk(a.Value, f)
-		}
-		for _, o := range x.Opts {
-			Walk(o, f)
+			f(s)
 		}
 	case *Str:
 		for _, p := range x.Parts {
 			if p.X != nil {
-				Walk(p.X, f)
+				f(p.X)
 			}
 		}
 	case *List:
 		for _, it := range x.Items {
-			Walk(it, f)
+			f(it)
 		}
 	case *Record:
 		for _, v := range x.Values {
-			Walk(v, f)
+			f(v)
 		}
 	case *Binary:
-		Walk(x.L, f)
-		Walk(x.R, f)
+		f(x.L)
+		f(x.R)
 	case *Not:
-		Walk(x.X, f)
+		f(x.X)
 	}
 }
