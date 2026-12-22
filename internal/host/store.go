@@ -16,36 +16,47 @@ import (
 const (
 	lockRetry = 20 * time.Millisecond
 	lockWait  = 5 * time.Second
-	lockStale = 30 * time.Second
+	lockStale = 30 * time.Second // of a key's entry in store-locks.json
 )
+
+var fileWait = lockWait // how long a call waits for store.lock; a variable so that a test can shorten it
 
 // fileStore is dataDir/store.json guarded by dataDir/store.lock, so several processes may share it (spec 5.8).
 // shortcut: one JSON file, rewritten whole on each change; move to SQLite or bbolt past a few MB.
 type fileStore struct {
 	dir   string
-	queue KeyLocks // one waiter per key and process goes to the lock table
-	held  sync.Map // key -> owner id of the lock this process holds
+	mu    sync.Mutex // the callers of this process take turns before they ask for the file lock
+	queue KeyLocks   // one waiter per key and process goes to the lock table
+	held  sync.Map   // key -> owner id of the lock this process holds
 }
 
+// lock takes dataDir/store.lock for one short read and write. The operating system releases it when its owner
+// dies, so the file is never deleted and one that was left behind holds nothing.
 func (s *fileStore) lock() (func(), error) {
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
 		return nil, storeErr("cannot create the data folder "+s.dir+": "+err.Error(), "check that the folder is writable, or set ACTUM_DATA_DIR")
 	}
 	path := filepath.Join(s.dir, "store.lock")
-	deadline := time.Now().Add(lockWait)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, storeErr("cannot open the store lock: "+err.Error(), "check that the folder is writable, or set ACTUM_DATA_DIR")
+	}
+	deadline := time.Now().Add(fileWait)
 	for {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-		if err == nil {
-			f.Close()
-			return func() { os.Remove(path) }, nil
-		}
-		if st, serr := os.Stat(path); serr == nil && time.Since(st.ModTime()) > lockStale {
-			if os.Remove(path) == nil { // left behind by a process that died
-				continue
+		if s.mu.TryLock() {
+			ok, err := tryLockFile(f)
+			if ok {
+				return func() { unlockFile(f); f.Close(); s.mu.Unlock() }, nil
+			}
+			s.mu.Unlock()
+			if err != nil {
+				f.Close()
+				return nil, storeErr("cannot lock "+path+": "+err.Error(), "set ACTUM_DATA_DIR to a folder on a local disk; this file system may have no file locks")
 			}
 		}
 		if time.Now().After(deadline) {
-			return nil, storeErr("the store is locked by another process", "wait and try again; if no other actum is running, delete "+path)
+			f.Close()
+			return nil, storeErr("the store is locked by another process", "wait and try again; "+path+" is free as soon as the process that holds it ends")
 		}
 		time.Sleep(lockRetry)
 	}

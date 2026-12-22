@@ -247,3 +247,5 @@ These lines are exported from the build ledger, `.superpowers/sdd/2026-12-22-act
 - Final: Ruling: a test line, and only a test line, runs without permission checks, also for plain grpc:// and ASK credentials — the mock host answers all of it — none
 - Final: Ruling: mock secret / mock setting X fails "code" raise that code at each use of X; mock NOW takes one time and only UUID a list — the grammar and the ledger — none
 - Final: Ruling: README lists the new limits; full.md and the design are unchanged, so the design says nothing yet about the type budget, `use` limits, the stricter /a2a or ASK credentials — the user may want them there
+- Final: Ruling: R2 — `store.lock` is now an operating-system lock and is never deleted; an actum older than this on the same data folder still treats the file's existence as the lock and waits or removes it — no released build writes there — cost if wrong: lost updates while both run
+- Final: Ruling: R2 — a file system that refuses the lock fails every store call, with no fallback to the old lock file — a fallback would bring the lost updates back — cost if wrong: the user must move ACTUM_DATA_DIR
