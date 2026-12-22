@@ -2,6 +2,8 @@
 
 Syntax detection, syntax highlighting, and language configuration for [Actum](https://github.com/Toxice/actum) (`.act`) files.
 
+`.act` files show the Actum icon when the active file icon theme has no icon of its own for them.
+
 > **Note:** This extension provides TextMate syntax highlighting and editor language configuration (comments, bracket matching, auto-closing pairs, indentation, and folding) only. There is no Language Server Protocol (LSP) integration yet; run `actum check` and `actum test` from the terminal for type checking, permission checks, and tests.
 
 ## Try it locally (Extension Development Host)
