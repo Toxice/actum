@@ -1,6 +1,6 @@
-# Actum v2: decisions made on your behalf
+# Actum v2: decisions made while building it
 
-These lines are exported from the build ledger, `.superpowers/sdd/2026-12-22-actum-v2/progress.md`, on 2026-12-22. Each line names what was decided, why, and what it costs if the decision is wrong. A line marked REVERSES replaces an earlier one. Please read them and flag any you disagree with.
+These lines are exported from the build ledger on 2026-12-22. Each line names what was decided, why, and what it costs if the decision is wrong. A line marked REVERSES replaces an earlier one.
 
 ## Rulings (in order)
 - Ruling: one Sonnet implementer runs the tasks in order, Opus (controller) reviews at each milestone — the user requires Sonnet/Haiku to write code — none if wrong
@@ -72,7 +72,6 @@ These lines are exported from the build ledger, `.superpowers/sdd/2026-12-22-act
 - Task 10: Ruling: check --json lists only actions under tools and prints [] rather than null — Q "actum check --json" — none
 - Task 10: Ruling: examples/clean.py stays although csv_clean.act is gone until Task 12 — Task 12 adds them back together — delete it
 - Task 10: Ruling: v1 runner tests not ported yet: TestFixtureRead, TestMocksFile, TestNotMockedFixes, TestRunMockMatchesLikePerms (RUN, LLM, TOOL, READ: Tasks 12 and 13), TestStoreIsolatedPerTest (Task 11); TestMockTimeUUIDEnv became TestMocks and TestMockSecretsAndSettings (env() is gone); mock values can no longer read a secret — the steps are not built — none
-- Task 10: Ruling: HANDOFF.md not updated at this stop point — the task forbids editing it — the controller updates it
 - Ruling: REVERSES "mocked secrets are still scrubbed" — under `actum test` nothing is scrubbed: the values are literals in the file and no environment is read, and `mock secret K = "t"` made every message unreadable — none if wrong. Fixed at the start of Task 11.
 - Task 11: Ruling: a SAVE in a called action or script also makes the caller's KV lock — the plan says "in the same action", but then parallel callers of KV(n).then(put(v:..)) lose updates — an action holds a key longer than the plan says
 - Task 11: Ruling: a KV with a run-time key locks when any SAVE follows — the keys may be equal — an extra lock
@@ -117,7 +116,6 @@ These lines are exported from the build ledger, `.superpowers/sdd/2026-12-22-act
 - Task 15: Ruling: a schedule's with record is evaluated on every run and passed to rt.Call; it is literal only (checker) — plan — none
 - Task 15: Ruling: also removed value.Object.Kind (only v1's run() and basic() records set it) — unused — re-add the field
 - Task 15: Ruling: TestStoreTwoProcesses ported to Set (kept, not removed with Update), so store.lock across processes stays tested — never weaken coverage — none
-- Task 15: Ruling: HANDOFF.md not updated at this stop point — the task forbids editing it — the controller updates it
 - Task 16: Ruling: a hook under fail = open also skips a chain timeout or panic, not only a run-time error record — design says "any error its chain does not catch" — a logging hook that hangs lets the call through
 - Task 16: Ruling: under fail = open a DENY made before a later error in the same chain is dropped (design: run-time error = no opinion) — strictest reading of the design — keep recorded decisions in that case
 - Task 16: Ruling: a decision step records and passes _ on; it does not end the chain; the first DENY/CONFIRM reason wins and deny beats ask beats rewrite beats note — a later step or catch cannot undo a DENY — none
@@ -132,7 +130,6 @@ These lines are exported from the build ledger, `.superpowers/sdd/2026-12-22-act
 - Task 16: Ruling: the whole reply is scrubbed, updatedInput too; events over 10 MB are a failure — secrets never reach output — a rewrite of a command that already held a secret shows ***
 - Task 16: Ruling: snippet "timeout" = the hook's limit + 35 s; Actum gives up at limit + 5 s — Actum must answer first — none
 - Task 16: Ruling: examples/guard.act added to the want list in acceptance_test.go (assertion extended) — the plan adds the example — none
-- Task 16: Ruling: HANDOFF.md not updated at this stop point — the task forbids editing it — the controller updates it
 - Task 19: Ruling: the card is fetched from the host's root (/.well-known/...), any path in the ASK URL is ignored for it, and without the auth header — the spec puts the public card at the domain root — an agent behind a path or with a protected card cannot be reached
 - Task 19: Ruling: interfaces whose protocolVersion is set and not 1.x are skipped; an https agent whose card points to http is refused — other versions use other method names; a downgrade would send the token in clear — loosen the filter
 - Task 19: Ruling: text parts are joined with a newline; a task answers with all artifacts' parts, else its status message; data with no text and no .check is a2a_error, not an empty string — design says only "joined" — change output()
@@ -149,7 +146,6 @@ These lines are exported from the build ledger, `.superpowers/sdd/2026-12-22-act
 - Task 20: Ruling: CancelTask and a message with taskId answer -32004 (unsupported); every task is finished when returned; returnImmediately is ignored — design names only the unknown-method error — none
 - Task 20: Ruling: kept tasks are capped at 100 MB as well as 1,000; a contextId over 200 characters is replaced — 1,000 tasks of 10 MB would exhaust memory — raise the cap
 - Task 20: Ruling: the checker already refused a2a without version and a2a naming a script (Task 6), so blocks.go is unchanged; examples/triage_agent.act added to acceptance_test.go's list — none
-- Task 20: Ruling: HANDOFF.md not updated at this stop point — the task forbids editing it — the controller updates it
 - Ruling: accept the card URL from the request's Host instead of the --http text (design 5.12) — `--http 0.0.0.0:8080` behind a proxy would publish an address nobody can reach — cost if wrong: a client that sends a false Host sees that Host in its own card. Tell the user.
 - Task 21: Ruling: decision steps (DENY CONFIRM REWRITE NOTE) get their own scope support.function.decision, beside effect/pure/option — the table has that kind — merge the scopes
 - Task 21: Ruling: TestLexerKeywordsCovered became TestKeywordsCovered (six v2 keywords) and TestBlocksCovered reads blockWords from parser/block.go — the v1 lexer is deleted — none
@@ -160,7 +156,6 @@ These lines are exported from the build ledger, `.superpowers/sdd/2026-12-22-act
 - Task 22: Ruling: billing.act is not in examples/, so the acceptance list is 12 examples plus 5 eval programs and TestLineCount covers the 14 converted programs — gRPC waits for the user — none
 - Task 22: Ruling: TestGuideExamplesCheck also runs each example's tests, not only check — a worked example that fails its own test would teach a mistake — none
 - Task 22: Ruling: the guide's examples use other subjects than the five eval tasks — Task 23 should measure writing, not copying — none
-- Task 22: Ruling: GEMINI.md is unchanged — it only points to HANDOFF.md and holds no v1 text — none
 - Task 22: Ruling: README drops v1's eval score and start-up figures; v2 has not been measured — no unverified claims — none
 - Task 22: Ruling: the MCP serverInfo version is 0.2.0 too — one version number — none
 - Task 22: Ruling: the three release builds went to a scratch folder with scripts/build.sh's commands, not through the script — dist/ holds the v1 binaries of 2026-12-20, which this session did not make and must not overwrite — run bash scripts/build.sh before deploying; dist/actum-linux is still v1
@@ -194,7 +189,6 @@ These lines are exported from the build ledger, `.superpowers/sdd/2026-12-22-act
 - Task 18: Ruling: a target built at run time gives grpc_schema_missing even with .proto — the method is unknown until the call — none
 - Task 18: Ruling: response types: message and `optional` fields are T?, oneof members may be left out, recursion and past 2000 fields are any — matches what the run returns — none
 - Task 18: Ruling: `types --grpc` takes an optional .act file: cache and .env are next to it, else in the current folder; without --refresh an existing cache is printed with no connection; --auth over grpc:// is refused off loopback (no allow exists here) — plan's test line gives no file — a cache written from another folder is not found by check
-- Task 18: Ruling: HANDOFF.md not updated at this stop point — the task forbids editing it — the controller updates it
 - Licences: Ruling: the file also holds the Go standard library's LICENSE and PATENTS and covers windows, linux and darwin builds — all are linked into a released binary — none
 
 ## Final review fixes

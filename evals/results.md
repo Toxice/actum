@@ -69,7 +69,7 @@ Branch feat/actum-v1. Windows 11 dev machine; Go 1.27.
 
 ## 3. Haiku writability eval (spec §8.6)
 
-Run by the controller; copied from `.superpowers/sdd/2026-12-19-actum-v1/eval/grading.md`. Tasks are in evals/tasks.md; the programs are in evals/out/1.act … 5.act.
+Run by the controller. Tasks are in evals/tasks.md; the programs are in evals/out/1.act … 5.act.
 
 Setup: 5 fresh Haiku subagents, each given only the output of `actum guide` (1,492 words) and one task's quoted text from evals/tasks.md (not the "Must include" list). They ran no commands. Programs: evals/out/1.act … 5.act.
 

@@ -2,7 +2,7 @@
 
 Date: 2026-12-21
 Status: APPROVED by the user on 2026-12-21
-Replaces the syntax of: `2026-12-19-actum-language-design.md` (v1). The v1 runtime ideas (permissions, secrets, retries with idempotency, structured errors, Code Mode sandbox) carry over unless this doc says otherwise.
+Replaces the v1 syntax. The v1 runtime ideas (permissions, secrets, retries with idempotency, structured errors, Code Mode sandbox) carry over unless this doc says otherwise.
 
 Marking used below: **[user]** = decided by the user in the 2026-12-21 brainstorm. **[call]** = Claude's call, open to correction. **[grill]** = added or changed after the adversarial review (section 10). **[pending]** = no longer used: all section 11 decisions were answered.
 
@@ -58,7 +58,7 @@ The core unit stays the **action** **[user]**: a named, described, typed unit of
 
 - Same implementation base as v1: Go, tree-walking interpreter, one binary, the official MCP Go SDK **[call]**.
 - New dependencies allowed only where the protocol needs them: `google.golang.org/grpc` with its reflection client and `protoreflect`/`dynamicpb` for gRPC; A2A is JSON-RPC over HTTP and needs no library **[call]**.
-- Binding project rules from `HANDOFF.md` still hold: any syntax change goes to the user first; `guide.md` stays at or under 1,500 words; every new behaviour gets a test.
+- Binding project rules still hold: any syntax change goes to the user first; `guide.md` stays at or under 1,500 words; every new behaviour gets a test.
 
 ## 4. Approaches considered
 
