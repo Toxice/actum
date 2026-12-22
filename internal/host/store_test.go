@@ -3,7 +3,7 @@ package host
 import (
 	"os"
 	"os/exec"
-	"sync"
+	"strconv"
 	"testing"
 	"time"
 
@@ -32,33 +32,6 @@ func TestStoreBasics(t *testing.T) {
 	if b, _ := value.Marshal(got); string(b) != `{"b":2,"a":"x"}` {
 		t.Errorf("order or numbers lost: %s", b)
 	}
-	st.Set("k/2", int64(3))
-	st.Set("z", true)
-	if ks, _ := st.Keys("k/"); len(ks) != 2 || ks[0] != "k/1" {
-		t.Errorf("keys = %v", ks)
-	}
-	st.Delete("k/1")
-	if _, ok, _ := st.Get("k/1"); ok {
-		t.Error("deleted key still there")
-	}
-}
-
-func TestStoreUpdateConcurrent(t *testing.T) {
-	st := NewReal(t.TempDir(), nil).Store()
-	var wg sync.WaitGroup
-	for i := 0; i < 50; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := st.Update("n", inc); err != nil {
-				t.Error(err)
-			}
-		}()
-	}
-	wg.Wait()
-	if v, _, _ := st.Get("n"); v != int64(50) {
-		t.Errorf("n = %v, want 50", v)
-	}
 }
 
 // TestHelperProcess is not a test: the other tests start this binary again in a helper mode.
@@ -66,8 +39,8 @@ func TestHelperProcess(t *testing.T) {
 	switch os.Getenv("ACTUM_HELPER") {
 	case "store":
 		st := NewReal(os.Getenv("ACTUM_HELPER_DIR"), nil).Store()
-		for i := 0; i < 50; i++ {
-			if err := st.Update("n", inc); err != nil {
+		for i := 0; i < 50; i++ { // its own keys: each write rewrites the whole file
+			if err := st.Set(os.Getenv("ACTUM_HELPER_KEY")+strconv.Itoa(i), int64(i)); err != nil {
 				os.Stderr.WriteString(err.Error())
 				os.Exit(1)
 			}
@@ -101,7 +74,7 @@ func TestStoreTwoProcesses(t *testing.T) {
 	var cmds []*exec.Cmd
 	for i := 0; i < 2; i++ {
 		c := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$")
-		c.Env = append(os.Environ(), "ACTUM_HELPER=store", "ACTUM_HELPER_DIR="+dir)
+		c.Env = append(os.Environ(), "ACTUM_HELPER=store", "ACTUM_HELPER_DIR="+dir, "ACTUM_HELPER_KEY="+strconv.Itoa(i)+"-")
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -112,8 +85,12 @@ func TestStoreTwoProcesses(t *testing.T) {
 			t.Fatal("helper failed:", err)
 		}
 	}
-	if v, _, _ := NewReal(dir, nil).Store().Get("n"); v != int64(100) {
-		t.Errorf("n = %v, want 100", v)
+	st := NewReal(dir, nil).Store()
+	for i := 0; i < 100; i++ {
+		k := strconv.Itoa(i/50) + "-" + strconv.Itoa(i%50)
+		if _, ok, err := st.Get(k); !ok || err != nil {
+			t.Errorf("%s was lost: %v", k, err)
+		}
 	}
 }
 

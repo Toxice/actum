@@ -6,8 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -153,49 +151,6 @@ func (s *fileStore) Set(k string, v any) error {
 			return false, err
 		}
 		m[k] = raw
-		return true, nil
-	})
-}
-
-func (s *fileStore) Delete(k string) error {
-	return s.do(func(m map[string]json.RawMessage) (bool, error) {
-		_, had := m[k]
-		delete(m, k)
-		return had, nil
-	})
-}
-
-func (s *fileStore) Keys(prefix string) (out []string, err error) {
-	err = s.do(func(m map[string]json.RawMessage) (bool, error) {
-		for k := range m {
-			if strings.HasPrefix(k, prefix) {
-				out = append(out, k)
-			}
-		}
-		sort.Strings(out)
-		return false, nil
-	})
-	return
-}
-
-// Update reads, calls f and writes under one lock. If f returns an error nothing is written.
-func (s *fileStore) Update(k string, f func(old any, ok bool) (any, error)) error {
-	return s.do(func(m map[string]json.RawMessage) (bool, error) {
-		var old any
-		raw, found := m[k]
-		if found {
-			var err error
-			if old, err = value.Unmarshal(raw); err != nil {
-				return false, err
-			}
-		}
-		nv, err := f(old, found)
-		if err != nil {
-			return false, err
-		}
-		if m[k], err = encode(nv); err != nil {
-			return false, err
-		}
 		return true, nil
 	})
 }

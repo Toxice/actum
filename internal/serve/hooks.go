@@ -10,9 +10,9 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/v1/ast"
-	"github.com/toxice/actum/internal/v1/interp"
+	"github.com/toxice/actum/internal/interp"
 	"github.com/toxice/actum/internal/value"
 )
 
@@ -66,16 +66,16 @@ func statusOf(e *errs.Error) int {
 	return http.StatusInternalServerError
 }
 
-// hooks serves POST /hooks/<path> for each webhook declaration (spec 5.14).
-func hooks(rt *interp.Runtime, all []ast.Webhook) http.Handler {
-	byPath := map[string]ast.Webhook{}
+// hooks serves POST /hooks/<path> for each webhook block (design 5.6).
+func hooks(rt *interp.Runtime, all []*ast.Webhook) http.Handler {
+	byPath := map[string]*ast.Webhook{}
 	for _, w := range all {
 		byPath[strings.Trim(w.Path, "/")] = w
 	}
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		w, ok := byPath[strings.Trim(strings.TrimPrefix(r.URL.Path, "/hooks"), "/")]
 		if !ok {
-			writeErr(rt, rw, http.StatusNotFound, errs.New("not_found", "no webhook at "+r.URL.Path, "check the path against the webhook lines of the program"))
+			writeErr(rt, rw, http.StatusNotFound, errs.New("not_found", "no webhook at "+r.URL.Path, "check the path against the webhook blocks of the program"))
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -97,7 +97,7 @@ func hooks(rt *interp.Runtime, all []ast.Webhook) http.Handler {
 			return
 		}
 		args = onlyParams(rt.Prog.Actions[w.Action], args)
-		v, e := rt.CallAction(r.Context(), w.Action, args)
+		v, e := rt.Call(r.Context(), w.Action, args)
 		if e != nil {
 			writeErr(rt, rw, statusOf(e), e)
 			return
@@ -111,14 +111,14 @@ func hooks(rt *interp.Runtime, all []ast.Webhook) http.Handler {
 	})
 }
 
-// onlyParams drops the body fields the action has no param for. Real webhooks send many more fields than any
-// action wants (GitHub even sends a key called action), and spec 5.3 says extra fields are kept, not errors.
+// onlyParams drops the body fields the action has no input for. Real webhooks send many more fields than any
+// action wants (GitHub even sends a key called action), and extra fields are not errors.
 func onlyParams(a *ast.Action, body *value.Object) *value.Object {
 	if a == nil {
 		return body
 	}
 	out := value.NewObject()
-	for _, p := range a.Params {
+	for _, p := range a.Input {
 		if v, ok := body.Get(p.Name); ok {
 			out.Set(p.Name, v)
 		}
@@ -128,7 +128,7 @@ func onlyParams(a *ast.Action, body *value.Object) *value.Object {
 
 // readArgs reads the JSON object body. An empty body means no arguments.
 func readArgs(w http.ResponseWriter, r *http.Request) (*value.Object, *errs.Error) {
-	const fix = "send a JSON object keyed by the action's param names, or no body"
+	const fix = "send a JSON object keyed by the action's input names, or no body"
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	var tooBig *http.MaxBytesError
 	if errors.As(err, &tooBig) {

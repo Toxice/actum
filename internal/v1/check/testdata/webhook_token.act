@@ -1,9 +1,0 @@
-server t "t"
-
-action ping() -> str
-  "Ping."
-{
-  return "pong"
-}
-
-webhook "/ping" do ping

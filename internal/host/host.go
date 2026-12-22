@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// MaxBody is the read limit for HTTP bodies, run output and fs.read; beyond it the call raises too_large.
+// MaxBody is the read limit for HTTP bodies, run output and READ; beyond it the call raises too_large.
 const MaxBody = 10 << 20
 
 type HTTPRequest struct {
@@ -37,13 +37,10 @@ type RunResult struct {
 	Out, Err []byte
 }
 
-// Store is the key-value store. Values are Actum values (JSON-able). Update runs f under one lock.
+// Store is the key-value store. Values are Actum values (JSON-able).
 type Store interface {
 	Get(k string) (any, bool, error)
 	Set(k string, v any) error
-	Delete(k string) error
-	Keys(prefix string) ([]string, error)
-	Update(k string, f func(old any, ok bool) (any, error)) error
 	// Lock holds k against every other Lock of it, in this process and in others, until unlock is called
 	// (design 5.9). It does not stop Get or Set. It gives up after 5 s or when ctx ends.
 	Lock(ctx context.Context, k string) (unlock func(), err error)
@@ -58,8 +55,6 @@ type Host interface {
 	MCP(ctx context.Context, server, tool string, args any) (any, error)
 	ReadFile(path string) ([]byte, error)
 	WriteFile(path string, b []byte) error
-	ListDir(path string) ([]string, error)
-	Exists(path string) bool
 	Store() Store
 	Now() time.Time
 	UUID() string

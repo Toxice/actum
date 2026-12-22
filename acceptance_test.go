@@ -70,9 +70,6 @@ func actum(t *testing.T, args ...string) (out, errOut string, code int) {
 	return o.String(), e.String(), code
 }
 
-// v1Examples are what `serve` still runs until it moves to v2.
-const v1Examples = "internal/v1/testdata/examples"
-
 // TestExamplesCheckAndTest is design 8: each example passes check and test, with every outside call mocked.
 func TestExamplesCheckAndTest(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join("examples", "*.act"))
@@ -226,20 +223,25 @@ func post(t *testing.T, url, token, body string) (int, string) {
 	return res.StatusCode, string(b)
 }
 
-const httpProg = `server hooks "Hooks"
+const httpProg = `server "hooks" { description = "Hooks" }
 
 secret HOOK_TOKEN
 
-action tick() -> int
-  "Tick."
-{ return 1 }
+action "tick" {
+  description = "Tick."
+  output = int
+  do { 1 }
+}
 
-action hi(who: str "Who") -> {msg: str}
-  "Say hi."
-{ return {msg: "hi " + who} }
+action "hi" {
+  description = "Say hi."
+  input { who: str "Who" }
+  output { msg: str }
+  do { {msg: "hi {input.who}"} }
+}
 
-every 1s do tick()
-webhook "/hi" do hi token HOOK_TOKEN
+schedule "tick" { every = 1s, action = tick }
+webhook "/hi" { token = HOOK_TOKEN, action = hi }
 `
 
 // TestHTTPAcceptance is spec 8.3: MCP over HTTP, a webhook and a schedule, against one real process.
@@ -283,9 +285,9 @@ func TestHTTPAcceptance(t *testing.T) {
 	}
 }
 
-// TestWebhookExample serves the v1 webhook example and calls it.
+// TestWebhookExample serves the webhook example and calls it.
 func TestWebhookExample(t *testing.T) {
-	base := startHTTP(t, filepath.Join(v1Examples, "webhook.act"), t.TempDir(), "ORDERS_TOKEN=tok")
+	base := startHTTP(t, filepath.Join("examples", "webhook.act"), t.TempDir(), "ORDERS_TOKEN=tok")
 	if code, body := post(t, base+"/hooks/orders", "tok", `{"id":"o1","total":12.5}`); code != 200 || !strings.Contains(body, `"count":1`) {
 		t.Fatalf("webhook: %d %s", code, body)
 	}

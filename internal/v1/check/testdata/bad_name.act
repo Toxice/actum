@@ -1,7 +1,0 @@
-server t "t"
-
-action DoThing() -> int
-  "Does a thing."
-{
-  return 1
-}

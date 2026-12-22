@@ -15,11 +15,12 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/robfig/cron/v3"
+	"github.com/toxice/actum/internal/ast"
+	"github.com/toxice/actum/internal/check"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/v1/ast"
-	"github.com/toxice/actum/internal/v1/interp"
-	"github.com/toxice/actum/internal/v1/program"
+	"github.com/toxice/actum/internal/interp"
+	"github.com/toxice/actum/internal/program"
 )
 
 // fakeHost answers every HTTP call with a body that holds the API_TOKEN value, and reads env from a map.
@@ -42,37 +43,47 @@ func (h *fakeHost) HTTP(_ context.Context, r host.HTTPRequest) (*host.HTTPRespon
 }
 func (h *fakeHost) Getenv(n string) (string, bool) { v, ok := h.env[n]; return v, ok }
 
-const prog = `server hooks "Hooks"
+const prog = `server "hooks" { description = "Hooks" }
 
 secret HOOK_TOKEN
 secret API_TOKEN
 
-action echo(msg: str "Message") -> {msg: str}
-  "Echo."
-{ return {msg: msg} }
+action "echo" {
+  description = "Echo."
+  input { msg: str "Message" }
+  output { msg: str }
+  do { {msg: input.msg} }
+}
 
-action ping() -> int
-  "Ping."
-{ return 1 }
+action "ping" {
+  description = "Ping."
+  output = int
+  do { 1 }
+}
 
-action leak() -> str
-  "Returns a secret."
-  allow net "api.test"
-{ return http.get("https://api.test/x").tok }
+action "leak" {
+  description = "Returns a secret."
+  output = str
+  do { GET("https://api.test/x").get("tok") }
+}
 
-action nonet() -> null
-  "No permission."
-{ http.get("https://api.test/x") }
+action "nonet" {
+  description = "No permission."
+  output = any
+  do { "https://api.test/x".then(GET(_)) }
+}
 
-action boom() -> null
-  "Fails."
-{ fail("boom", "it failed") }
+action "boom" {
+  description = "Fails."
+  output = any
+  do { FAIL("boom", "it failed") }
+}
 
-webhook "/echo" do echo token HOOK_TOKEN
-webhook "/leak" do leak token HOOK_TOKEN
-webhook "/nonet" do nonet token HOOK_TOKEN
-webhook "/boom" do boom token HOOK_TOKEN
-webhook "/ping" do ping token HOOK_TOKEN
+webhook "/echo" { token = HOOK_TOKEN, action = echo }
+webhook "/leak" { token = HOOK_TOKEN, action = leak }
+webhook "/nonet" { token = HOOK_TOKEN, action = nonet }
+webhook "/boom" { token = HOOK_TOKEN, action = boom }
+webhook "/ping" { token = HOOK_TOKEN, action = ping }
 `
 
 func newRT(t *testing.T, src string, env map[string]string) *interp.Runtime {
@@ -90,6 +101,13 @@ func newRTHost(t *testing.T, src string, h *fakeHost) *interp.Runtime {
 		t.Fatal(err)
 	}
 	p, errList := program.Load(path)
+	if len(errList) == 0 {
+		for _, e := range check.Check(p) {
+			if !e.Warning {
+				errList = append(errList, e)
+			}
+		}
+	}
 	if len(errList) > 0 {
 		t.Fatalf("load: %v", errList[0])
 	}
@@ -320,14 +338,14 @@ func TestScheduleParse(t *testing.T) {
 		s    ast.Schedule
 		want string
 	}{
-		{ast.Schedule{IsDuration: true, Dur: 5 * time.Minute}, "@every 5m0s"},
-		{ast.Schedule{IsDuration: true, Dur: 500 * time.Millisecond}, "@every 1s"}, // under a second rounds up to a second
-		{ast.Schedule{Spec: "09:00 Asia/Jerusalem"}, "CRON_TZ=Asia/Jerusalem 0 9 * * *"},
-		{ast.Schedule{Spec: "7:05 UTC"}, "CRON_TZ=UTC 5 7 * * *"},
-		{ast.Schedule{Spec: "cron 0 9 * * 1"}, "0 9 * * 1"},
-		{ast.Schedule{Spec: "cron TZ=Asia/Jerusalem 0 9 * * 1"}, "CRON_TZ=Asia/Jerusalem 0 9 * * 1"},
+		{ast.Schedule{Every: 5 * time.Minute}, "@every 5m0s"},
+		{ast.Schedule{Every: 500 * time.Millisecond}, "@every 1s"}, // under a second rounds up to a second
+		{ast.Schedule{At: "09:00 Asia/Jerusalem"}, "CRON_TZ=Asia/Jerusalem 0 9 * * *"},
+		{ast.Schedule{At: "7:05 UTC"}, "CRON_TZ=UTC 5 7 * * *"},
+		{ast.Schedule{Cron: "0 9 * * 1"}, "0 9 * * 1"},
+		{ast.Schedule{Cron: "TZ=Asia/Jerusalem 0 9 * * 1"}, "CRON_TZ=Asia/Jerusalem 0 9 * * 1"},
 	} {
-		got, e := cronSpec(c.s)
+		got, e := program.CronSpec(&c.s)
 		if e != nil || got != c.want {
 			t.Errorf("%+v: got %q %v, want %q", c.s, got, e, c.want)
 		}
@@ -336,11 +354,10 @@ func TestScheduleParse(t *testing.T) {
 	if now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC); err != nil || sch.Next(now).Sub(now) != time.Second {
 		t.Errorf("the rounded schedule must tick every second: %v", err)
 	}
-	for _, spec := range []string{"25:00 UTC", "09:00 Mars/Base", "tomorrow", "cron 0 9 *", "cron 61 9 * * *"} {
-		s := ast.Schedule{Spec: spec}
+	for _, s := range []ast.Schedule{{At: "25:00 UTC"}, {At: "09:00 Mars/Base"}, {At: "tomorrow"}, {Cron: "0 9 *"}, {Cron: "61 9 * * *"}} {
 		_, _, e := build(context.Background(), schedRT(t, s), ":0", t.TempDir())
 		if e == nil || e.Code != "bad_schedule" || e.Fix == "" {
-			t.Errorf("%q: %v", spec, e)
+			t.Errorf("%+v: %v", s, e)
 		}
 	}
 }
@@ -348,25 +365,28 @@ func TestScheduleParse(t *testing.T) {
 // schedRT is a runtime whose program carries sc as its only schedule.
 func schedRT(t *testing.T, sc ast.Schedule) *interp.Runtime {
 	rt := newRT(t, tickProg, nil)
-	sc.Call = rt.Prog.Schedules[0].Call
-	rt.Prog.Schedules = []ast.Schedule{sc}
+	sc.Action = rt.Prog.Schedules[0].Action
+	rt.Prog.Schedules = []*ast.Schedule{&sc}
 	return rt
 }
 
-const tickProg = `server s "S"
+const tickProg = `server "s" { description = "S" }
 
 secret API_TOKEN
 
-action tick() -> int
-  "Tick."
-{ return 1 }
+action "tick" {
+  description = "Tick."
+  output = int
+  do { 1 }
+}
 
-action bad() -> null
-  "Fails with a secret in the message."
-  allow net "api.test"
-{ fail("bad", "token " + http.get("https://api.test/x").tok) }
+action "bad" {
+  description = "Fails with a secret in the message."
+  output = any
+  do { GET("https://api.test/x").then(FAIL("bad", "token {_.tok}")) }
+}
 
-every 1s do tick()
+schedule "1s" { every = 1s, action = tick }
 `
 
 func readRuns(t *testing.T, dir string) []map[string]any {
@@ -414,11 +434,8 @@ func TestScheduleFailureIsLoggedScrubbed(t *testing.T) {
 	rt := newRT(t, tickProg, nil)
 	dir := t.TempDir()
 	sc := newScheduler(rt, dir)
-	call := rt.Prog.Schedules[0].Call
-	sc.job(context.Background(), ast.Schedule{Spec: "1s", Call: call})() // tick: ok
-	badCall := *call
-	badCall.Fn = &ast.Ident{Name: "bad"}
-	sc.job(context.Background(), ast.Schedule{Spec: "1s", Call: &badCall})()
+	sc.job(context.Background(), &ast.Schedule{Name: "1s", Action: "tick"})() // tick: ok
+	sc.job(context.Background(), &ast.Schedule{Name: "1s", Action: "bad"})()
 	runs := readRuns(t, dir)
 	if len(runs) != 2 || runs[0]["ok"] != true || runs[1]["ok"] != false {
 		t.Fatalf("runs: %v", runs)
@@ -448,7 +465,7 @@ func TestScheduleSkipOverlap(t *testing.T) {
 	var log syncBuf
 	sc.log = &log
 	entered, release := make(chan struct{}, 2), make(chan struct{})
-	sc.eval = func(context.Context, *ast.Call) (any, *errs.Error) {
+	sc.eval = func(context.Context, *ast.Schedule) (any, *errs.Error) {
 		entered <- struct{}{}
 		select {
 		case <-release:
@@ -539,14 +556,15 @@ func TestRunWithEmptyHostListensOnLoopbackOnly(t *testing.T) {
 	}
 }
 
-const slowProg = `server s "S"
+const slowProg = `server "s" { description = "S" }
 
-action slow() -> null
-  "Waits on the host."
-  allow net "api.test"
-{ http.get("https://api.test/x") }
+action "slow" {
+  description = "Waits on the host."
+  output = any
+  do { GET("https://api.test/x") }
+}
 
-every 1s do slow()
+schedule "slow" { every = 1s, action = slow }
 `
 
 // Run must return only after a running schedule has finished (spec ruling: stop cron, wait for jobs).
@@ -592,5 +610,48 @@ func TestWebhookIgnoresExtraBodyFields(t *testing.T) {
 	}
 	if code, out := do(t, "POST", ts.URL+"/hooks/ping", `{"action":"opened"}`, good); code != 200 || out != "1" {
 		t.Fatalf("no params: %d %s", code, out)
+	}
+}
+
+// A schedule's with is the action's input, and runs.jsonl records the block's name.
+func TestScheduleWithReachesTheAction(t *testing.T) {
+	rt := newRT(t, `action "note" {
+  description = "Fails with its input, so the run record shows it."
+  input { note: str "Text" }
+  output = any
+  do { FAIL("got", input.note) }
+}
+schedule "daily_note" { every = 1s, action = note, with = {note: "daily"} }
+`, nil)
+	dir := t.TempDir()
+	sc := newScheduler(rt, dir)
+	sc.job(context.Background(), rt.Prog.Schedules[0])()
+	runs := readRuns(t, dir)
+	b, _ := json.Marshal(runs)
+	if len(runs) != 1 || runs[0]["schedule"] != "daily_note" || runs[0]["action"] != "note" || !strings.Contains(string(b), `"message":"daily"`) {
+		t.Fatalf("runs: %s", b)
+	}
+}
+
+func TestEveryKindOfScheduleStarts(t *testing.T) {
+	rt := newRT(t, `action "tick" {
+  description = "Tick."
+  output = int
+  do { 1 }
+}
+schedule "a" { at = "09:00 Asia/Jerusalem", action = tick }
+schedule "b" { cron = "0 9 * * 1", action = tick }
+schedule "c" { cron = "TZ=Asia/Jerusalem 0 9 * * 1", action = tick }
+`, nil)
+	_, sc, e := build(context.Background(), rt, ":0", t.TempDir())
+	if e != nil || len(sc.cron.Entries()) != 3 {
+		t.Fatalf("%v", e)
+	}
+}
+
+func TestMissingSettingStopsStartup(t *testing.T) {
+	err := Run(context.Background(), newRT(t, "setting SKU\n", nil), "127.0.0.1:0", t.TempDir())
+	if e, ok := err.(*errs.Error); !ok || e.Code != "missing_setting" || !strings.Contains(e.Message, "SKU") {
+		t.Fatalf("want missing_setting, got %v", err)
 	}
 }

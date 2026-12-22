@@ -48,7 +48,7 @@ func JSONSchema(t Type) map[string]any {
 		}
 		return s
 	}
-	return map[string]any{} // Func has no JSON form
+	return map[string]any{} // a type with no JSON form
 }
 
 // nullable adds null to a schema's type list (and to its enum). A schema with no type, such as any, already allows null.

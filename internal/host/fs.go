@@ -29,23 +29,6 @@ func (r *Real) WriteFile(path string, b []byte) error {
 	return fsErr(os.WriteFile(path, b, 0o644), path)
 }
 
-func (r *Real) ListDir(path string) ([]string, error) {
-	es, err := os.ReadDir(path)
-	if err != nil {
-		return nil, fsErr(err, path)
-	}
-	out := make([]string, len(es))
-	for i, e := range es {
-		out[i] = e.Name()
-	}
-	return out, nil
-}
-
-func (r *Real) Exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
-}
-
 func fsErr(err error, path string) error {
 	if err == nil {
 		return nil

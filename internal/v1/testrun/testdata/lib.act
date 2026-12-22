@@ -1,9 +1,0 @@
-action one() -> int
-  "One."
-{
-  return 1
-}
-
-test "lib test" {
-  expect one() == 1
-}

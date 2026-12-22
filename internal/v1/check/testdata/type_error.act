@@ -1,7 +1,0 @@
-server t "t"
-
-action bad() -> int
-  "Adds wrongly."
-{
-  return 1 + "a"
-}

@@ -66,7 +66,7 @@ func Validate(t Type, v any, path string) (any, *errs.Error) {
 	case *Record:
 		return validateRecord(t, v, path)
 	}
-	return v, nil // Func and anything unknown: nothing to check
+	return v, nil // anything unknown: nothing to check
 }
 
 func validateRecord(t *Record, v any, path string) (any, *errs.Error) {
@@ -280,17 +280,6 @@ func Assignable(from, to Type) bool {
 					return false
 				}
 			case ff.Optional && !tf.Optional, !Assignable(ff.T, tf.T):
-				return false
-			}
-		}
-		return true
-	case *Func:
-		t, ok := to.(*Func)
-		if !ok || len(f.Params) != len(t.Params) || !Assignable(f.Ret, t.Ret) {
-			return false
-		}
-		for i := range f.Params {
-			if !Assignable(t.Params[i], f.Params[i]) { // parameters go the other way
 				return false
 			}
 		}

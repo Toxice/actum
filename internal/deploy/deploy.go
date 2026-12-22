@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/v1/program"
+	"github.com/toxice/actum/internal/program"
 )
 
 // Package variables so tests can replace the PATH lookup and the command, and never run a real railway.
@@ -120,11 +120,17 @@ func checkEnvIgnored(dir string) error {
 		"add the line .env to .railwayignore or .gitignore, then run: railway up")
 }
 
-// Variables lists the Railway variables to set: declared secret names and ACTUM_TOKEN, sorted. It never reads a value.
+// Variables lists the Railway variables to set, sorted: declared secrets, settings with no default (the server
+// does not start without them) and ACTUM_TOKEN. It never reads a value.
 func Variables(p *program.Program) []string {
 	set := map[string]bool{"ACTUM_TOKEN": true}
 	for name := range p.Secrets {
 		set[name] = true
+	}
+	for name, s := range p.Settings {
+		if !s.HasDefault {
+			set[name] = true
+		}
 	}
 	names := make([]string, 0, len(set))
 	for n := range set {

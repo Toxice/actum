@@ -12,8 +12,6 @@ import (
 	"github.com/toxice/actum/internal/check"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/program"
-	v1check "github.com/toxice/actum/internal/v1/check"
-	v1program "github.com/toxice/actum/internal/v1/program"
 )
 
 const version = "0.1.0"
@@ -135,18 +133,6 @@ func printErrs(w io.Writer, list []*errs.Error, scrub func(string) string, asJSO
 	for _, e := range list {
 		fmt.Fprintln(w, scrub(humanErr(e)))
 	}
-}
-
-// loadCheckedV1 is loadChecked for the commands still on v1: serve, types and deploy.
-func loadCheckedV1(file string, withCheck, asJSON bool, stderr io.Writer) (*v1program.Program, bool) {
-	p, lerrs := v1program.Load(file)
-	if len(lerrs) == 0 && withCheck {
-		lerrs = v1check.Check(p)
-	}
-	if len(lerrs) > 0 {
-		printErrs(stderr, lerrs, nil, asJSON)
-	}
-	return p, !hasErrors(lerrs)
 }
 
 // loadChecked loads and checks a program. It prints warnings to stderr and returns ok=false (after printing)
