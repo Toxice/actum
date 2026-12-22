@@ -2,11 +2,13 @@ package host
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -229,5 +231,51 @@ func TestMCPErrorIsNotCutByTheHost(t *testing.T) {
 	_, err := r.MCP(helperServer(t), "h", "long", nil)
 	if err == nil || !strings.Contains(err.Error(), "THE END") {
 		t.Errorf("err = %.80v", err)
+	}
+}
+
+// A connect that hangs holds up neither another caller past its own deadline nor Close.
+func TestMCPSlowConnectDoesNotHoldOthers(t *testing.T) {
+	var hits atomic.Int32
+	in := make(chan struct{}, 8)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		in <- struct{}{}
+		<-release
+	}))
+	defer srv.Close()
+	defer close(release)
+	r := NewReal(t.TempDir(), nil).(*Real)
+	base := WithMCPServer(context.Background(), MCPServer{Kind: "http", Target: srv.URL})
+	long, cancel := context.WithTimeout(base, 8*time.Second)
+	defer cancel()
+	first := make(chan error, 1)
+	go func() {
+		_, err := r.MCP(long, "h", "echo", nil)
+		first <- err
+	}()
+	<-in
+	short, stop := context.WithTimeout(base, 200*time.Millisecond)
+	defer stop()
+	start := time.Now()
+	if _, err := r.MCP(short, "h", "echo", nil); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 2*time.Second {
+		t.Errorf("the second caller: %v after %s", err, time.Since(start))
+	}
+	if hits.Load() != 1 {
+		t.Errorf("%d connects at once, want 1", hits.Load())
+	}
+	start = time.Now()
+	r.Close()
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("Close took %s", d)
+	}
+	select {
+	case err := <-first:
+		if err == nil {
+			t.Error("the connect that Close cut reported no error")
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("the first caller is still waiting after Close")
 	}
 }

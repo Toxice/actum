@@ -36,10 +36,24 @@ type ToolInfo struct {
 	InputSchema       map[string]any
 }
 
-// mcpConn is one lazily opened session. mu is held while connecting, so a server is dialed once.
+// mcpConn is one lazily opened session. dialing is held while connecting, so a server is dialed once, and a
+// caller can stop waiting for it; mu guards cs and is never held over I/O.
 type mcpConn struct {
-	mu sync.Mutex
-	cs *mcp.ClientSession
+	dialing chan struct{}
+	quit    context.Context // ends when the host closes
+	cut     context.CancelFunc
+	mu      sync.Mutex
+	cs      *mcp.ClientSession
+}
+
+func (c *mcpConn) session() *mcp.ClientSession {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cs
+}
+
+func closing() *errs.Error {
+	return errs.New("internal_error", "the host is closing", "run it again")
 }
 
 // MCP calls tool on the server named server, which the context describes (WithMCPServer).
@@ -105,20 +119,42 @@ func (r *Real) session(ctx context.Context, name string, srv MCPServer) (*mcp.Cl
 	}
 	c := r.mcpConns[name]
 	if c == nil {
-		c = &mcpConn{}
+		c = &mcpConn{dialing: make(chan struct{}, 1)}
+		c.quit, c.cut = context.WithCancel(context.Background())
 		r.mcpConns[name] = c
 	}
 	r.mcpMu.Unlock()
+	if cs := c.session(); cs != nil {
+		return cs, nil
+	}
+	select {
+	case c.dialing <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-c.quit.Done():
+		return nil, closing()
+	}
+	defer func() { <-c.dialing }()
+	if cs := c.session(); cs != nil {
+		return cs, nil
+	}
+	dctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(c.quit, cancel)()
+	cs, err := dial(dctx, name, srv)
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.cs == nil {
-		cs, err := dial(ctx, name, srv)
-		if err != nil {
-			return nil, err
-		}
+	closed := c.quit.Err() != nil
+	if err == nil && !closed {
 		c.cs = cs
 	}
-	return c.cs, nil
+	c.mu.Unlock()
+	if closed {
+		if cs != nil {
+			cs.Close()
+		}
+		return nil, closing()
+	}
+	return cs, err
 }
 
 func (r *Real) drop(name string, cs *mcp.ClientSession) {
@@ -144,12 +180,14 @@ func (r *Real) Close() error {
 	r.mcpConns = nil
 	r.mcpMu.Unlock()
 	for _, c := range conns {
+		c.cut() // a connect in progress gives up
 		c.mu.Lock()
-		if c.cs != nil {
-			c.cs.Close()
-			c.cs = nil
-		}
+		cs := c.cs
+		c.cs = nil
 		c.mu.Unlock()
+		if cs != nil {
+			cs.Close()
+		}
 	}
 	return nil
 }
