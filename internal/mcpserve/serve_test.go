@@ -412,7 +412,7 @@ action "show" {
 }
 
 func TestHTTPHandlerServes(t *testing.T) {
-	if HTTPHandler(mcp.NewServer(&mcp.Implementation{Name: "x", Version: "1"}, nil)) == nil {
+	if HTTPHandler(mcp.NewServer(&mcp.Implementation{Name: "x", Version: "1"}, nil), false) == nil {
 		t.Fatal("nil handler")
 	}
 }

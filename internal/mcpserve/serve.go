@@ -107,7 +107,8 @@ func ServeStdio(ctx context.Context, s *mcp.Server) error {
 	return s.Run(ctx, &mcp.IOTransport{Reader: os.Stdin, Writer: out})
 }
 
-// HTTPHandler serves s over streamable HTTP; package serve mounts it at /mcp.
-func HTTPHandler(s *mcp.Server) http.Handler {
-	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, nil)
+// HTTPHandler serves s over streamable HTTP; package serve mounts it at /mcp. anyHost: a token guards it, so the
+// SDK's DNS rebinding check, which refuses a proxy's Host on a loopback address, is off.
+func HTTPHandler(s *mcp.Server, anyHost bool) http.Handler {
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{DisableLocalhostProtection: anyHost})
 }
