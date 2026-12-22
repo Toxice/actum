@@ -108,7 +108,7 @@ actum deploy f.act [--json]              Dockerfile and Railway steps
 actum version
 ```
 
-`serve --http :8080` listens on 127.0.0.1 only. Any other address needs `ACTUM_TOKEN`, which clients send as a bearer token. Every webhook needs its own `token`.
+`serve --http :8080` listens on 127.0.0.1 only. Any other address needs `ACTUM_TOKEN`, which clients send as a bearer token. Every webhook needs its own `token`. Without `ACTUM_TOKEN`, every route except the webhooks also refuses a `Host` other than this machine (403 `forbidden_host`). A webhook or A2A caller that hangs up does not stop its action; if the action then fails, `serve` logs it on stderr.
 
 `deploy` needs the Linux binary next to your `.act` file (copy `dist/actum-linux` there). It runs `railway up` if the Railway CLI is installed, and refuses while a `.env` could be uploaded.
 
@@ -133,11 +133,14 @@ Not supported: streaming, push notifications, cancelling, and follow-up messages
 ## Limits to know
 
 - A symbolic link or Windows junction inside an allowed folder is followed, even to a target outside it. Do not allow a folder that someone else can fill.
+- A path built at run time cannot reach `.env`, the data folder (`.actum` or `ACTUM_DATA_DIR`) or the program's `.act` files, unless `allow` names that exact file or the code writes the path out.
 - `RUN` arguments are not path-checked, and allowing a program allows whatever it can do.
-- A program you `RUN` that prints a secret hands it to the next step. `serve` still hides it in results.
+- A program you `RUN` that prints a secret hands it to the next step. Results, logs and errors show it as `***`, also after repeated JSON encoding (up to five times) and in quoted form. A program or action that changes it first (base64, hex, splitting it) gets it through.
+- On Windows a `.bat` or `.cmd` program (`npm` and `npx` are two) is run by `cmd.exe`, so an argument holding any of `" % & | < > ^ ! ( )`, a line break or NUL is refused with `run_failed`. Call the real `.exe` instead, for example `node` with the script's path, or pass the text with `stdin`.
 - Text put into a URL with `{...}` is not escaped. Use `.query()` for free text.
 - One action call stops at 1,000,000 list items; a script near that limit can use a lot of memory.
 - Two actions that lock two store keys in opposite order fail with an error after 5 seconds. `check` warns only when one of the keys is built at run time.
+- A key's lock belongs to the action or `map` item that read it. `check` warns `lock_released_early` when the key is saved outside it; keys built at run time are not checked.
 
 ## Examples
 
