@@ -28,9 +28,36 @@ var events = map[string]string{"before_tool": "PreToolUse", "after_tool": "PostT
 
 var stopRe = regexp.MustCompile(`"hook_event_name"\s*:\s*"(Subagent)?Stop"|"stop_hook_active"`)
 
+// top is the event's own fields, for valid JSON. What the model wrote sits deeper, in tool_input, and must not
+// decide what kind of event this is.
+func top(stdin []byte) (fields map[string]json.RawMessage, name string, valid bool) {
+	err := json.Unmarshal(stdin, &fields)
+	if err != nil && !json.Valid(stdin) && !strings.Contains(err.Error(), "exceeded max depth") {
+		return nil, "", false
+	}
+	_ = json.Unmarshal(fields["hook_event_name"], &name)
+	return fields, name, true
+}
+
 // IsStop reports a Stop event. Nothing may block one, or the agent could never finish, so it reads even
 // broken input.
-func IsStop(stdin []byte) bool { return stopRe.Match(stdin) }
+func IsStop(stdin []byte) bool {
+	fields, name, valid := top(stdin)
+	if !valid {
+		return stopRe.Match(stdin)
+	}
+	_, active := fields["stop_hook_active"]
+	return name == "Stop" || name == "SubagentStop" || name == "" && active
+}
+
+// preToolUse reports an event that a failure should block.
+func preToolUse(stdin []byte) bool {
+	_, name, valid := top(stdin)
+	if !valid {
+		return bytes.Contains(stdin, []byte(`"PreToolUse"`))
+	}
+	return name == "PreToolUse"
+}
 
 // Active reports that the harness is already continuing because of a stop hook.
 func Active(stdin []byte) bool {
@@ -57,7 +84,7 @@ func Run(rt *interp.Runtime, name string, stdin []byte) (stdout []byte, exit int
 	fail := func(msg string) ([]byte, int, string) {
 		a := rt.Prog.Actions[name]
 		code := FailCode(stdin)
-		if a != nil && a.Kind == "hook" && a.On == "stop" && !bytes.Contains(stdin, []byte(`"PreToolUse"`)) {
+		if a != nil && a.Kind == "hook" && a.On == "stop" && !preToolUse(stdin) {
 			code = 1
 		}
 		return nil, code, rt.ScrubText(msg)
