@@ -196,3 +196,9 @@ These lines are exported from the build ledger, `.superpowers/sdd/2026-12-22-act
 - Task 18: Ruling: `types --grpc` takes an optional .act file: cache and .env are next to it, else in the current folder; without --refresh an existing cache is printed with no connection; --auth over grpc:// is refused off loopback (no allow exists here) — plan's test line gives no file — a cache written from another folder is not found by check
 - Task 18: Ruling: HANDOFF.md not updated at this stop point — the task forbids editing it — the controller updates it
 - Licences: Ruling: the file also holds the Go standard library's LICENSE and PATENTS and covers windows, linux and darwin builds — all are linked into a released binary — none
+
+## Final review fixes
+
+- Final: Ruling: ( and ) stay refused — probed: in a batch file's own if block, %~1 = "x) else (echo INJ" ran echo — cost if wrong: names such as "a(1)" cannot be passed to a .cmd
+- Final: Ruling: a batch file is started by System32\cmd.exe /d /v:off /c with a command line Actum writes, not by Windows' implicit cmd.exe — before, a batch file in a folder with a space plus an argument with a space did not start at all; also skips AutoRun and delayed expansion — cost if wrong: a script relying on AutoRun
+- Final: Ruling: % in the batch file's own path is refused too — cmd.exe expands it even inside quotes — cost if wrong: such a folder cannot hold a .cmd Actum runs
