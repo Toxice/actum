@@ -225,6 +225,9 @@ func (rt *Runtime) Eval(ctx context.Context, x ast.Expr) (any, *errs.Error) {
 // RunCodeMode runs a model-written chain: it sees the actions and the pure steps, nothing else.
 func (rt *Runtime) RunCodeMode(ctx context.Context, c *ast.Chain) (any, *errs.Error) {
 	return rt.run(func() (any, *errs.Error) {
+		if err := rt.refuse(c); err != nil {
+			return nil, err
+		}
 		f := rt.newFrame(ctx)
 		f.codemode, f.it, f.input = true, value.NewObject(), value.NewObject()
 		defer f.holds.release()

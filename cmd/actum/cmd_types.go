@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/v1/ast"
-	"github.com/toxice/actum/internal/v1/mcpserve"
+	"github.com/toxice/actum/internal/mcpserve"
 )
 
 func cmdTypes(args []string, stdout, stderr io.Writer) int {
@@ -29,7 +29,7 @@ func cmdTypes(args []string, stdout, stderr io.Writer) int {
 	if len(pos) != 1 {
 		return usageErr(stderr, "types needs one file")
 	}
-	p, ok := loadCheckedV1(pos[0], false, *asJSON, stderr)
+	p, ok := loadChecked(pos[0], false, *asJSON, stderr)
 	if !ok {
 		return 1
 	}
@@ -41,18 +41,13 @@ func cmdTypes(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, string(b))
 		return 0
 	}
-	names := make([]string, 0, len(p.Actions))
-	for n := range p.Actions {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	for _, n := range names {
-		fmt.Fprintln(stdout, p.Signature(p.Actions[n]))
+	for _, a := range p.Tools() {
+		fmt.Fprintln(stdout, p.Signature(a))
 	}
 	return 0
 }
 
-func typesMCP(name string, decls map[string]*ast.MCPDecl, dir string, asJSON bool, stdout, stderr io.Writer) int {
+func typesMCP(name string, decls map[string]*ast.MCP, dir string, asJSON bool, stdout, stderr io.Writer) int {
 	d, ok := decls[name]
 	if !ok {
 		names := make([]string, 0, len(decls))
@@ -60,7 +55,7 @@ func typesMCP(name string, decls map[string]*ast.MCPDecl, dir string, asJSON boo
 			names = append(names, n)
 		}
 		sort.Strings(names)
-		printErrs(stderr, []*errs.Error{errs.New("unknown_name", "no mcp server named "+name+" is declared", "declare it with: mcp "+name+` = stdio "cmd" or http "url"; declared: `+strings.Join(names, ", "))}, nil, asJSON)
+		printErrs(stderr, []*errs.Error{errs.New("unknown_name", "no mcp server named "+name+" is declared", "declare it with: mcp \""+name+`" { stdio = "command" } or { http = "https://..." }; declared: `+strings.Join(names, ", "))}, nil, asJSON)
 		return 1
 	}
 	srv := host.MCPServer{Kind: d.Kind, Target: d.Target}

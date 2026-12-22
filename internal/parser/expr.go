@@ -77,8 +77,10 @@ func (p *parser) binary(lv int) ast.Expr {
 		return &ast.Not{Pos: pos, X: p.binary(lv)}
 	}
 	l := p.binary(lv + 1)
+	defer func(d int) { p.depth = d }(p.depth)
 	for slices.Contains(binLevels[lv], p.peek().Kind) {
 		op := p.next()
+		p.enter(op.Pos) // a + b + c + ... is a deep tree too
 		l = &ast.Binary{Pos: l.P(), Op: op.Text, L: l, R: p.binary(lv + 1)}
 		if lv == compareLevel && slices.Contains(binLevels[lv], p.peek().Kind) {
 			p.fail(p.peek().Pos, "comparisons cannot be chained", "join two comparisons with and, as in a < b and b < c")
