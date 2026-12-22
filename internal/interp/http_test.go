@@ -631,3 +631,30 @@ func TestBackoffJitterAfterCap(t *testing.T) {
 		t.Errorf("backoff(100) = %v, want 24s and no overflow", pol.backoff(100))
 	}
 }
+
+// Another scheme, host or port is another service: it gets no secret. The default port is the same service.
+func TestRedirectToAnotherOriginDropsSecretHeaders(t *testing.T) {
+	for _, c := range []struct {
+		from, to string
+		kept     bool
+	}{
+		{"https://a.example/x", "https://a.example:443/y", true},
+		{"https://a.example:443/x", "https://A.example/y", true},
+		{"http://a.example/x", "http://a.example:80/y", true},
+		{"https://a.example/x", "https://a.example:9999/y", false},
+		{"https://a.example:8443/x", "https://a.example:9999/y", false},
+		{"http://127.0.0.1:18080/x", "http://127.0.0.1:19999/y", false},
+		{"http://a.example/x", "https://a.example/y", false},
+	} {
+		h := &redirHost{fakeHost: fakeHost{env: keys}, loc: c.to}
+		rt := newRT(t, "secret KEY\n"+one(`GET("`+c.from+`").auth(KEY).header("X-Api-Key", KEY)`), h)
+		if got := call(t, rt, "t", ""); got != `"ok"` || len(h.reqs) != 2 {
+			t.Fatalf("%s: %s, %d requests", c.to, got, len(h.reqs))
+		}
+		_, key := h.reqs[1].Headers["X-Api-Key"]
+		_, auth := h.reqs[1].Headers["Authorization"]
+		if key != c.kept || auth != c.kept {
+			t.Errorf("%s -> %s: key %v auth %v, want %v", c.from, c.to, key, auth, c.kept)
+		}
+	}
+}
