@@ -217,12 +217,13 @@ func (f *frame) step(s *ast.Step) (any, *errs.Error) {
 	return g.eval(handler) // an error in here is not caught by the other catches of this step
 }
 
-// catchable is false for the current call's own deadline and own item limit. A nested action's timeout
-// ends in that action, so its caller may catch it.
+// catchable is false once the current call's own context is over (its deadline, or a cancel), and for its own
+// item limit. A nested action's or a step's own timeout ends there, so the caller may catch it.
 func (f *frame) catchable(e *errs.Error) bool {
+	if f.ctx.Err() != nil {
+		return false
+	}
 	switch e.Code {
-	case "timeout":
-		return f.ctx.Err() != context.DeadlineExceeded
 	case "loop_limit":
 		return atomic.LoadInt64(f.loops) <= loopLimit
 	}

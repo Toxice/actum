@@ -39,7 +39,7 @@ func listenAddr(addr string) string {
 }
 
 // build checks the start-up conditions and returns the HTTP handler and the scheduler (not yet started).
-func build(ctx context.Context, rt *interp.Runtime, addr, dataDir string) (http.Handler, *scheduler, *errs.Error) {
+func build(_ context.Context, rt *interp.Runtime, addr, dataDir string) (http.Handler, *scheduler, *errs.Error) {
 	local, e := isLocal(addr)
 	if e != nil {
 		return nil, nil, e
@@ -61,7 +61,7 @@ func build(ctx context.Context, rt *interp.Runtime, addr, dataDir string) (http.
 	}
 	sc := newScheduler(rt, dataDir)
 	sc.calls = newCalls(rt)
-	if e := sc.add(ctx, rt.Prog.Schedules); e != nil {
+	if e := sc.add(sc.calls.quit, rt.Prog.Schedules); e != nil { // a schedule is cancelled only as other calls are
 		return nil, nil, e
 	}
 	mux := http.NewServeMux()
@@ -143,12 +143,21 @@ func Run(ctx context.Context, rt *interp.Runtime, addr string, dataDir string) e
 		return errs.New("serve_failed", rt.ScrubText(err.Error()), "restart the server")
 	case <-ctx.Done():
 	}
+	running := sc.cron.Stop() // first, so no schedule starts while the server drains; done when the running ones are
 	shut, cancel := context.WithTimeout(context.Background(), shutdownLimit)
 	defer cancel()
 	if err := srv.Shutdown(shut); err != nil { // a client holding an MCP stream open can outlast the timeout
 		srv.Close()
 		sc.calls.stop()
 	}
-	sc.stop()
+	select {
+	case <-running.Done():
+	case <-shut.Done():
+		sc.calls.stop()
+		select {
+		case <-running.Done(): // cancelled, and recorded in runs.jsonl
+		case <-time.After(3 * time.Second): // a program it runs may take this long to die
+		}
+	}
 	return nil
 }
