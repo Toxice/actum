@@ -4,8 +4,10 @@ package deploy
 import (
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -28,7 +30,7 @@ var entryPat = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._/-]*$`)
 const cmdTemplate = `CMD ["sh", "-c", "actum serve %s --http 0.0.0.0:${PORT:-8080}"]`
 
 // ignoreText keeps secrets and the local store out of the build context. actum-linux is not listed: the local-binary variant needs it.
-const ignoreText = ".env\n.actum/\n"
+const ignoreText = "**/.env\n**/[.][eE][nN][vV]\n.actum/\n**/.actum/\n"
 
 // writeNew creates path with text unless it already exists. It reports whether it wrote the file.
 func writeNew(path, text string) (bool, error) {
@@ -91,30 +93,106 @@ func WriteIgnoreFiles(dir string) ([]string, error) {
 	return wrote, nil
 }
 
-// checkEnvIgnored refuses when dir/.env exists and neither .railwayignore nor .gitignore lists it, because
-// `railway up` would upload the secrets in it.
+// checkEnvIgnored refuses when a .env file, in this folder or below and in any letter case, would be uploaded by
+// `railway up` or copied into the image. The upload is judged by .railwayignore, else .gitignore; the image by
+// .dockerignore, which a Dockerfile's `COPY . .` needs.
 func checkEnvIgnored(dir string) error {
-	if _, err := os.Stat(filepath.Join(dir, ".env")); os.IsNotExist(err) {
+	var found []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.EqualFold(d.Name(), ".env") {
+			rel, rerr := filepath.Rel(dir, p)
+			if rerr != nil {
+				return rerr
+			}
+			found = append(found, filepath.ToSlash(rel))
+		}
 		return nil
-	} else if err != nil {
-		return errs.New("read_failed", err.Error(), "check that the .env file is readable")
+	})
+	if err != nil {
+		return errs.New("read_failed", err.Error(), "check that the folder can be read, so no .env in it is missed")
 	}
-	for _, name := range []string{".railwayignore", ".gitignore"} {
+	if len(found) == 0 {
+		return nil
+	}
+	read := func(name string) (string, bool, error) {
 		b, err := os.ReadFile(filepath.Join(dir, name))
 		if os.IsNotExist(err) {
-			continue
+			return "", false, nil
 		}
 		if err != nil {
-			return errs.New("read_failed", err.Error(), "check that "+name+" is readable")
+			return "", false, errs.New("read_failed", err.Error(), "check that "+name+" is readable")
 		}
-		for _, line := range strings.Split(string(b), "\n") {
-			if l := strings.TrimSpace(line); l == ".env" || l == "/.env" {
-				return nil
-			}
+		return string(b), true, nil
+	}
+	upName := ".railwayignore"
+	up, ok, err := read(upName)
+	if err == nil && !ok {
+		upName = ".gitignore"
+		up, _, err = read(upName)
+	}
+	if err != nil {
+		return err
+	}
+	image, hasImage, err := read(".dockerignore")
+	if err != nil {
+		return err
+	}
+	_, dockerErr := os.Stat(filepath.Join(dir, "Dockerfile"))
+	for _, rel := range found {
+		name := ""
+		if !ignored(up, rel, false) {
+			name = upName
+		} else if (hasImage || dockerErr == nil) && !ignored(image, rel, true) {
+			name = ".dockerignore"
+		}
+		if name != "" {
+			return errs.New("secret_upload", "railway up would upload "+rel+", which holds your secrets",
+				"add the line **/[.][eE][nN][vV] to "+name+" (with no later ! line that takes it back), then run: railway up")
 		}
 	}
-	return errs.New("secret_upload", "railway up would upload .env, which holds your secrets",
-		"add the line .env to .railwayignore or .gitignore, then run: railway up")
+	return nil
+}
+
+// ignored reports whether the rules leave out the file at rel: the last line that matches it or a folder above
+// it decides. Docker's patterns start at the root; git's without a slash match at any depth.
+// shortcut: a ! line with ** in its middle counts as matching, which only refuses more.
+func ignored(rules, rel string, docker bool) bool {
+	out := false
+	for _, line := range strings.Split(rules, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		pat, negated := strings.CutPrefix(line, "!")
+		dirOnly := strings.HasSuffix(pat, "/")
+		pat = strings.TrimSuffix(pat, "/")
+		anchored := docker || strings.Contains(pat, "/")
+		pat = strings.TrimPrefix(pat, "/")
+		if rest, ok := strings.CutPrefix(pat, "**/"); ok {
+			pat, anchored = rest, false
+		}
+		hit := negated && strings.Contains(pat, "**")
+		parts := strings.Split(rel, "/")
+		for i := range parts {
+			if dirOnly && !docker && i == len(parts)-1 {
+				break // "x/" names a folder, not the file
+			}
+			name := parts[i]
+			if anchored {
+				name = strings.Join(parts[:i+1], "/")
+			}
+			if ok, _ := path.Match(pat, name); ok {
+				hit = true
+			}
+		}
+		if hit {
+			out = !negated
+		}
+	}
+	return out
 }
 
 // Variables lists the Railway variables to set, sorted: declared secrets, settings with no default (the server
