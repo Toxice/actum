@@ -172,3 +172,27 @@ These lines are exported from the build ledger, `.superpowers/sdd/2026-12-22-act
 - Final: minor (deferred): a hostile chain inside the 1,000,000-item limit can briefly use about 1 GB of memory.
 - Incident: the implementer ran `rm -rf examples/.actum` without checking that it existed. It is gitignored local store data; whether it existed is unknown. Tell the user.
 - Final: minor (deferred): `hooks print` also prints hooks whose match is server/tool, which never fires in Claude Code; guards run in file order, so a later REWRITE is not re-checked by an earlier hook.
+
+## gRPC (Tasks 17-18) and licences
+
+- Task 17: Ruling: licences allow it — protocompile v0.14.1 and grpc-go are Apache-2.0 (protocompile's text compared with apache.org: identical; grpc-go has a NOTICE.txt), protobuf-go is BSD-3; all fit an MIT project. Duty: binaries must ship the licence texts and gRPC's NOTICE. Add THIRD_PARTY_LICENSES.md covering every module linked into the binary, not only gRPC — cost if wrong: a missing notice in a release.
+- Task 17: Ruling: grpc and protobuf brought up golang.org/x/{net,oauth2,sync,sys,text} and genproto/googleapis/rpc — required by the approved modules — none
+- Task 17: Ruling: plaintext grpc:// to another machine needs the exact host in allow; an inferred host or "*.domain" is not enough — design says "unless an allow names the host", and a dynamic target could otherwise drop TLS on a wildcard — loosen to perms.Set.Host
+- Task 17: Ruling: loopback means localhost, 127.0.0.0/8 or ::1 — same — none
+- Task 17: Ruling: the address must carry a port; the host is lower-cased and limited to name/IPv4/IPv6 characters — the cache file is named after it — add a default 443
+- Task 17: Ruling: mock GRPC "host/pkg.Svc/Method" matches with or without the port — billing.act's mock has none — none
+- Task 17: Ruling: enum = its name, an unknown number stays an int; bytes = base64 str; map = record with str keys; oneof = only the set member; unset message or optional = null; Timestamp and Duration = their ProtoJSON text; wrappers = the value or null; Struct, Value, Any = plain JSON; uint64 past int64 = its digits as str; NaN, Infinity = str; an Any whose type is not in the schema = grpc_error — design 5.11 names only int64 and enums — change host/grpcjson.go
+- Task 17: Ruling: a stream counts each message as at least 100 bytes of its JSON toward the 10 MB limit — endless empty messages would otherwise fill memory — a legitimate stream of more than about 100,000 tiny messages is too_large
+- Task 17: Ruling: reflected schemas are kept for the life of the process — one reflection per service — serve needs a restart after the remote schema changes
+- Task 17: Ruling: no DNS service config and no grpc-internal retries (only the step's retry) — a write must not be repeated without safe — none
+- Task 17: Ruling: GRPCRequest has Dir besides Proto (.proto is read inside Dir only) — plan's struct had no root — none
+- Task 18: Ruling: Find takes the .proto folder and the cache folder separately — .proto is relative to the .act file that writes it, the cache to the program's folder — none
+- Task 18: Ruling: .proto(...) must be a literal, end in .proto and stay in the .act file's folder or below; imports are read inside the .proto's folder (os.Root also stops links out); google/protobuf/* are bundled; no READ permission is needed, it is part of the program like `use` — design 5.11 says nothing about containment — a shared ../protos folder is refused: move it or loosen ProtoPath
+- Task 18: Ruling: a .proto file over 1 MB, more than 200 files, or nesting past 200 is refused — deep nesting costs memory out of all proportion — raise the constants
+- Task 18: Ruling: a corrupt cache is a check error and a run error, not silently skipped to reflection — a fix (--refresh) exists — delete the file
+- Task 18: Ruling: a cache that lacks the service counts as no source (warning, reflection at run time); a cache or .proto that has the service but not the method is an error — the order is .proto, cache, reflection — a stale cache must be refreshed by hand
+- Task 18: Ruling: a target built at run time gives grpc_schema_missing even with .proto — the method is unknown until the call — none
+- Task 18: Ruling: response types: message and `optional` fields are T?, oneof members may be left out, recursion and past 2000 fields are any — matches what the run returns — none
+- Task 18: Ruling: `types --grpc` takes an optional .act file: cache and .env are next to it, else in the current folder; without --refresh an existing cache is printed with no connection; --auth over grpc:// is refused off loopback (no allow exists here) — plan's test line gives no file — a cache written from another folder is not found by check
+- Task 18: Ruling: HANDOFF.md not updated at this stop point — the task forbids editing it — the controller updates it
+- Licences: Ruling: the file also holds the Go standard library's LICENSE and PATENTS and covers windows, linux and darwin builds — all are linked into a released binary — none

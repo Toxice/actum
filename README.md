@@ -8,7 +8,7 @@ A small language for writing MCP servers and agent automations, with permissions
 
 AI agents write Actum programs, and other agents call them as tools. One `.act` file holds what would otherwise be an MCP SDK, an HTTP client, retry code, secret loading and a scheduler. The interpreter is a single Go binary.
 
-**Status:** v0.2.0, experimental. The v2 syntax replaces v1's and old `.act` files do not run. Anthropic is the only LLM provider. Licensed under [MIT](LICENSE).
+**Status:** v0.2.0, experimental. The v2 syntax replaces v1's and old `.act` files do not run. Anthropic is the only LLM provider. Licensed under [MIT](LICENSE). The licences of what the binary links are in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 ## What it looks like
 
