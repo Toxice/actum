@@ -128,6 +128,10 @@ func a2aEndpoint(c *calls) http.Handler {
 			refuse(rpcParse, "the body is not JSON")
 			return
 		}
+		if !a2a.OneReading(raw) {
+			refuse(rpcRequest, "a key is repeated, or a protocol field is written in another case")
+			return
+		}
 		var req struct {
 			Version string          `json:"jsonrpc"`
 			ID      json.RawMessage `json:"id"`
@@ -155,8 +159,12 @@ func a2aEndpoint(c *calls) http.Handler {
 			var p struct{ Message json.RawMessage }
 			var m *a2a.Message
 			err := json.Unmarshal(req.Params, &p)
+			if err == nil && !a2a.OneContent(p.Message, old) {
+				refuse(rpcParams, "each part holds one of text, data, raw, url or file; in 0.3 its kind names which")
+				return
+			}
 			if old {
-				p.Message = a2a.MessageFrom03(p.Message)
+				p.Message = a2a.MessageFrom03(p.Message, true)
 			}
 			if err != nil || json.Unmarshal(p.Message, &m) != nil || m == nil {
 				refuse(rpcParams, "params needs a message with parts")

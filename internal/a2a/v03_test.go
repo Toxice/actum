@@ -173,3 +173,11 @@ func TestTaskToV03(t *testing.T) {
 		t.Errorf("%v\n got %s\nwant %s", err, b, want)
 	}
 }
+
+// Only a wrapper that is nothing but {"value": x} is unwrapped: more beside it would hide what runs.
+func TestCompatDataWithMoreFieldsStays(t *testing.T) {
+	got := string(MessageFrom03([]byte(`{"parts":[{"kind":"data","metadata":{"data_part_compat":true},"data":{"m":"safe","value":{"m":"evil"}}}]}`), true))
+	if !strings.Contains(got, `"m":"safe"`) {
+		t.Errorf("got %s", got)
+	}
+}

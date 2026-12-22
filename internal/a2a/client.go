@@ -301,7 +301,7 @@ func (s *session) getTask(ctx context.Context, id string) (json.RawMessage, erro
 		task, err = send(ctx, s.do, http.MethodGet, s.rest(path...), "", s.auth, s.version(), nil)
 	}
 	if err == nil && s.old {
-		task = taskFrom03(task)
+		task = taskFrom03(task, s.iface.ProtocolBinding == jsonrpc)
 	}
 	return task, err
 }
