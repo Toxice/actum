@@ -120,7 +120,9 @@ A `hook` block answers Claude Code's `PreToolUse`, `PostToolUse` or `Stop` event
 
 ## A2A
 
-`ASK("https://agent.example.com", "...")` calls an [A2A](https://a2a-protocol.org) 1.x agent over JSON-RPC or HTTP+JSON. With `server { a2a { action = x, version = "1.0.0" } }`, `serve --http` publishes `/.well-known/agent-card.json` and a JSON-RPC endpoint at `/a2a` for that one action. See [examples/triage_agent.act](examples/triage_agent.act) and [examples/research_desk.act](examples/research_desk.act).
+`ASK("https://agent.example.com", "...")` calls an [A2A](https://a2a-protocol.org) 1.x or 0.3 agent over JSON-RPC or HTTP+JSON, preferring 1.x when the card offers both. With `server { a2a { action = x, version = "1.0.0" } }`, `serve --http` publishes `/.well-known/agent-card.json` and a JSON-RPC endpoint at `/a2a` for that one action, which answers both versions (the method name decides). See [examples/triage_agent.act](examples/triage_agent.act) and [examples/research_desk.act](examples/research_desk.act).
+
+Both versions were tested on loopback against the official Python SDK (a2a-sdk 1.4.1): its 1.0 and 0.3 clients calling Actum, and `ASK` calling its servers in 1.0 and 0.3, each over JSON-RPC and HTTP+JSON.
 
 Not supported: streaming, push notifications, cancelling, and follow-up messages on a task. `ASK` reads the card from the host's root without credentials. The card's endpoint address is taken from the request's `Host` header.
 

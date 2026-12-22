@@ -49,13 +49,26 @@ func FetchCard(ctx context.Context, do Doer, agentURL string) (*Card, error) {
 	if err != nil {
 		return nil, err
 	}
-	b, err := send(ctx, do, http.MethodGet, u.ResolveReference(&url.URL{Path: cardPath}), "", "", nil)
+	b, err := send(ctx, do, http.MethodGet, u.ResolveReference(&url.URL{Path: cardPath}), "", "", "1.0", nil)
 	if err != nil {
 		return nil, err
 	}
 	var c Card
 	if json.Unmarshal(b, &c) != nil {
 		return nil, fail("the agent card of "+u.Host+" is not a JSON agent card", "check that the URL is an A2A agent's")
+	}
+	if c.URL != "" { // a 0.3 card names its interfaces its own way
+		version, transport := c.ProtocolVersion, c.PreferredTransport
+		if version == "" {
+			version = "0.3.0"
+		}
+		if transport == "" {
+			transport = jsonrpc
+		}
+		c.SupportedInterfaces = append(c.SupportedInterfaces, Interface{URL: c.URL, ProtocolBinding: transport, ProtocolVersion: version})
+		for _, a := range c.AdditionalInterfaces {
+			c.SupportedInterfaces = append(c.SupportedInterfaces, Interface{URL: a.URL, ProtocolBinding: a.Transport, ProtocolVersion: version})
+		}
 	}
 	return &c, nil
 }
@@ -81,6 +94,31 @@ type session struct {
 	auth  string
 	iface Interface
 	url   *url.URL
+	old   bool // it speaks 0.3
+}
+
+func (s *session) version() string {
+	if s.old {
+		return "0.3"
+	}
+	return "1.0"
+}
+
+// choose is the first usable 1.x interface, else the first usable 0.3 one.
+func choose(list []Interface) (Interface, bool, bool) {
+	for _, old := range []bool{false, true} {
+		for _, f := range list {
+			v := f.ProtocolVersion
+			speaks := v == "" || strings.HasPrefix(v, "1.")
+			if old {
+				speaks = v == "0.3" || strings.HasPrefix(v, "0.3.")
+			}
+			if speaks && (f.ProtocolBinding == jsonrpc || f.ProtocolBinding == httpJSON) {
+				return f, old, true
+			}
+		}
+	}
+	return Interface{}, false, false
 }
 
 // Ask sends r.Text to the agent and waits for its answer. SendMessage goes out once: A2A does not promise
@@ -97,13 +135,11 @@ func Ask(ctx context.Context, do Doer, r Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	i := slices.IndexFunc(card.SupportedInterfaces, func(f Interface) bool {
-		return (f.ProtocolBinding == jsonrpc || f.ProtocolBinding == httpJSON) && (f.ProtocolVersion == "" || strings.HasPrefix(f.ProtocolVersion, "1."))
-	})
-	if i < 0 {
-		return nil, fail(home.Host+" offers no interface that speaks A2A 1.x over JSON-RPC or HTTP+JSON", "ask the agent's owner for one of those bindings")
+	iface, old, ok := choose(card.SupportedInterfaces)
+	if !ok {
+		return nil, fail(home.Host+" offers no interface that speaks A2A 1.x or 0.3 over JSON-RPC or HTTP+JSON", "ask the agent's owner for one of those")
 	}
-	s := &session{do: do, iface: card.SupportedInterfaces[i]}
+	s := &session{do: do, iface: iface, old: old}
 	if s.url, err = webURL(s.iface.URL); err != nil {
 		return nil, err
 	}
@@ -120,19 +156,22 @@ func Ask(ctx context.Context, do Doer, r Request) (any, error) {
 		s.auth = "Basic " + r.Basic
 	}
 
-	msg := Message{MessageID: rand.Text(), Role: "ROLE_USER", Parts: []Part{{Text: &r.Text}}}
+	var msg any = Message{MessageID: rand.Text(), Role: "ROLE_USER", Parts: []Part{{Text: &r.Text}}}
+	if s.old {
+		msg = message03(rand.Text(), r.Text, s.iface.ProtocolBinding == jsonrpc)
+	}
 	result, err := s.sendMessage(ctx, msg)
 	if err != nil {
 		return nil, err
 	}
 	var one struct{ Task, Message json.RawMessage }
 	if json.Unmarshal(result, &one) != nil || present(one.Task) == present(one.Message) {
-		return nil, odd(home.Host)
+		return nil, s.odd()
 	}
 	if present(one.Message) {
 		var m Message
 		if json.Unmarshal(one.Message, &m) != nil {
-			return nil, odd(home.Host)
+			return nil, s.odd()
 		}
 		return output(r, one.Message, m.Parts)
 	}
@@ -140,7 +179,7 @@ func Ask(ctx context.Context, do Doer, r Request) (any, error) {
 	for wait := firstPoll; ; wait = min(wait*2, maxPoll) {
 		var t Task
 		if json.Unmarshal(raw, &t) != nil {
-			return nil, odd(home.Host)
+			return nil, s.odd()
 		}
 		switch state := strings.TrimPrefix(t.Status.State, "TASK_STATE_"); state {
 		case "COMPLETED":
@@ -153,10 +192,10 @@ func Ask(ctx context.Context, do Doer, r Request) (any, error) {
 			return nil, fail("the agent's task ended in the state TASK_STATE_"+state+why, "change the request, or handle it with .catch(\"a2a_error\", ...)")
 		case "SUBMITTED", "WORKING":
 		default:
-			return nil, odd(home.Host)
+			return nil, s.odd()
 		}
 		if t.ID == "" {
-			return nil, odd(home.Host)
+			return nil, s.odd()
 		}
 		select {
 		case <-ctx.Done():
@@ -171,8 +210,8 @@ func Ask(ctx context.Context, do Doer, r Request) (any, error) {
 
 func present(b json.RawMessage) bool { return len(b) > 0 && string(b) != "null" }
 
-func odd(host string) *errs.Error {
-	return fail(host+" gave an answer that is not A2A 1.0", "check that the agent speaks A2A 1.0")
+func (s *session) odd() *errs.Error {
+	return fail(s.url.Host+" gave an answer that is not A2A "+s.version(), "check that the agent speaks A2A "+s.version())
 }
 
 func quote(s string) string {
@@ -221,24 +260,46 @@ func output(r Request, whole json.RawMessage, parts []Part) (any, error) {
 	return v, nil
 }
 
-func (s *session) sendMessage(ctx context.Context, m Message) ([]byte, error) {
+func (s *session) sendMessage(ctx context.Context, m any) ([]byte, error) {
 	params := map[string]any{"message": m}
-	if s.iface.ProtocolBinding == jsonrpc {
-		return s.rpc(ctx, "SendMessage", params)
+	rpc, method, contentType := s.iface.ProtocolBinding == jsonrpc, "SendMessage", "application/a2a+json"
+	path := []string{"message:send"}
+	if s.old {
+		method, contentType, path = "message/send", "application/json", []string{"v1", "message:send"}
 	}
-	b, err := json.Marshal(params)
-	if err != nil {
-		return nil, err
+	var result []byte
+	var err error
+	if rpc {
+		result, err = s.rpc(ctx, method, params)
+	} else {
+		var b []byte
+		if b, err = json.Marshal(params); err == nil {
+			result, err = send(ctx, s.do, http.MethodPost, s.rest(path...), contentType, s.auth, s.version(), b)
+		}
 	}
-	return send(ctx, s.do, http.MethodPost, s.rest("message:send"), "application/a2a+json", s.auth, b)
+	if err == nil && s.old {
+		result = sendResultFrom03(result, rpc)
+	}
+	return result, err
 }
 
-// getTask returns the task itself in both bindings.
+// getTask returns the task itself in both bindings, in the 1.0 shape.
 func (s *session) getTask(ctx context.Context, id string) (json.RawMessage, error) {
-	if s.iface.ProtocolBinding == jsonrpc {
-		return s.rpc(ctx, "GetTask", map[string]any{"id": id})
+	rpc, method, path := s.iface.ProtocolBinding == jsonrpc, "GetTask", []string{"tasks", id}
+	if s.old {
+		method, path = "tasks/get", []string{"v1", "tasks", id}
 	}
-	return send(ctx, s.do, http.MethodGet, s.rest("tasks", id), "", s.auth, nil)
+	var task json.RawMessage
+	var err error
+	if rpc {
+		task, err = s.rpc(ctx, method, map[string]any{"id": id})
+	} else {
+		task, err = send(ctx, s.do, http.MethodGet, s.rest(path...), "", s.auth, s.version(), nil)
+	}
+	if err == nil && s.old {
+		task = taskFrom03(task)
+	}
+	return task, err
 }
 
 func (s *session) rest(path ...string) *url.URL {
@@ -259,7 +320,7 @@ func (s *session) rpc(ctx context.Context, method string, params map[string]any)
 	if err != nil {
 		return nil, err
 	}
-	reply, err := send(ctx, s.do, http.MethodPost, s.url, "application/json", s.auth, b)
+	reply, err := send(ctx, s.do, http.MethodPost, s.url, "application/json", s.auth, s.version(), b)
 	if err != nil {
 		return nil, err
 	}
@@ -272,22 +333,22 @@ func (s *session) rpc(ctx context.Context, method string, params map[string]any)
 	}
 	switch {
 	case json.Unmarshal(reply, &r) != nil:
-		return nil, odd(s.url.Host)
+		return nil, s.odd()
 	case r.Error != nil:
 		return nil, fail(s.url.Host+" refused "+method+": "+strconv.Itoa(r.Error.Code)+" "+quote(r.Error.Message), "read the agent's message; check the request and the auth")
 	case !present(r.Result):
-		return nil, odd(s.url.Host)
+		return nil, s.odd()
 	}
 	return r.Result, nil
 }
 
 // send makes one request. Its errors never hold the URL, whose query may hold a secret.
-func send(ctx context.Context, do Doer, method string, u *url.URL, contentType, auth string, body []byte) ([]byte, error) {
+func send(ctx context.Context, do Doer, method string, u *url.URL, contentType, auth, version string, body []byte) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(body))
 	if err != nil {
 		return nil, fail("cannot build the request to "+u.Host, "check the agent's URL")
 	}
-	req.Header.Set("A2A-Version", "1.0")
+	req.Header.Set("A2A-Version", version)
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}

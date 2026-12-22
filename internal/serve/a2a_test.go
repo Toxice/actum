@@ -105,7 +105,7 @@ func TestA2ACard(t *testing.T) {
 		t.Fatal(resp.StatusCode, err)
 	}
 	if c.Name != "triage_agent" || c.Version != "1.0.0" || len(c.Skills) != 1 || c.Capabilities.Streaming || c.SecuritySchemes["bearer"].HTTPAuth == nil ||
-		len(c.SupportedInterfaces) != 1 || c.SupportedInterfaces[0].URL != s.URL+"/a2a" || c.SupportedInterfaces[0].ProtocolBinding != "JSONRPC" {
+		len(c.SupportedInterfaces) != 2 || c.SupportedInterfaces[1].ProtocolVersion != "0.3" || c.SupportedInterfaces[0].URL != s.URL+"/a2a" || c.SupportedInterfaces[0].ProtocolBinding != "JSONRPC" {
 		t.Errorf("card %+v", c)
 	}
 	if _, body := post(t, s.URL+"/a2a", "", send(`[{"text":"hi"}]`)); !strings.Contains(body, "unauthorized") {
@@ -146,7 +146,7 @@ func TestA2AErrors(t *testing.T) {
 		{`{`, -32700, ""},
 		{`[]`, -32600, ""},
 		{`{"id":1,"method":"SendMessage"}`, -32600, ""},
-		{`{"jsonrpc":"2.0","id":1,"method":"message/send"}`, -32601, ""},
+		{`{"jsonrpc":"2.0","id":1,"method":"message/unknown"}`, -32601, ""},
 		{`{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"none"}}`, -32001, ""},
 		{`{"jsonrpc":"2.0","id":1,"method":"CancelTask","params":{"id":"none"}}`, -32004, ""},
 		{`{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":7}`, -32602, ""},
