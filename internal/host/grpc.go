@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"io"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/grpcschema"
 	"github.com/toxice/actum/internal/value"
 )
 
@@ -46,7 +48,7 @@ type grpcConn struct {
 	mu sync.Mutex
 	// reflected descriptors by service; shortcut: kept until the process ends, so a redeployed server with a
 	// new schema needs a restart of serve.
-	files map[string]*protoregistry.Files
+	files map[string]*protoregistry.Files // keyed by service, and by service and .proto file
 }
 
 // conn gives the one connection to addr. NewClient does not connect until the first call.
@@ -209,32 +211,34 @@ func (r *Real) GRPC(ctx context.Context, q GRPCRequest) (any, error) {
 	}
 }
 
-// find gives the method's descriptor, and the files it came from.
+// find gives the method's descriptor and the files it came from: the .proto file, else the cache, else
+// reflection (design 5.11).
 func (c *grpcConn) find(ctx context.Context, q GRPCRequest) (*protoregistry.Files, protoreflect.MethodDescriptor, error) {
+	key := q.Service
+	if q.Proto != "" {
+		key += " " + filepath.Join(q.Dir, q.Proto)
+	}
 	c.mu.Lock()
-	files := c.files[q.Service]
+	files := c.files[key]
 	c.mu.Unlock()
 	if files == nil {
-		var err error
-		if files, err = reflectService(ctx, c.cc, q.Service); err != nil {
-			return nil, nil, err
+		var serr *errs.Error
+		if files, serr = grpcschema.Source(q.Dir, q.Proto, q.CacheDir, q.Addr, q.Service); serr != nil {
+			return nil, nil, serr
+		}
+		if files == nil {
+			var err error
+			if files, err = reflectService(ctx, c.cc, q.Service); err != nil {
+				return nil, nil, err
+			}
 		}
 		c.mu.Lock()
-		c.files[q.Service] = files
+		c.files[key] = files
 		c.mu.Unlock()
 	}
-	d, err := files.FindDescriptorByName(protoreflect.FullName(q.Service))
-	sd, ok := d.(protoreflect.ServiceDescriptor)
-	if err != nil || !ok {
-		return nil, nil, errs.New("grpc_error", "the schema has no service "+q.Service, "check the package and the service name in the address")
-	}
-	m := sd.Methods().ByName(protoreflect.Name(q.Method))
-	if m == nil {
-		var names []string
-		for i := range sd.Methods().Len() {
-			names = append(names, string(sd.Methods().Get(i).Name()))
-		}
-		return nil, nil, errs.New("grpc_error", q.Service+" has no method "+q.Method, "its methods are: "+strings.Join(names, ", "))
+	m, err := grpcschema.Method(files, q.Service, q.Method, "check the method name in the address")
+	if err != nil {
+		return nil, nil, err
 	}
 	return files, m, nil
 }

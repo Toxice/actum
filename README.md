@@ -8,7 +8,7 @@ A small language for writing MCP servers and agent automations, with permissions
 
 AI agents write Actum programs, and other agents call them as tools. One `.act` file holds what would otherwise be an MCP SDK, an HTTP client, retry code, secret loading and a scheduler. The interpreter is a single Go binary.
 
-**Status:** v0.2.0, experimental. The v2 syntax replaces v1's and old `.act` files do not run. gRPC is in the design but **not built yet**: `GRPC` passes `check` and fails when it runs. Anthropic is the only LLM provider. Licensed under [MIT](LICENSE).
+**Status:** v0.2.0, experimental. The v2 syntax replaces v1's and old `.act` files do not run. Anthropic is the only LLM provider. Licensed under [MIT](LICENSE).
 
 ## What it looks like
 
@@ -99,6 +99,8 @@ actum run f.act name [key=value ...]     run one action or script (also --args '
 actum serve f.act [--http ADDR]          MCP server (stdio, or HTTP with schedules, webhooks, A2A)
 actum types f.act [--mcp name] [--json]  print the tool signatures, or a remote MCP server's tools
 actum types --a2a URL [--json]           print the skills on a remote agent's card
+actum types [f.act] --grpc grpcs://h:443 [--auth SECRET] [--refresh]
+                                         fetch a gRPC server's schema and list its methods
 actum hook f.act name                    run one hook on an event read from stdin
 actum hooks print f.act                  print the Claude Code settings for the file's hooks
 actum guide [--full]                     the agent guide (--full: the language reference)
@@ -121,6 +123,12 @@ A `hook` block answers Claude Code's `PreToolUse`, `PostToolUse` or `Stop` event
 `ASK("https://agent.example.com", "...")` calls an [A2A](https://a2a-protocol.org) 1.x agent over JSON-RPC or HTTP+JSON. With `server { a2a { action = x, version = "1.0.0" } }`, `serve --http` publishes `/.well-known/agent-card.json` and a JSON-RPC endpoint at `/a2a` for that one action. See [examples/triage_agent.act](examples/triage_agent.act) and [examples/research_desk.act](examples/research_desk.act).
 
 Not supported: streaming, push notifications, cancelling, and follow-up messages on a task. `ASK` reads the card from the host's root without credentials. The card's endpoint address is taken from the request's `Host` header.
+
+## gRPC
+
+`GRPC("grpcs://host:443/pkg.Service/Method", body)` makes a unary or server-streaming call. The schema comes from `.proto("./file.proto")` (a file in the `.act` file's folder or below), else from the cache that `actum types f.act --grpc grpcs://host:443` writes to `.actum/grpc/`, else from server reflection at run time. `check` never connects: with a `.proto` or a cache it type-checks the body, without them it warns `grpc_schema_missing`.
+
+`grpc://` is plain text: it works for localhost, or when the action's `allow { net = [...] }` names the host. 64-bit integers are `int`, enums are their names, and `bytes`, `Timestamp` and `Duration` are text. See [examples/billing.act](examples/billing.act).
 
 ## Limits to know
 
@@ -147,6 +155,7 @@ Each has tests with every outside call mocked.
 | [mcp_proxy.act](examples/mcp_proxy.act) | Calling another MCP server |
 | [codemode_script.act](examples/codemode_script.act) | A `script` over actions from two other files |
 | [guard.act](examples/guard.act) | Claude Code hooks |
+| [billing.act](examples/billing.act) | A gRPC call |
 | [research_desk.act](examples/research_desk.act) | Asking another agent |
 | [triage_agent.act](examples/triage_agent.act) | Being asked over A2A |
 

@@ -24,6 +24,9 @@ func cmdTypes(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("types", flag.ContinueOnError)
 	mcpName := fs.String("mcp", "", "list the tools of this declared mcp server instead")
 	agentURL := fs.String("a2a", "", "list the skills on the agent card at this URL instead")
+	grpcURL := fs.String("grpc", "", "fetch and cache the schema of this gRPC server (grpc[s]://host:port)")
+	auth := fs.String("auth", "", "with --grpc: send this secret as the bearer token")
+	refresh := fs.Bool("refresh", false, "with --grpc: fetch again")
 	asJSON := fs.Bool("json", false, "print JSON schemas instead of text; errors as JSON too")
 	pos, code := parseArgs(fs, args, stderr)
 	if code >= 0 {
@@ -31,6 +34,12 @@ func cmdTypes(args []string, stdout, stderr io.Writer) int {
 	}
 	if *agentURL != "" {
 		return typesA2A(*agentURL, *asJSON, stdout, stderr)
+	}
+	if *grpcURL != "" {
+		if len(pos) > 1 {
+			return usageErr(stderr, "types --grpc takes at most one file")
+		}
+		return typesGRPC(*grpcURL, *auth, *refresh, pos, *asJSON, stdout, stderr)
 	}
 	if len(pos) != 1 {
 		return usageErr(stderr, "types needs one file")

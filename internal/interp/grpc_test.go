@@ -3,6 +3,7 @@ package interp
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -130,5 +131,20 @@ func TestBillingEndToEnd(t *testing.T) {
 	s.Stop()
 	if _, cerr = rt.Call(context.Background(), "get_invoice", obj(t, `{"id":"inv_1"}`)); cerr == nil || cerr.Code != "invoice_unavailable" {
 		t.Fatal(cerr)
+	}
+}
+
+func TestGRPCProtoOption(t *testing.T) {
+	h := &grpcRecorder{fakeHost: fakeHost{}}
+	rt := newRT(t, `action "t" {
+  description = "d"
+  do { GRPC("grpcs://h.example:1/p.S/M", {}).proto("./p.proto") }
+}
+`, h)
+	if _, err := rt.Call(context.Background(), "t", nil); err != nil {
+		t.Fatal(err)
+	}
+	if q := h.got[0]; q.Proto != "./p.proto" || q.Dir != rt.Prog.Dir || q.CacheDir != filepath.Join(rt.Prog.Dir, ".actum", "grpc") {
+		t.Fatalf("%+v", q)
 	}
 }
