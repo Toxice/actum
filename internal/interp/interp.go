@@ -267,33 +267,58 @@ func (rt *Runtime) addScrub(s string) {
 	}
 }
 
-// scrubText hides every secret value in s, longest first so "abcdef" is not left as "***def".
-// It also hides the JSON-escaped and Go-quoted spellings, which differ for a secret holding " \ < > & or control characters.
+// jsonLevels is how often a result may have been JSON-encoded on top of itself: .text() in an action, again in
+// a Code Mode script, then the reply and its text content.
+const jsonLevels = 5
+
+// spellings is v as output may hold it: plain and Go-quoted, each JSON-escaped up to jsonLevels times, with and
+// without the \u003c form of < > &.
+func spellings(v string, out map[string]bool) {
+	q := strconv.Quote(v)
+	level := []string{v, q[1 : len(q)-1]}
+	out[level[0]], out[level[1]] = true, true
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	for range jsonLevels {
+		var next []string
+		for _, s := range level {
+			for _, html := range []bool{true, false} {
+				b.Reset()
+				enc.SetEscapeHTML(html)
+				_ = enc.Encode(s) // a string cannot fail
+				e := strings.TrimSuffix(b.String(), "\n")
+				if e = e[1 : len(e)-1]; e != s && !slices.Contains(next, e) {
+					next, out[e] = append(next, e), true
+				}
+			}
+		}
+		level = next
+	}
+}
+
+// scrubText hides every spelling of every secret value in s, longest first so "abcdef" is not left as "***def".
 func (rt *Runtime) scrubText(s string) string {
 	if rt.NoScrub {
 		return s
 	}
-	var vals []string
+	forms := map[string]bool{}
 	for _, v := range rt.Secrets {
 		if v != "" {
-			vals = append(vals, v)
+			spellings(v, forms)
 		}
 	}
 	rt.scrubMu.Lock()
-	vals = append(vals, rt.extra...)
+	for _, v := range rt.extra {
+		spellings(v, forms)
+	}
 	rt.scrubMu.Unlock()
-	slices.SortFunc(vals, func(a, b string) int {
+	for _, f := range slices.SortedFunc(maps.Keys(forms), func(a, b string) int {
 		if len(a) != len(b) {
 			return len(b) - len(a)
 		}
 		return strings.Compare(a, b)
-	})
-	for _, v := range vals {
-		jb, _ := json.Marshal(v)
-		q := strconv.Quote(v)
-		for _, form := range []string{string(jb[1 : len(jb)-1]), q[1 : len(q)-1], v} {
-			s = strings.ReplaceAll(s, form, "***")
-		}
+	}) {
+		s = strings.ReplaceAll(s, f, "***")
 	}
 	return s
 }
