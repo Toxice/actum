@@ -1,0 +1,21 @@
+server "extractor" { description = "Structured extraction with an LLM" }
+
+type Contact = {name: str, email: str?, company: str?}
+
+action "extract_contact" {
+  description = "Pull the contact details of the person out of free text."
+  input { text: str "Free text that mentions one person" }
+  output = Contact
+  do { LLM("Extract the contact from this text:\n{input.text}").system("Answer with the contact only.").retry(2) }
+}
+
+test "extract_contact returns a validated record" {
+  mock LLM = {name: "Dana Levi", email: "dana@acme.io", company: "Acme"}
+  expect extract_contact(text: "Dana Levi from Acme, dana@acme.io").get("name") == "Dana Levi"
+  expect extract_contact(text: "Dana Levi from Acme, dana@acme.io").get("company") == "Acme"
+}
+
+test "extract_contact fails when the model skips a required field" {
+  mock LLM = {email: "dana@acme.io"}
+  expect extract_contact(text: "someone") fails "llm_error"
+}

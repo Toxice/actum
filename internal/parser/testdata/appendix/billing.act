@@ -1,0 +1,29 @@
+server "billing" { description = "Billing lookups for agents" }
+
+secret PAY_TOKEN
+
+type Invoice = {id: str, amount_cents: int, status: "OPEN" | "PAID" | "VOID"}
+
+action "get_invoice" {
+  description = "Look up one invoice in the payments service."
+  input { id: str "Invoice id, for example inv_123" }
+  output = Invoice
+  do {
+    GRPC("grpcs://pay.internal:443/payments.v1.Payments/GetInvoice", {id: input.id})
+      .auth(PAY_TOKEN).retry(2, safe).timeout(5s)
+      .catch("grpc_error", FAIL("invoice_unavailable", "Could not load invoice {input.id}: {_.message}", fix: "check the id, or try again later"))
+  }
+}
+
+test "get_invoice keeps only the declared fields" {
+  mock secret PAY_TOKEN = "t"
+  mock GRPC "pay.internal/payments.v1.Payments/GetInvoice" = {id: "inv_1", amount_cents: 1200, status: "PAID", customer: "c9"}
+  expect get_invoice(id: "inv_1").get("status") == "PAID"
+  expect get_invoice(id: "inv_1").keys().any(_ == "customer") == false
+}
+
+test "a gRPC failure becomes invoice_unavailable" {
+  mock secret PAY_TOKEN = "t"
+  mock GRPC "pay.internal/payments.v1.Payments/GetInvoice" fails "grpc_error"
+  expect get_invoice(id: "inv_9") fails "invoice_unavailable"
+}

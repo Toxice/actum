@@ -1,0 +1,31 @@
+server "digest" { description = "Daily digest kept in the store" }
+
+type Entry = {at: str, note: str}
+
+action "record_day" {
+  description = "Add an entry stamped with the current time and return how many entries exist."
+  input { note: str "What happened today" }
+  output { count: int "Entries stored" }
+  do { KV("entries", []).append({at: NOW(), note: input.note}).SAVE("entries").then({count: _.len()}) }
+}
+
+action "read_digest" {
+  description = "Return every entry, oldest first."
+  output = list<Entry>
+  do { KV("entries", []) }
+}
+
+schedule "daily" { at = "09:00 Asia/Jerusalem", action = record_day, with = {note: "daily"} }
+
+test "record_day stamps and counts" {
+  mock NOW = "2026-01-01T09:00:00Z"
+  expect record_day(note: "first").get("count") == 1
+  expect record_day(note: "second").get("count") == 2
+  expect read_digest().len() == 2
+  expect read_digest().get("0.at") == "2026-01-01T09:00:00Z"
+  expect read_digest().get("1.note") == "second"
+}
+
+test "the store starts empty in every test" {
+  expect read_digest().len() == 0
+}

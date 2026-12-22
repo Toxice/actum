@@ -1,0 +1,40 @@
+server "notes" { description = "Notes tools for agents" }
+
+secret NOTION_KEY
+
+action "add_note" {
+  description = "Save a note to Notion. Returns the new note's id."
+  input {
+    title: str "Note title"
+    body:  str "Note text"
+  }
+  output { id: str "Notion page id" }
+  timeout = 20s
+  do { POST("https://api.notion.com/v1/pages", input).auth(NOTION_KEY).retry(3, safe) }
+}
+
+action "preview_note" {
+  description = "Show how a note will read, without saving it."
+  input {
+    title: str "Note title"
+    body:  str "Note text"
+  }
+  output { line: str "The note as one line" }
+  do { {line: "{input.title}: {input.body}"} }
+}
+
+test "add_note returns the new id" {
+  mock secret NOTION_KEY = "test"
+  mock POST "api.notion.com/*" = {id: "p1"}
+  expect add_note(title: "a", body: "b").get("id") == "p1"
+}
+
+test "add_note reports a Notion failure" {
+  mock secret NOTION_KEY = "test"
+  mock POST "api.notion.com/*" fails "http_error"
+  expect add_note(title: "a", body: "b") fails "http_error"
+}
+
+test "preview_note joins title and body" {
+  expect preview_note(title: "Hi", body: "there").get("line") == "Hi: there"
+}
