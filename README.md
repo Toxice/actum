@@ -149,6 +149,7 @@ Not supported: streaming, push notifications, cancelling, and follow-up messages
 - One action call stops at 1,000,000 list items; a script near that limit can use a lot of memory.
 - Two actions that lock two store keys in opposite order fail with an error after 5 seconds. `check` warns only when one of the keys is built at run time.
 - A key's lock belongs to the action or `map` item that read it. `check` warns `lock_released_early` when the key is saved outside it; keys built at run time are not checked.
+- The store is guarded by an operating-system lock on `store.lock`; the file stays and holds nothing once its process ends. Keep `ACTUM_DATA_DIR` on a local disk. A file system without locks makes every store call fail. A network share may lock only within one machine, or drop a lock when the connection drops, and then processes can overwrite each other. Do not run an older actum on the same data folder.
 
 ## Examples
 

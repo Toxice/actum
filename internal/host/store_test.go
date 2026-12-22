@@ -3,7 +3,10 @@ package host
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -55,6 +58,14 @@ func TestHelperProcess(t *testing.T) {
 			}
 		}
 		os.Exit(0)
+	case "hold":
+		if _, err := NewReal(os.Getenv("ACTUM_HELPER_DIR"), nil).Store().(*fileStore).lock(); err != nil {
+			os.Stderr.WriteString(err.Error())
+			os.Exit(1)
+		}
+		os.Stdout.WriteString("x")
+		time.Sleep(time.Minute)
+		os.Exit(0)
 	case "big":
 		buf := make([]byte, 1<<20)
 		for i := range buf {
@@ -69,12 +80,14 @@ func TestHelperProcess(t *testing.T) {
 	}
 }
 
-func TestStoreTwoProcesses(t *testing.T) {
-	dir := t.TempDir()
+// helpers starts n copies of this binary in a helper mode, each with its own ACTUM_HELPER_KEY, and waits for them.
+func helpers(t *testing.T, n int, mode, dir string) {
+	t.Helper()
 	var cmds []*exec.Cmd
-	for i := 0; i < 2; i++ {
+	for i := 0; i < n; i++ {
 		c := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$")
-		c.Env = append(os.Environ(), "ACTUM_HELPER=store", "ACTUM_HELPER_DIR="+dir, "ACTUM_HELPER_KEY="+strconv.Itoa(i)+"-")
+		c.Env = append(os.Environ(), "ACTUM_HELPER="+mode, "ACTUM_HELPER_DIR="+dir, "ACTUM_HELPER_KEY="+strconv.Itoa(i)+"-")
+		c.Stderr = os.Stderr
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -82,15 +95,107 @@ func TestStoreTwoProcesses(t *testing.T) {
 	}
 	for _, c := range cmds {
 		if err := c.Wait(); err != nil {
-			t.Fatal("helper failed:", err)
+			t.Error("helper failed:", err)
 		}
 	}
+}
+
+// oldLockFile is a store.lock as an older actum left it when it was killed.
+func oldLockFile(t *testing.T, dir string, age time.Duration) {
+	t.Helper()
+	path := filepath.Join(dir, "store.lock")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(-age)
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStoreManyProcesses(t *testing.T) {
+	dir := t.TempDir()
+	oldLockFile(t, dir, time.Minute)
+	helpers(t, 4, "store", dir)
 	st := NewReal(dir, nil).Store()
-	for i := 0; i < 100; i++ {
-		k := strconv.Itoa(i/50) + "-" + strconv.Itoa(i%50)
-		if _, ok, err := st.Get(k); !ok || err != nil {
-			t.Errorf("%s was lost: %v", k, err)
+	for p := 0; p < 4; p++ {
+		for i := 0; i < 50; i++ {
+			k := strconv.Itoa(p) + "-" + strconv.Itoa(i)
+			if _, ok, err := st.Get(k); !ok || err != nil {
+				t.Errorf("%s was lost: %v", k, err)
+			}
 		}
+	}
+}
+
+// Every round starts with a left-over lock file, which every writer finds at once.
+func TestStoreNoLostUpdateAfterOldLock(t *testing.T) {
+	for round := 0; round < 40; round++ {
+		dir := t.TempDir()
+		oldLockFile(t, dir, time.Minute)
+		hosts := []Store{NewReal(dir, nil).Store(), NewReal(dir, nil).Store()}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := 0; i < 16; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				if err := hosts[i%2].Set(strconv.Itoa(i), int64(i)); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		for i := 0; i < 16; i++ {
+			if _, ok, err := hosts[0].Get(strconv.Itoa(i)); !ok || err != nil {
+				t.Fatalf("round %d: key %d was lost: %v", round, i, err)
+			}
+		}
+	}
+}
+
+// A lock file of a process that died a moment ago, or of an older actum, holds nothing; and the file stays.
+func TestStoreLeftoverLockFileDoesNotBlock(t *testing.T) {
+	dir := t.TempDir()
+	oldLockFile(t, dir, 0)
+	start := time.Now()
+	if err := NewReal(dir, nil).Store().Set("a", int64(1)); err != nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("after %s: %v", time.Since(start), err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "store.lock")); err != nil {
+		t.Error("store.lock must never be deleted:", err)
+	}
+}
+
+// The operating system releases the lock of a process that is killed while it holds it.
+func TestStoreLockOfKilledProcess(t *testing.T) {
+	dir := t.TempDir()
+	c := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$")
+	c.Env = append(os.Environ(), "ACTUM_HELPER=hold", "ACTUM_HELPER_DIR="+dir)
+	out, err := c.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { c.Process.Kill(); c.Wait() }()
+	if _, err := out.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	st := NewReal(dir, nil).Store()
+	defer func(w time.Duration) { fileWait = w }(fileWait)
+	fileWait = 200 * time.Millisecond
+	if err := st.Set("a", int64(1)); err == nil || !strings.Contains(err.Error(), "locked by another process") {
+		t.Fatalf("a held lock was taken: %v", err)
+	}
+	c.Process.Kill()
+	c.Wait()
+	fileWait = lockWait
+	if err := st.Set("a", int64(1)); err != nil {
+		t.Fatalf("after the holder died: %v", err)
 	}
 }
 

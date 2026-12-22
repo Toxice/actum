@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -61,25 +60,12 @@ func TestStoreLockExcludes(t *testing.T) {
 	}
 }
 
-func TestStoreLockTwoProcesses(t *testing.T) {
+func TestStoreLockManyProcesses(t *testing.T) {
 	dir := t.TempDir()
-	var cmds []*exec.Cmd
-	for i := 0; i < 2; i++ {
-		c := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$")
-		c.Env = append(os.Environ(), "ACTUM_HELPER=keylock", "ACTUM_HELPER_DIR="+dir)
-		c.Stderr = os.Stderr
-		if err := c.Start(); err != nil {
-			t.Fatal(err)
-		}
-		cmds = append(cmds, c)
-	}
-	for _, c := range cmds {
-		if err := c.Wait(); err != nil {
-			t.Fatal("helper failed:", err)
-		}
-	}
-	if v, _, _ := NewReal(dir, nil).Store().Get("n"); v != int64(100) {
-		t.Errorf("n = %v, want 100", v)
+	oldLockFile(t, dir, time.Minute)
+	helpers(t, 4, "keylock", dir)
+	if v, _, _ := NewReal(dir, nil).Store().Get("n"); v != int64(200) {
+		t.Errorf("n = %v, want 200", v)
 	}
 }
 
