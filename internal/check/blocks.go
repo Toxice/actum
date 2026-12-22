@@ -168,6 +168,7 @@ func (c *checker) action(a *ast.Action) {
 	got := c.expr(a.Body, env{sc: newScope(nil), it: c.input})
 	c.locks(a)
 	c.earlyRelease(a)
+	c.unreachable(a)
 	if a.Output != nil {
 		c.expect(last(a.Body), got, c.typeOf(a.Output), "the result of "+a.Name)
 	}

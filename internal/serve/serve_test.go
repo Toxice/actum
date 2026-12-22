@@ -70,6 +70,7 @@ action "leak" {
 action "nonet" {
   description = "No permission."
   output = any
+  allow { net = ["other.test"] }
   do { "https://api.test/x".then(GET(_)) }
 }
 
