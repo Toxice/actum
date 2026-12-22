@@ -14,8 +14,8 @@ Syntax detection, syntax highlighting, and language configuration for [Actum](ht
 
 Copy or symlink `editors/vscode` into your VS Code extensions directory:
 
-- **macOS / Linux:** `~/.vscode/extensions/toxice.actum-0.1.0`
-- **Windows:** `%USERPROFILE%\.vscode\extensions\toxice.actum-0.1.0`
+- **macOS / Linux:** `~/.vscode/extensions/toxice.actum-0.2.0`
+- **Windows:** `%USERPROFILE%\.vscode\extensions\toxice.actum-0.2.0`
 
 Restart or reload VS Code (`Developer: Reload Window`).
 
@@ -26,4 +26,4 @@ cd editors/vscode
 npx @vscode/vsce package
 ```
 
-Install the generated `actum-0.1.0.vsix` via **Extensions: Install from VSIX...** in VS Code or `code --install-extension actum-0.1.0.vsix`.
+Install the generated `actum-0.2.0.vsix` via **Extensions: Install from VSIX...** in VS Code or `code --install-extension actum-0.2.0.vsix`.

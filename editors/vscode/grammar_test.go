@@ -13,7 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/v1/lexer"
+	"github.com/toxice/actum/internal/lexer"
+	"github.com/toxice/actum/internal/steps"
 )
 
 type packageManifest struct {
@@ -380,193 +381,204 @@ func TestGrammarRegexesCompile(t *testing.T) {
 	}
 }
 
-func extractLexerKeywords(t *testing.T) []string {
+// parserBlockWords reads the parser's list of top-level blocks, so a new block word fails these tests.
+func parserBlockWords(t *testing.T) []string {
 	t.Helper()
-	tokenPath := filepath.Join("..", "..", "internal", "v1", "lexer", "token.go")
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, tokenPath, nil, 0)
+	path := filepath.Join("..", "..", "internal", "parser", "block.go")
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 	if err != nil {
-		t.Fatalf("parse %s: %v", tokenPath, err)
+		t.Fatalf("parse %s: %v", path, err)
 	}
 	var out []string
 	ast.Inspect(file, func(n ast.Node) bool {
 		vs, ok := n.(*ast.ValueSpec)
-		if !ok || len(vs.Names) != 1 || vs.Names[0].Name != "keywords" {
+		if !ok || len(vs.Names) != 1 || vs.Names[0].Name != "blockWords" || len(vs.Values) != 1 {
 			return true
 		}
-		if len(vs.Values) != 1 {
-			return false
-		}
-		cl, ok := vs.Values[0].(*ast.CompositeLit)
-		if !ok {
-			return false
-		}
-		for _, elt := range cl.Elts {
-			kv, ok := elt.(*ast.KeyValueExpr)
-			if !ok {
-				continue
-			}
-			bl, ok := kv.Key.(*ast.BasicLit)
-			if !ok || bl.Kind != token.STRING {
-				continue
-			}
-			kw, err := strconv.Unquote(bl.Value)
+		for _, elt := range vs.Values[0].(*ast.CompositeLit).Elts {
+			w, err := strconv.Unquote(elt.(*ast.BasicLit).Value)
 			if err != nil {
-				t.Fatalf("unquote keyword %s: %v", bl.Value, err)
+				t.Fatal(err)
 			}
-			out = append(out, kw)
+			out = append(out, w)
 		}
 		return false
 	})
 	if len(out) == 0 {
-		t.Fatalf("no keywords found in %s", tokenPath)
+		t.Fatalf("no blockWords in %s", path)
 	}
 	return out
 }
 
-func TestLexerKeywordsCovered(t *testing.T) {
-	g := loadGrammar(t)
-	kws := extractLexerKeywords(t)
-	if len(kws) != 34 {
-		t.Fatalf("expected 34 keywords in internal/lexer/token.go, found %d: %v", len(kws), kws)
+// check tokenizes src and wants word to carry scope.
+func check(t *testing.T, eng *tmEngine, src, word, scope string) {
+	t.Helper()
+	toks, depth := eng.tokenizeWithState(src)
+	if depth != 0 {
+		t.Errorf("unclosed scope stack (depth %d) for %q", depth, src)
 	}
+	if !hasToken(toks, word, scope) {
+		t.Errorf("src %q: want (%q, %q), got %+v", src, word, scope, toks)
+	}
+}
 
-	eng := newTMEngine(t, g)
-	for _, kw := range kws {
-		toks := eng.tokenize(kw)
-		matched := false
-		for _, tok := range toks {
-			if tok.text == kw && (strings.HasPrefix(tok.scope, "keyword.") ||
-				strings.HasPrefix(tok.scope, "storage.") ||
-				strings.HasPrefix(tok.scope, "constant.language.") ||
-				strings.HasPrefix(tok.scope, "support.type.")) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			t.Errorf("lexer keyword %q not highlighted by grammar (tokens: %+v)", kw, toks)
-		}
+func TestStepsCovered(t *testing.T) {
+	eng := newTMEngine(t, loadGrammar(t))
+	kinds := map[steps.Kind]string{
+		steps.Effect:   "support.function.effect.actum",
+		steps.Decision: "support.function.decision.actum",
+		steps.Pure:     "support.function.pure.actum",
+		steps.Option:   "support.function.option.actum",
 	}
-
-	// Verify contextual keywords in their syntactic contexts.
-	contextual := []struct {
-		line      string
-		word      string
-		wantScope string
-	}{
-		{`server tasks "Task tools" codemode`, "codemode", "keyword.other.modifier.actum"},
-		{`mcp files = stdio "npx srv"`, "stdio", "keyword.other.mcp.actum"},
-		{`mcp docs = http "https://x" auth DOCS_KEY`, "http", "keyword.other.mcp.actum"},
-		{`mcp docs = http "https://x" auth DOCS_KEY`, "auth", "keyword.other.mcp.actum"},
-		{`webhook "/orders" do save_order token HOOK_TOKEN`, "token", "keyword.other.webhook.actum"},
-		{`allow net "api.example.com"`, "net", "keyword.other.capability.actum"},
-		{`allow run "git"`, "run", "keyword.other.capability.actum"},
-		{`allow read "./dir"`, "read", "keyword.other.capability.actum"},
-		{`allow write "./dir"`, "write", "keyword.other.capability.actum"},
-		{`allow mcp "files"`, "mcp", "keyword.other.capability.actum"},
-		{`allow llm`, "llm", "keyword.other.capability.actum"},
-		{`allow store`, "store", "keyword.other.capability.actum"},
-	}
-	for _, tc := range contextual {
-		toks := eng.tokenize(tc.line)
-		if !hasToken(toks, tc.word, tc.wantScope) {
-			t.Errorf("line %q: expected (%q, %q), got %+v", tc.line, tc.word, tc.wantScope, toks)
+	for kind, scope := range kinds {
+		names := steps.Names(kind)
+		if len(names) == 0 {
+			t.Fatalf("no steps of kind %d", kind)
+		}
+		for _, n := range names {
+			check(t, eng, "    _."+n+"(x)", n, scope)
+			check(t, eng, "  do { "+n+"(x) }", n, scope)
+			check(t, eng, `  "n={x.`+n+`()}"`, n, scope)
 		}
 	}
 }
 
+func TestBlocksCovered(t *testing.T) {
+	eng := newTMEngine(t, loadGrammar(t))
+	block := func(w string) string { return "keyword.declaration." + w + ".actum" }
+	for _, w := range parserBlockWords(t) {
+		line := w + ` "x" { }`
+		switch w {
+		case "secret", "setting":
+			line = w + " NAME"
+		case "type":
+			line = w + " Row = {id: str}"
+		}
+		check(t, eng, line, w, block(w))
+		check(t, eng, "  "+line, w, block(w))
+		// The same word as a field, a path, an argument name or an attribute is not a block.
+		for _, not := range []string{"    " + w + `: str "d"`, "    _." + w, "    {a: 1, " + w + ": 2}", "    input." + w + ` == "x"`, "  " + w + " = 1"} {
+			toks := eng.tokenize(not)
+			if hasToken(toks, w, block(w)) {
+				t.Errorf("%q: %s is highlighted as a block: %+v", not, w, toks)
+			}
+		}
+	}
+}
+
+func TestKeywordsCovered(t *testing.T) {
+	eng := newTMEngine(t, loadGrammar(t))
+	for _, kw := range []string{"and", "or", "not", "true", "false", "null"} {
+		if toks, err := lexer.Lex("k", []byte(kw)); err != nil || toks[0].Kind == lexer.Ident {
+			t.Fatalf("%s is not a lexer keyword", kw)
+		}
+		scope := "keyword.operator.logical.actum"
+		switch kw {
+		case "true", "false":
+			scope = "constant.language.boolean.actum"
+		case "null":
+			scope = "constant.language.null.actum"
+		}
+		check(t, eng, "a "+kw+" (b)", kw, scope)
+	}
+}
+
 func TestGrammarConstructMatching(t *testing.T) {
-	g := loadGrammar(t)
-	eng := newTMEngine(t, g)
-
-	cases := []struct {
-		name      string
-		src       string
-		word      string
-		wantScope string
-	}{
-		{"line comment", `// hello world`, `// hello world`, "comment.line.double-slash.actum"},
-		{"triple string", `let s = """multi` + "\n" + `line"""`, `"""`, "punctuation.definition.string.begin.actum"},
-		{"valid escape n", `let s = "a\nb"`, `\n`, "constant.character.escape.actum"},
-		{"valid escape t", `let s = "a\tb"`, `\t`, "constant.character.escape.actum"},
-		{"valid escape quote", `let s = "a\"b"`, `\"`, "constant.character.escape.actum"},
-		{"valid escape backslash", `let s = "a\\b"`, `\\`, "constant.character.escape.actum"},
-		{"valid escape brace", `let s = "a\{b}"`, `\{`, "constant.character.escape.actum"},
-		{"invalid escape", `let s = "a\qb"`, `\q`, "invalid.illegal.escape.actum"},
-		{"string interpolation", `let s = "hi {name}"`, `{`, "punctuation.section.interpolation.begin.actum"},
-		{"duration ms", `timeout 500ms`, `500ms`, "constant.numeric.duration.actum"},
-		{"duration underscored", `timeout 1_000ms`, `1_000ms`, "constant.numeric.duration.actum"},
-		{"duration s", `timeout 30s`, `30s`, "constant.numeric.duration.actum"},
-		{"duration m", `every 5m do tick()`, `5m`, "constant.numeric.duration.actum"},
-		{"duration h", `timeout 2h`, `2h`, "constant.numeric.duration.actum"},
-		{"duration d", `timeout 1d`, `1d`, "constant.numeric.duration.actum"},
-		{"float", `let x = 1_000.5_0`, `1_000.5_0`, "constant.numeric.float.actum"},
-		{"int", `let x = 1_000`, `1_000`, "constant.numeric.integer.actum"},
-		{"server decl name", `server tasks "Task tools"`, `tasks`, "entity.name.namespace.actum"},
-		{"action decl name", `action add_task(title: str) -> Task`, `add_task`, "entity.name.function.action.actum"},
-		{"fn decl name", `fn double(x: int) -> int`, `double`, "entity.name.function.actum"},
-		{"type decl name", `type Task = {id: str}`, `Task`, "entity.name.type.actum"},
-		{"secret decl name", `secret TODO_KEY`, `TODO_KEY`, "variable.other.constant.secret.actum"},
-		{"mcp decl name", `mcp files = stdio "npx srv"`, `files`, "entity.name.namespace.actum"},
-		{"builtin type str", `fn f(a: str) -> int`, `str`, "support.type.primitive.actum"},
-		{"builtin type secret", `fn f(k: secret) -> str`, `secret`, "support.type.primitive.actum"},
-		{"builtin type duration", `fn f(d: duration) -> bool`, `duration`, "support.type.primitive.actum"},
-		{"builtin type list", `fn f() -> list<Row>`, `list`, "support.type.primitive.actum"},
-		{"builtin type map", `fn f() -> map<any>`, `map`, "support.type.primitive.actum"},
-		{"pascal type ref", `return x as Task`, `Task`, "entity.name.type.actum"},
-		{"builtin module http", `http.get("https://x")`, `http`, "support.class.builtin.actum"},
-		{"builtin module llm", `llm.ask("hi", as: Mood)`, `llm`, "support.class.builtin.actum"},
-		{"builtin module fs", `fs.read("a.txt")`, `fs`, "support.class.builtin.actum"},
-		{"builtin module store", `store.get("k", 0)`, `store`, "support.class.builtin.actum"},
-		{"builtin module json", `json.parse(s)`, `json`, "support.class.builtin.actum"},
-		{"builtin module time", `time.now()`, `time`, "support.class.builtin.actum"},
-		{"builtin fn run", `run("git", ["status"])`, `run`, "support.function.builtin.actum"},
-		{"builtin fn env", `env("HOME", "")`, `env`, "support.function.builtin.actum"},
-		{"builtin fn log", `log("ok")`, `log`, "support.function.builtin.actum"},
-		{"builtin fn par", `par(xs, (x) => x)`, `par`, "support.function.builtin.actum"},
-		{"builtin fn uuid", `uuid()`, `uuid`, "support.function.builtin.actum"},
-		{"builtin fn basic", `basic(USER, PASS)`, `basic`, "support.function.builtin.actum"},
-		{"fail keyword", `fail("err", "msg")`, `fail`, "keyword.control.exception.actum"},
-		{"named arg label", `http.post(url, body, auth: KEY)`, `auth`, "variable.parameter.actum"},
-		{"named arg as", `llm.ask(p, as: Contact)`, `as`, "variable.parameter.actum"},
-		{"function call", `add_task("x")`, `add_task`, "entity.name.function.call.actum"},
-		{"method call", `r.out.trim()`, `trim`, "entity.name.function.method.actum"},
-		{"null-safe method", `a?.split(",")`, `split`, "entity.name.function.method.actum"},
-		{"property access", `r.out`, `out`, "variable.other.property.actum"},
-		{"constant", `let x = BASE`, `BASE`, "variable.other.constant.actum"},
-		{"op arrow", `fn f() -> str`, `->`, "keyword.operator.arrow.actum"},
-		{"op fat arrow", `(x) => x + 1`, `=>`, "storage.type.function.arrow.actum"},
-		{"op pipe", `a |> f()`, `|>`, "keyword.operator.pipe.actum"},
-		{"op coalesce", `a ?? b`, `??`, "keyword.operator.coalesce.actum"},
-		{"op comparison", `a == b`, `==`, "keyword.operator.comparison.actum"},
-		{"op union", `type S = "a" | "b"`, `|`, "keyword.operator.union.actum"},
-		{"op optional", `type R = {a: str?}`, `?`, "keyword.operator.optional.actum"},
+	eng := newTMEngine(t, loadGrammar(t))
+	const (
+		kwTest = "keyword.other.test.actum"
+		attr   = "variable.other.attribute.actum"
+		str    = "string.quoted.double.actum"
+		effect = "support.function.effect.actum"
+		typ    = "support.type.primitive.actum"
+	)
+	cases := []struct{ src, word, scope string }{
+		{`// hello world`, `// hello world`, "comment.line.double-slash.actum"},
+		{`x = """multi` + "\n" + `line"""`, `"""`, "punctuation.definition.string.begin.actum"},
+		{`"a\nb"`, `\n`, "constant.character.escape.actum"},
+		{`"a\tb"`, `\t`, "constant.character.escape.actum"},
+		{`"a\"b"`, `\"`, "constant.character.escape.actum"},
+		{`"a\\b"`, `\\`, "constant.character.escape.actum"},
+		{`"a\{b}"`, `\{`, "constant.character.escape.actum"},
+		{`"a\qb"`, `\q`, "invalid.illegal.escape.actum"},
+		// interpolation
+		{`"hi {input.name}"`, `{`, "punctuation.section.interpolation.begin.actum"},
+		{`"hi {input.name}"`, `}`, "punctuation.section.interpolation.end.actum"},
+		{`"hi {input.name}"`, `input`, "variable.language.actum"},
+		{`"hi {input.name}"`, `name`, "variable.other.property.actum"},
+		{`"n={items.len()}"`, `len`, "support.function.pure.actum"},
+		// durations and numbers
+		{`timeout = 500ms`, `500ms`, "constant.numeric.duration.actum"},
+		{`.timeout(1_000ms)`, `1_000ms`, "constant.numeric.duration.actum"},
+		{`.timeout(30s)`, `30s`, "constant.numeric.duration.actum"},
+		{`every = 5m`, `5m`, "constant.numeric.duration.actum"},
+		{`.timeout(2h)`, `2h`, "constant.numeric.duration.actum"},
+		{`.timeout(1d)`, `1d`, "constant.numeric.duration.actum"},
+		{`1_000.5_0`, `1_000.5_0`, "constant.numeric.float.actum"},
+		{`1_000`, `1_000`, "constant.numeric.integer.actum"},
+		// types
+		{`x: str`, `str`, typ},
+		{`x: int`, `int`, typ},
+		{`x: float`, `float`, typ},
+		{`x: bool`, `bool`, typ},
+		{`x: any`, `any`, typ},
+		{`output = list<Row>`, `list`, typ},
+		{`output = map<any>`, `map`, typ},
+		{`output = list<Row>`, `Row`, "entity.name.type.actum"},
+		{`type Task = {id: str}`, `Task`, "entity.name.type.actum"},
+		{`type S = "a" | "b"`, `|`, "keyword.operator.union.actum"},
+		{`type R = {a: str?}`, `?`, "keyword.operator.optional.actum"},
+		// mock targets
+		{`  mock GET "api.github.com/repos/*" = {a: 1}`, `mock`, kwTest},
+		{`  mock GET "api.github.com/repos/*" = {a: 1}`, `GET`, effect},
+		{`  mock TOOL "files/read_file" = "x"`, `TOOL`, effect},
+		{`  mock LLM = "b"`, `LLM`, effect},
+		{`  mock NOW = "2026-01-01T09:00:00Z"`, `NOW`, effect},
+		{`  mock UUID = ["a"]`, `UUID`, effect},
+		{`  mock KV "tasks" fails "internal_error"`, `fails`, kwTest},
+		{`  mock secret API_KEY = "t"`, `secret`, kwTest},
+		{`  mock secret API_KEY = "t"`, `API_KEY`, "variable.other.constant.secret.actum"},
+		{`  mock setting SKU = "s"`, `setting`, kwTest},
+		{`  call add_task(title: "x")`, `call`, kwTest},
+		{`  expect add_task(title: " ") fails "empty_title"`, `expect`, kwTest},
+		{`  expect add_task(title: " ") fails "empty_title"`, `fails`, kwTest},
+		// declarations and attributes
+		{`action "add_task" {`, `"add_task"`, str},
+		{`secret TODO_KEY`, `TODO_KEY`, "variable.other.constant.secret.actum"},
+		{`setting WATCH_SKU = "sku-1"`, `WATCH_SKU`, "variable.other.constant.actum"},
+		{`  description = "Add a task"`, `description`, attr},
+		{`  codemode = true`, `codemode`, attr},
+		{`api "gh" { base = "https://api.github.com", auth = TOKEN }`, `auth`, attr},
+		{`  output = Task`, `output`, "keyword.other.section.actum"},
+		{`  input {`, `input`, "keyword.other.section.actum"},
+		{`  output {`, `output`, "keyword.other.section.actum"},
+		{`  do { 1 }`, `do`, "keyword.other.section.actum"},
+		{`  a2a {`, `a2a`, "keyword.other.section.actum"},
+		{`  allow { net = ["x"] }`, `allow`, "keyword.other.section.actum"},
+		// expressions
+		{`title: str "Title"`, `title`, "variable.parameter.actum"},
+		{`add_task(title: "x")`, `add_task`, "entity.name.function.call.actum"},
+		{`.auth(basic(U, P))`, `basic`, "support.function.builtin.actum"},
+		{`task.id`, `id`, "variable.other.property.actum"},
+		{`.when(_ == "", x)`, `_`, "variable.language.actum"},
+		{`a == b`, `==`, "keyword.operator.comparison.actum"},
+		{`a + b`, `+`, "keyword.operator.arithmetic.actum"},
+		{`auth = GITHUB_TOKEN`, `GITHUB_TOKEN`, "variable.other.constant.actum"},
 	}
-
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			toks, finalDepth := eng.tokenizeWithState(tc.src)
-			if finalDepth != 0 {
-				t.Errorf("unclosed scope stack at EOF (depth %d) for %q", finalDepth, tc.src)
-			}
-			if !hasToken(toks, tc.word, tc.wantScope) {
-				t.Errorf("src %q: want (%q, %q), got %+v", tc.src, tc.word, tc.wantScope, toks)
-			}
-		})
+		check(t, eng, tc.src, tc.word, tc.scope)
 	}
 
-	// Nested braces and nested strings inside string interpolation must balance cleanly.
-	nestedCases := []string{
-		`let s = "val: { {a: 1, b: 2}.a }"`,
-		`let s = "nested: { greet("hi {name}") }"`,
-		"let s = \"\"\"multi\n{ items.map((x) => { return \"{x}\" }) }\nend\"\"\"",
-		`let s = "literal \{not_interp} and {real_interp}"`,
-	}
-	for _, src := range nestedCases {
-		toks, finalDepth := eng.tokenizeWithState(src)
-		if finalDepth != 0 {
-			t.Errorf("nested interpolation %q left unclosed scope stack (depth %d)", src, finalDepth)
+	// Braces and quotes around interpolation balance cleanly.
+	for _, src := range []string{
+		`"json \{\"a\":1} and \{x} then {y}"`,
+		`"\\d\{2}"`,
+		"\"\"\"multi\n{a.b} \"quoted\"\nend\"\"\"",
+		`{a: "{b}", c: [1]}`,
+	} {
+		toks, depth := eng.tokenizeWithState(src)
+		if depth != 0 {
+			t.Errorf("%q left an unclosed scope (depth %d)", src, depth)
 		}
 		for _, tok := range toks {
 			if tok.scope == "invalid.illegal.escape.actum" {
@@ -577,39 +589,33 @@ func TestGrammarConstructMatching(t *testing.T) {
 }
 
 func TestExamplesTokenizeCleanly(t *testing.T) {
-	g := loadGrammar(t)
-	eng := newTMEngine(t, g)
-
-	files, err := filepath.Glob(filepath.Join("..", "..", "internal", "v1", "testdata", "examples", "*.act"))
-	if err != nil {
-		t.Fatalf("glob examples: %v", err)
-	}
-	if len(files) == 0 {
-		t.Fatal("no example .act files found")
-	}
-
-	for _, file := range files {
-		t.Run(filepath.Base(file), func(t *testing.T) {
+	eng := newTMEngine(t, loadGrammar(t))
+	for _, dir := range []string{filepath.Join("..", "..", "examples"), filepath.Join("..", "..", "evals", "expected")} {
+		files, err := filepath.Glob(filepath.Join(dir, "*.act"))
+		if err != nil || len(files) == 0 {
+			t.Fatalf("no .act files in %s: %v", dir, err)
+		}
+		for _, file := range files {
 			raw, err := os.ReadFile(file)
 			if err != nil {
-				t.Fatalf("read %s: %v", file, err)
+				t.Fatal(err)
 			}
 			if _, lerr := lexer.Lex(file, raw); lerr != nil {
 				t.Fatalf("lexer failed on %s: %v", file, lerr)
 			}
-			toks, finalDepth := eng.tokenizeWithState(string(raw))
-			if finalDepth != 0 {
-				t.Errorf("%s: TextMate stack did not return to root at EOF (depth=%d)", file, finalDepth)
+			toks, depth := eng.tokenizeWithState(string(raw))
+			if depth != 0 {
+				t.Errorf("%s: the scope stack is not empty at EOF (depth=%d)", file, depth)
 			}
 			if len(toks) == 0 {
-				t.Errorf("%s: produced no highlighted tokens", file)
+				t.Errorf("%s: nothing highlighted", file)
 			}
 			for _, tok := range toks {
 				if tok.scope == "invalid.illegal.escape.actum" {
-					t.Errorf("%s: unexpected invalid escape token %q", file, tok.text)
+					t.Errorf("%s: invalid escape %q", file, tok.text)
 				}
 			}
-		})
+		}
 	}
 }
 

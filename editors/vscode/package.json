@@ -2,7 +2,7 @@
   "name": "actum",
   "displayName": "Actum",
   "description": "Syntax highlighting and language configuration for Actum (.act) files.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "toxice",
   "license": "MIT",
   "icon": "icon.png",
