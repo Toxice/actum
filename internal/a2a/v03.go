@@ -49,25 +49,26 @@ func quoted(s string) json.RawMessage {
 	return b
 }
 
-// MessageFrom03 is a 0.3 message in the 1.0 shape.
-func MessageFrom03(b json.RawMessage) json.RawMessage {
+// MessageFrom03 is a 0.3 message in the 1.0 shape. rpc is the binding it came over: only HTTP+JSON writes
+// content and data.data.
+func MessageFrom03(b json.RawMessage, rpc bool) json.RawMessage {
 	return edit(b, func(m object) {
 		delete(m, "kind")
-		if c, ok := m["content"]; ok {
+		if c, ok := m["content"]; ok && !rpc {
 			m["parts"] = c
 			delete(m, "content")
 		}
 		if r := str(m["role"]); r == "user" || r == "agent" {
 			m["role"] = quoted("ROLE_" + strings.ToUpper(r))
 		}
-		each(m, "parts", partFrom03)
+		each(m, "parts", func(p json.RawMessage) json.RawMessage { return partFrom03(p, rpc) })
 	})
 }
 
-func partFrom03(b json.RawMessage) json.RawMessage {
+func partFrom03(b json.RawMessage, rpc bool) json.RawMessage {
 	return edit(b, func(p object) {
 		// JSON-RPC names the kind and holds the object itself; HTTP+JSON wraps it once more
-		if d, ok := p["data"]; ok && p["kind"] == nil {
+		if d, ok := p["data"]; ok && !rpc && p["kind"] == nil {
 			var w object
 			if json.Unmarshal(d, &w) == nil && len(w) == 1 && w["data"] != nil {
 				p["data"] = w["data"]
@@ -79,7 +80,7 @@ func partFrom03(b json.RawMessage) json.RawMessage {
 			Compat bool `json:"data_part_compat"`
 		}
 		var w object
-		if json.Unmarshal(p["metadata"], &meta) == nil && meta.Compat && json.Unmarshal(p["data"], &w) == nil && w["value"] != nil {
+		if json.Unmarshal(p["metadata"], &meta) == nil && meta.Compat && json.Unmarshal(p["data"], &w) == nil && len(w) == 1 && w["value"] != nil {
 			p["data"] = w["value"]
 			delete(p, "metadata")
 		}
@@ -101,7 +102,7 @@ func partFrom03(b json.RawMessage) json.RawMessage {
 }
 
 // taskFrom03 is a 0.3 task in the 1.0 shape.
-func taskFrom03(b json.RawMessage) json.RawMessage {
+func taskFrom03(b json.RawMessage, rpc bool) json.RawMessage {
 	return edit(b, func(t object) {
 		delete(t, "kind")
 		if s, ok := t["status"]; ok {
@@ -113,14 +114,16 @@ func taskFrom03(b json.RawMessage) json.RawMessage {
 					s["state"] = quoted(strings.Replace(state, "CANCELLED", "CANCELED", 1))
 				}
 				if m, ok := s["message"]; ok {
-					s["message"] = MessageFrom03(m)
+					s["message"] = MessageFrom03(m, rpc)
 				}
 			})
 		}
 		each(t, "artifacts", func(a json.RawMessage) json.RawMessage {
-			return edit(a, func(a object) { each(a, "parts", partFrom03) })
+			return edit(a, func(a object) {
+				each(a, "parts", func(p json.RawMessage) json.RawMessage { return partFrom03(p, rpc) })
+			})
 		})
-		each(t, "history", MessageFrom03)
+		each(t, "history", func(m json.RawMessage) json.RawMessage { return MessageFrom03(m, rpc) })
 	})
 }
 
@@ -145,10 +148,10 @@ func sendResultFrom03(b json.RawMessage, rpc bool) json.RawMessage {
 			delete(one, "msg")
 		}
 		if m, ok := one["message"]; ok {
-			one["message"] = MessageFrom03(m)
+			one["message"] = MessageFrom03(m, rpc)
 		}
 		if t, ok := one["task"]; ok {
-			one["task"] = taskFrom03(t)
+			one["task"] = taskFrom03(t, rpc)
 		}
 	})
 }
