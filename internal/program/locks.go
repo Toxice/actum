@@ -53,20 +53,22 @@ func spelled(x ast.Expr) string {
 	return x.P().String()
 }
 
-// saves lists the keys that a, and everything it calls, may SAVE.
-func (p *Program) saves(a *ast.Action, seen map[string]bool) []Key {
+// Keys lists the keys that a, and everything it calls, may KV or SAVE; step is the one asked for.
+func (p *Program) Keys(a *ast.Action, step string) []Key { return p.keys(a, step, map[string]bool{}) }
+
+func (p *Program) keys(a *ast.Action, step string, seen map[string]bool) []Key {
 	if seen[a.Name] {
 		return nil
 	}
 	seen[a.Name] = true
 	var out []Key
 	ast.Walk(a.Body, func(x ast.Expr) {
-		if s, ok := x.(*ast.Step); ok && s.Name == "SAVE" {
+		if s, ok := x.(*ast.Step); ok && s.Name == step {
 			out = append(out, KeyOf(s))
 		}
 	})
 	for _, name := range p.Calls(a) {
-		out = append(out, p.saves(p.Actions[name], seen)...)
+		out = append(out, p.keys(p.Actions[name], step, seen)...)
 	}
 	return out
 }
@@ -88,7 +90,7 @@ func (p *Program) Locks(a *ast.Action) map[*ast.Step]bool {
 		case s.Name == "SAVE":
 			saved = []Key{KeyOf(s)}
 		case callee != nil && callee.Kind != "hook":
-			saved = p.saves(callee, map[string]bool{})
+			saved = p.Keys(callee, "SAVE")
 		}
 		for _, k := range saved {
 			for _, kv := range open {

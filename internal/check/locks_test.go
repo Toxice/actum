@@ -2,7 +2,10 @@ package check
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/toxice/actum/internal/program"
 )
 
 func TestLockWarnings(t *testing.T) {
@@ -51,6 +54,68 @@ func TestAppendixHasNoLockWarnings(t *testing.T) {
 			if e := find(es, code); e != nil {
 				t.Errorf("%s: %v", f, e)
 			}
+		}
+	}
+}
+
+func TestLockReleasedEarly(t *testing.T) {
+	const top = `script "load" { input { x: str? }, do { KV("a", []) } }
+script "load_deep" { do { load() } }
+script "store" { input { v: any }, do { input.v.SAVE("a") } }
+script "add" { input { v: int }, do { KV("a", []).append(input.v).SAVE("a") } }
+`
+	for _, c := range []struct {
+		chain string
+		warn  bool
+	}{
+		{`load().append(1).SAVE("a")`, true},
+		{`load_deep().append(1).SAVE("a")`, true},
+		{`[1].map(KV("a", [])).SAVE("a")`, true},
+		{`[1].map(load()).SAVE("a")`, true},
+		{`load().then(store(v: _))`, true}, // the save is in another callee
+		{`load().then([1].map(SAVE("a")))`, true},
+		{`[1].map(KV("a", []).append(_).then(_).SAVE("b")).SAVE("a")`, true},
+
+		{`KV("a", []).append(1).SAVE("a")`, false},
+		{`add(v: 1)`, false},
+		{`add(v: 1).then(add(v: 2))`, false},
+		{`[1, 2].map(KV("a", []).append(_).SAVE("a"))`, false},
+		{`[1, 2].map(add(v: _))`, false},
+		{`KV("a", []).as(old).then(load()).SAVE("a")`, false},       // the caller holds the lock itself
+		{`KV("a", []).then([1].map(KV("a", []))).SAVE("a")`, false}, // the item shares the caller's lock
+		{`load().then(KV("a", [])).append(1).SAVE("a")`, false},     // read again, under the lock
+		{`load().SAVE("b")`, false},                                 // another key
+		{`load()`, false},
+		{`[1].SAVE("a").then(load())`, false},
+		{`load(x: "k").SAVE("a:{input.x}")`, false}, // not a literal key
+	} {
+		es := checkSrc(t, top+`script "t" { input { x: str }, do { `+c.chain+` } }`)
+		if len(hard(es)) > 0 {
+			t.Errorf("%s: %v", c.chain, hard(es))
+			continue
+		}
+		e := find(es, "lock_released_early")
+		if (e != nil) != c.warn {
+			t.Errorf("%s: %v, want warning = %v", c.chain, e, c.warn)
+		} else if e != nil && (!e.Warning || !strings.Contains(e.Fix, "one chain")) {
+			t.Errorf("%s: %+v must be a warning that says to use one chain", c.chain, e)
+		}
+	}
+}
+
+func TestShippedProgramsHaveNoEarlyRelease(t *testing.T) {
+	var files []string
+	for _, g := range []string{"../parser/testdata/appendix/*.act", "../../examples/*.act", "../../evals/expected/*.act", "../../evals/out/*.act", "../../evals/out/*/*.act"} {
+		m, _ := filepath.Glob(g)
+		files = append(files, m...)
+	}
+	for _, f := range files {
+		p, errList := program.Load(f)
+		if len(errList) > 0 {
+			continue
+		}
+		if e := find(Check(p), "lock_released_early"); e != nil {
+			t.Errorf("%s: %v", f, e)
 		}
 	}
 }
