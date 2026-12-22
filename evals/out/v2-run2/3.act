@@ -1,0 +1,74 @@
+server "price-watch" {
+  description = "Track one product's price every 30 minutes"
+}
+
+setting WATCH_SKU
+
+api "shop" { base = "https://shop.example.net/api", timeout = 15s }
+
+type Price = {at: str, price: float}
+
+action "check_price" {
+  description = "Read the watched product's price now and store it with the time."
+  output = Price
+  do {
+    GET(shop, "/products/{WATCH_SKU}").retry(2)
+      .then({at: NOW(), price: _.get("price")}).as(entry)
+      .then(KV("prices", []).append(entry).reverse().take(48).reverse().SAVE("prices"))
+      .then(entry)
+  }
+}
+
+action "price_history" {
+  description = "Most recent stored prices, newest first."
+  input { limit: int = 10 "How many entries to return" }
+  output = list<Price>
+  do {
+    KV("prices", []).reverse().take(input.limit)
+  }
+}
+
+action "lowest_price" {
+  description = "Lowest stored price, or null when nothing is stored yet."
+  output = float?
+  do {
+    KV("prices", []).map(_.price).when(_.len() == 0, null, else: min())
+  }
+}
+
+schedule "every_30_min" { every = 30m, action = check_price }
+
+test "a check stores the price with its time" {
+  mock setting WATCH_SKU = "abc"
+  mock GET "shop.example.net/api/products/*" = {price: 10.5}
+  call check_price()
+  expect price_history().map(_.price) == [10.5]
+  expect lowest_price() == 10.5
+}
+
+test "history is newest first and limited" {
+  mock setting WATCH_SKU = "abc"
+  mock KV "prices" = [{at: "t", price: 30.0}, {at: "t", price: 12.0}, {at: "t", price: 20.0}]
+  expect price_history(limit: 2).map(_.price) == [20.0, 12.0]
+  expect price_history().len() == 3
+}
+
+test "lowest price is null until a price is stored" {
+  mock setting WATCH_SKU = "abc"
+  expect lowest_price() == null
+}
+
+test "lowest price is the minimum stored" {
+  mock setting WATCH_SKU = "abc"
+  mock KV "prices" = [{at: "t", price: 30.0}, {at: "t", price: 12.0}, {at: "t", price: 20.0}]
+  expect lowest_price() == 12.0
+}
+
+test "only the last 48 prices are kept" {
+  mock setting WATCH_SKU = "abc"
+  mock KV "prices" = [{at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}, {at: "t", price: 1.0}]
+  mock GET "shop.example.net/api/products/*" = {price: 2.0}
+  call check_price()
+  expect price_history(limit: 100).len() == 48
+  expect price_history(limit: 1).map(_.price) == [2.0]
+}

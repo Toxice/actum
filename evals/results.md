@@ -1,3 +1,23 @@
+# Actum v2 writability eval, run 2 (2026-12-22)
+
+Same setup and tasks as run 1 below, with 5 new Haiku agents and a changed guide (61ef7bb, 1,488 words: step names are taken, what `retry(n)` means, how a folder is written in `allow`, gRPC built). Programs: evals/out/v2-run2/.
+
+| Task | First try `actum check` | First try `actum test` | Must-include list |
+|---|---|---|---|
+| 1 Helpdesk tickets | ok (2 missing_secret warnings) | 2 passed | all met |
+| 2 Document converter | ok | **3 passed, 1 failed** (note 1) | all met |
+| 3 Price watcher | ok | **3 passed, 2 failed** (note 2) | `mock NOW` missing |
+| 4 Receipt extractor | ok | 2 passed | all met |
+| 5 Repo assistant | ok | 3 passed | all met |
+
+**`check` on the first try: 5 of 5, the same as v1** (run 1: 4 of 5). **All tests green on the first try: 3 of 5** (run 1 and v1: 5 of 5). No second try was made. Both runs count: over the two, 9 of 10 programs passed `check` and 8 of 10 passed their own tests on the first try.
+
+Notes:
+1. `word_count` calls `READ(input.path)` with no `allow { read = [...] }`. The path is only known at run time, so the call is always refused, but `check` said ok. A checker gap: it now has to report this.
+2. Two tests did not mock `NOW`. The error names the exact line to add. The guide did not say that `NOW` and `UUID` need a mock like any other step.
+
+---
+
 # Actum v2 writability eval (2026-12-22)
 
 Branch v2-build at 53c1d1d. Setup as for v1: 5 fresh Haiku agents, each given only the output of `actum guide` (1,496 words) and one task text from evals/tasks.md, not the "Must include" list. They ran no commands. The lists were rewritten for v2 before the run. Programs: evals/out/v2/. Graded by Opus.
