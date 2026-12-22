@@ -2,17 +2,21 @@
 
 Actum is a small programming language that AI agents write and run. Its jobs are MCP servers, automation actions, schedules, webhooks and Code Mode scripts. The interpreter is a single Go binary. This file is written so that any coding agent (Gemini, Claude or another) can pick up the work.
 
-## Status (2026-12-21)
+## Status (2026-12-22)
 
-**v2 design APPROVED by the user 2026-12-21 (nothing implemented):**
+**v2 plan APPROVED by the user 2026-12-22 with the three default answers; build started on local branch `v2-build`:**
+- Plan: `docs/superpowers/plans/2026-12-22-actum-v2.md`. 23 tasks in 6 milestones; the first working language is Task 10.
+- Answers: an action with no `timeout` gets the larger of 60 s and its written step timeouts; `mock WRITE "path"` needs no value; the untracked v1 examples were moved to `.superpowers/v1-examples/`. Two more questions are asked when the gRPC milestone starts.
+- Progress ledger: `.superpowers/sdd/2026-12-22-actum-v2/progress.md` (gitignored). Sonnet writes the code, Opus reviews.
+
+**v2 design APPROVED by the user 2026-12-21:**
 - Design doc: `docs/superpowers/specs/2026-12-21-actum-v2-design.md`. A strict DSL for agent harness work: Terraform-style `{ }` blocks, action bodies as dot chains (the dot is a reading aid only; no variables, loops, lambdas or user functions), native HTTP verbs, gRPC calls, A2A (calling plus serving an agent card), `RUN`, required descriptions on every tool and input, inferred permissions, and harness hooks for Claude Code.
-- Appendix of draft rewrites (14 programs, not parsed, known rule breaks listed at the top): `docs/superpowers/specs/2026-12-21-actum-v2-examples.md`.
-- Brainstorm decisions by the user are marked [user]. A syntax subagent drafted it; a grilling subagent reviewed it (4 blockers, all fixed; summary in section 10).
-- **6 syntax decisions are pending** (section 11, each written with the recommended default and marked [pending]): multi-branch `when`; `name: type` everywhere; interpolation of a reference plus no-argument steps; hooks without `ALLOW()`, with `REWRITE`, failing closed; strings for field paths and error codes; one A2A action per server.
-- Also done after the review: hook JSON checked against the live Claude Code docs (REWRITE = updatedInput with "ask"; fail-closed via `onFailure: "block"`); 4 final-syntax example programs (gRPC, ASK, A2A serving, hooks) at the end of the appendix; a guide draft that fits the whole language in 1,086 words (`docs/superpowers/specs/2026-12-21-actum-v2-guide-draft.md`); a Haiku probe that wrote 2 eval programs from that guide alone, both correct apart from one invented setting default.
-- The 14 appendix drafts are converted to final syntax (with the [pending] defaults): 549 lines vs v1's 827 (−34%). Converting found 3 more gaps, now fixed in the doc (row 16 of section 10).
-- The user started going through the 6 decisions on 2026-12-21: questions 1-3 (multi-branch `when`, colons everywhere, interpolation with no-argument steps) APPROVED with the recommended defaults; the doc marks them [user]. Questions 4 (hooks: no ALLOW, REWRITE, fail closed) and 5 (strings for paths and codes) APPROVED. Question 6 (one A2A action per server) APPROVED; an LLM router is on the later list. A second grilling pass found 17 more issues, all fixed (section 10 row 17). The user approved the doc on 2026-12-21; it is committed on branch v2-design (not pushed).
-- None of the three spec files is committed. `examples/todo.act` (a v1 example written 2026-12-21; passes check and 3 tests) is also uncommitted.
+- Appendix: 20 example programs in final v2 syntax, never parsed: `docs/superpowers/specs/2026-12-21-actum-v2-examples.md`. The 14 converted from v1 come to 549 lines against 827 (−34%).
+- Decisions by the user are marked [user] in the doc. Two grilling reviews are folded in (section 10).
+- **All 6 syntax decisions are answered** (section 11), each with the recommended default. Nothing is pending.
+- Hook JSON was checked against the live Claude Code docs on 2026-12-21. A guide draft covers the whole language in 1,202 words (`docs/superpowers/specs/2026-12-21-actum-v2-guide-draft.md`). A Haiku probe wrote 2 eval programs from that guide alone, both correct apart from one invented setting default.
+- The three spec files are committed on the local branch `v2-design` (not pushed). Start prompts, not committed: `docs/superpowers/plans/claude-v2-start-prompt.md` and `gemini-v2-start-prompt.md`. Use one of them, not both on the same branch.
+- Test baseline (2026-12-22): everything passes except `TestExamplesCheckAndTest`, which expects 7 examples and finds 8 because of the untracked v1 file `examples/todo.act`. `examples/github/` is untracked v1 code too.
 
 ## Status of v1 (2026-12-20)
 
@@ -97,7 +101,7 @@ These are all enforced by the code and covered by tests:
 
 ## What is left (pick with the user)
 
-0. **v2 (current focus):** the user answers the 6 pending decisions in section 11 of the v2 design doc and approves it. Then update the doc, commit both spec files by path, and write the implementation plan with the `superpowers:writing-plans` skill. Before building: check the Claude Code hook JSON against the live hooks docs (design 5.13). Do not implement anything before the plan is approved.
+0. **v2 (current focus):** build the approved plan, from the first task the ledger does not list as complete.
 1. **v1.1 cleanup:** triage the postponed small findings in `docs/v1-rulings.md` (section "Deferred minor findings") and isolate `ANTHROPIC_API_KEY` in `internal/interp/llm_mcp_test.go` (3 tests fail locally when `ANTHROPIC_API_KEY` is set in the process environment).
 2. **In-Claude-Code check** (the user runs it): `claude mcp add actum-notes -- <abs>/dist/actum.exe serve <abs>/examples/notes.act`. A stdio stand-in already passed.
 3. **Skill:** `skills/actum/SKILL.md` is not installed anywhere. It was tested by 2 agents but not compared against agents without it.
@@ -110,4 +114,6 @@ These are all enforced by the code and covered by tests:
 
 ## Next session: start here
 
-Prompt: "Continue Actum v2. Read actum/HANDOFF.md first, then docs/superpowers/specs/2026-12-21-actum-v2-design.md (sections 1, 5, 10 and 11) and skim the appendix 2026-12-21-actum-v2-examples.md and the guide draft. Ask me whichever of the 6 pending decisions are still unanswered (see Status) in section 11 in plain words, one flat numbered list, each with its recommended default, and 'say defaults to accept all'. Update the doc with my answers, show me what changed, and after my approval commit the two spec files by explicit path and write the implementation plan with superpowers:writing-plans. Do not implement or push anything. Follow 'Rules from the user'."
+Prompt:
+
+"Build Actum v2. Read HANDOFF.md, then `docs/superpowers/plans/2026-12-22-actum-v2.md` and the design doc it names. Use superpowers:executing-plans and superpowers:test-driven-development. Start at the first unchecked task, work on branch `v2-build`, tick the steps as you go, and stop at the next stop point with HANDOFF.md updated."
