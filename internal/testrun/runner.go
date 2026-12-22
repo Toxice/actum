@@ -47,6 +47,7 @@ func runTest(p *program.Program, t *ast.Test) (Result, *MockHost) {
 	h := newMockHost()
 	rt := interp.New(p, h)
 	defer rt.Close()
+	rt.NoScrub = true
 	rt.SetRetrySleep(func(time.Duration) {}) // retries happen, but nobody waits
 	res := Result{Name: t.Name, File: p.Entry.Path}
 	err := run(context.Background(), rt, h, t)
@@ -58,7 +59,6 @@ func runTest(p *program.Program, t *ast.Test) (Result, *MockHost) {
 		if name, ok := strings.CutPrefix(c.Message, "the setting "); ok && c.Code == "missing_setting" {
 			c.Fix = `add: mock setting ` + strings.Fields(name)[0] + ` = "test"`
 		}
-		c.Message, c.Fix = rt.ScrubText(c.Message), rt.ScrubText(c.Fix)
 		res.Err = &c
 	}
 	res.OK = err == nil
