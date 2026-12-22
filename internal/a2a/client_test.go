@@ -197,6 +197,8 @@ func TestSendMessageOnce(t *testing.T) {
 	if _, err := ask(a, Request{}); err == nil || err.Code != "a2a_error" {
 		t.Errorf("dropped: %v", err)
 	}
+	a.mu.Lock() // the dropped connection sends no answer that would order this read after the server's write
+	defer a.mu.Unlock()
 	if len(a.seen) != 1 {
 		t.Errorf("sent %d times, want 1", len(a.seen))
 	}
