@@ -38,16 +38,17 @@ func cmdHook(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int
 	if len(lerrs) > 0 {
 		return fail(lerrs...)
 	}
+	failCode := hook.FailCodeFor(p.Actions[args[1]], in)
 	list := check.Check(p)
 	if len(list) > 0 {
 		printErrs(stderr, list, nil, false)
 		if hasErrors(list) {
-			return hook.FailCode(in)
+			return failCode
 		}
 	}
 	h, _, ok := realHost(p.Dir, false, stderr)
 	if !ok {
-		return hook.FailCode(in)
+		return failCode
 	}
 	rt := interp.New(p, h)
 	rt.Log = stderr
