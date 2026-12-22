@@ -11,14 +11,14 @@ import (
 
 func init() {
 	effects["NOW"] = func(f *frame, _ *ast.Step) (any, *errs.Error) {
-		h, err := f.host()
+		h, err := f.hostFor("NOW")
 		if err != nil {
 			return nil, err
 		}
 		return h.Now().UTC().Format(time.RFC3339), nil
 	}
 	effects["UUID"] = func(f *frame, _ *ast.Step) (any, *errs.Error) {
-		h, err := f.host()
+		h, err := f.hostFor("UUID")
 		if err != nil {
 			return nil, err
 		}
@@ -32,6 +32,29 @@ func (f *frame) host() (host.Host, *errs.Error) {
 		return nil, errs.New("internal_error", "this run has no host for outside calls", "run the file with the actum command, or give the Runtime a host")
 	}
 	return f.rt.Host, nil
+}
+
+// A test's host may implement these two. Unmocked refuses a step whose host method cannot fail (NOW, UUID).
+// Ordered asks map to run one item at a time, so that mocked ids come in item order.
+type (
+	mocker  interface{ Unmocked(step string) *errs.Error }
+	orderer interface{ Ordered() bool }
+)
+
+func (f *frame) hostFor(step string) (host.Host, *errs.Error) {
+	h, err := f.host()
+	if m, ok := h.(mocker); ok && err == nil {
+		if err := m.Unmocked(step); err != nil {
+			c := *err
+			return nil, &c
+		}
+	}
+	return h, err
+}
+
+func (f *frame) ordered() bool {
+	o, ok := f.rt.Host.(orderer)
+	return ok && o.Ordered()
 }
 
 // logStep writes a JSON line to stderr and keeps _.

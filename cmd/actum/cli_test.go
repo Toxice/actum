@@ -60,14 +60,14 @@ func write(t *testing.T, src string) string {
 	return p
 }
 
-const addProg = `server notes "Notes"
-
-action add(title: str "Note title", n: int = 1) -> {id: str, n: int}
-  "Add a note."
-  allow net "127.0.0.1"
-{
-  let r = json.parse(http.get("%s/note/" + title))
-  return {id: r.id, n: n}
+const addProg = `action "add" {
+  description = "Add a note."
+  input {
+    title: str "Note title"
+    n: int = 1 "n"
+  }
+  output { id: str "id", n: int "n" }
+  do { {id: GET("%s/note/{input.title}").json().get("id"), n: input.n} }
 }
 `
 
@@ -79,22 +79,44 @@ func apiServer(t *testing.T) *httptest.Server {
 	return srv
 }
 
+const badProg = "action \"a\" {\n  description = \"A.\"\n  output = int\n  do {\n    nope\n  }\n}\n"
+
+type checkJSON struct {
+	Errors []errs.Error
+	Tools  []struct {
+		Name        string
+		Permissions []string
+		Calls       []string
+	}
+}
+
 func TestCheckJSON(t *testing.T) {
-	f := write(t, "server s \"s\"\n\naction a() -> int\n  \"A.\"\n{\n  return nope\n}\n")
-	out, _, code := run(t, nil, "check", f, "--json")
+	out, _, code := run(t, nil, "check", write(t, badProg), "--json")
 	if code != 1 {
 		t.Fatalf("exit %d, want 1", code)
 	}
-	var list []errs.Error
-	if err := json.Unmarshal([]byte(out), &list); err != nil || len(list) == 0 || list[0].Code != "unknown_name" {
-		t.Fatalf("stdout not []errs.Error with unknown_name: %v %q", err, out)
+	var got checkJSON
+	if err := json.Unmarshal([]byte(out), &got); err != nil || len(got.Errors) == 0 || got.Errors[0].Code != "unknown_name" {
+		t.Fatalf("stdout not {errors, tools} with unknown_name: %v %q", err, out)
+	}
+	out, _, code = run(t, nil, "check", "--json", "../../examples/notes.act")
+	got = checkJSON{}
+	if err := json.Unmarshal([]byte(out), &got); err != nil || code != 0 || len(got.Tools) != 2 {
+		t.Fatalf("exit %d %v %q", code, err, out)
+	}
+	add := got.Tools[0]
+	if add.Name != "add_note" || strings.Join(add.Permissions, ",") != "net api.notion.com" || add.Calls == nil {
+		t.Fatalf("add_note: %+v", add)
+	}
+	out, _, _ = run(t, nil, "check", "--json", write(t, "action \"a\" {\n  description = \"A.\"\n  output = int\n  do { 1 }\n}\nscript \"s\" { do { a() } }\n"))
+	if !strings.Contains(out, `"errors":[]`) || !strings.Contains(out, `"permissions":[]`) || !strings.Contains(out, `"calls":[]`) {
+		t.Fatalf("empty lists must be arrays: %q", out)
 	}
 }
 
 func TestCheckHuman(t *testing.T) {
-	f := write(t, "server s \"s\"\n\naction a() -> int\n  \"A.\"\n{\n  return nope\n}\n")
-	out, _, code := run(t, nil, "check", f)
-	if code != 1 || !strings.Contains(out, "prog.act:6:10 error unknown_name:") || !strings.Contains(out, "(fix:") {
+	out, _, code := run(t, nil, "check", write(t, badProg))
+	if code != 1 || !strings.Contains(out, "prog.act:5:5 error unknown_name:") || !strings.Contains(out, "(fix:") {
 		t.Fatalf("exit %d out %q", code, out)
 	}
 }
@@ -118,37 +140,55 @@ func TestRunKeyValueArgs(t *testing.T) {
 }
 
 func TestRunScript(t *testing.T) {
-	f := write(t, "return {sum: 1 + 2, s: \"שלום\"}\n")
-	out, stderr, code := run(t, nil, "run", f)
+	f := write(t, "script \"total\" { do { {sum: 1 + 2, s: \"שלום\"} } }\nscript \"quiet\" { do { null } }\n")
+	out, stderr, code := run(t, nil, "run", f, "total")
 	if code != 0 || strings.TrimSpace(out) != `{"sum":3,"s":"שלום"}` {
 		t.Fatalf("exit %d out %q err %q", code, out, stderr)
 	}
-	// a script that returns nothing prints nothing
-	out, _, code = run(t, nil, "run", write(t, "let x = 1\n"))
+	// a script that gives nothing prints nothing
+	out, _, code = run(t, nil, "run", f, "quiet")
 	if code != 0 || out != "" {
 		t.Fatalf("exit %d out %q", code, out)
+	}
+	// a hook answers a harness, not `run`
+	out, stderr, code = run(t, nil, "run", write(t, "hook \"h\" { on = stop, do { 1 } }\n"), "h")
+	if code != 1 || out != "" || !strings.Contains(stderr, "hook") {
+		t.Fatalf("exit %d out %q err %q", code, out, stderr)
+	}
+}
+
+func TestRunPreviewNote(t *testing.T) {
+	out, stderr, code := run(t, nil, "run", "../../examples/notes.act", "preview_note", "title=Hi", "body=there")
+	if code != 0 || strings.TrimSpace(out) != `{"line":"Hi: there"}` {
+		t.Fatalf("exit %d out %q err %q", code, out, stderr)
 	}
 }
 
 func TestRunRefusesCheckErrors(t *testing.T) {
-	out, stderr, code := run(t, nil, "run", write(t, "return nope\n"))
+	out, stderr, code := run(t, nil, "run", write(t, badProg), "a")
 	if code != 1 || out != "" || !strings.Contains(stderr, "unknown_name") {
 		t.Fatalf("exit %d out %q err %q", code, out, stderr)
 	}
 }
 
-func TestTestCmd(t *testing.T) {
-	f := write(t, `server t "t"
-
-test "sum" {
-  expect 1 + 1 == 2
+func TestRunMissingSetting(t *testing.T) {
+	f := write(t, "setting ACTUM_SURELY_UNSET\nscript \"s\" { do { 1 } }\n")
+	if out, _, code := run(t, nil, "check", f); code != 0 {
+		t.Fatalf("check: exit %d out %q", code, out)
+	}
+	out, stderr, code := run(t, nil, "run", f, "s")
+	if code != 1 || out != "" || !strings.Contains(stderr, "missing_setting") || !strings.Contains(stderr, "ACTUM_SURELY_UNSET") {
+		t.Fatalf("exit %d out %q err %q", code, out, stderr)
+	}
 }
-`)
+
+func TestTestCmd(t *testing.T) {
+	f := write(t, "test \"sum\" {\n  expect 1 + 1 == 2\n}\n")
 	out, _, code := run(t, nil, "test", f)
 	if code != 0 || !strings.Contains(out, "PASS sum") || !strings.Contains(out, "1 passed, 0 failed") {
 		t.Fatalf("exit %d out %q", code, out)
 	}
-	f = write(t, "server t \"t\"\n\ntest \"bad\" {\n  expect 1 == 2\n}\n")
+	f = write(t, "test \"bad\" {\n  expect 1 == 2\n}\n")
 	out, _, code = run(t, nil, "test", f)
 	if code != 1 || !strings.Contains(out, "FAIL bad:") || !strings.Contains(out, "0 passed, 1 failed") {
 		t.Fatalf("exit %d out %q", code, out)
@@ -156,7 +196,7 @@ test "sum" {
 }
 
 func TestTestCmdJSON(t *testing.T) {
-	f := write(t, "server t \"t\"\n\ntest \"sum\" {\n  expect 1 + 1 == 2\n}\n\ntest \"bad\" {\n  expect 1 == 2\n}\n")
+	f := write(t, "test \"sum\" {\n  expect 1 + 1 == 2\n}\n\ntest \"bad\" {\n  expect 1 == 2\n}\n")
 	out, stderr, code := run(t, nil, "test", "--json", f)
 	var got struct {
 		Passed, Failed int
@@ -173,7 +213,7 @@ func TestTestCmdJSON(t *testing.T) {
 		got.Results[1].OK || got.Results[1].Error == nil || got.Results[1].Error.Code == "" {
 		t.Fatalf("record: %+v", got)
 	}
-	f = write(t, "server t \"t\"\n\ntest \"sum\" {\n  expect 1 + 1 == 2\n}\n")
+	f = write(t, "test \"sum\" {\n  expect 1 + 1 == 2\n}\n")
 	if out, _, code = run(t, nil, "test", "--json", f); code != 0 || !strings.Contains(out, `"failed":0`) {
 		t.Fatalf("passing run: exit %d out %q", code, out)
 	}
@@ -234,7 +274,7 @@ action sh(cmd: str) -> str
 }
 
 func TestUsageExit2(t *testing.T) {
-	for _, args := range [][]string{{}, {"bogus"}, {"check"}, {"run"}, {"types", "--nope", "x.act"}} {
+	for _, args := range [][]string{{}, {"bogus"}, {"check"}, {"run"}, {"run", "x.act"}, {"types", "--nope", "x.act"}} {
 		if _, stderr, code := run(t, nil, args...); code != 2 || stderr == "" {
 			t.Errorf("%v: exit %d stderr %q, want 2 and a message", args, code, stderr)
 		}
@@ -260,15 +300,12 @@ func TestSecretNeverPrinted(t *testing.T) {
 		fmt.Fprint(w, "you sent "+r.Header.Get("Authorization")) // the server echoes the key back
 	}))
 	defer srv.Close()
-	f := write(t, fmt.Sprintf(`server s "s"
+	f := write(t, fmt.Sprintf(`secret KEY
 
-secret KEY
-
-action go() -> any
-  "Call."
-  allow net "127.0.0.1"
-{
-  return http.get("%s/x", auth: KEY)
+action "go" {
+  description = "Call."
+  output = any
+  do { GET("%s/x").auth(KEY) }
 }
 `, srv.URL))
 	for _, extra := range [][]string{nil, {"--json"}} {
@@ -285,16 +322,13 @@ action go() -> any
 
 // echoProg returns the Authorization header the server saw, with status 200, so a secret reaches stdout.
 func echoProg(url, auth string) string {
-	return fmt.Sprintf(`server s "s"
-
-secret KEY
+	return fmt.Sprintf(`secret KEY
 secret KEY2
 
-action go() -> any
-  "Call."
-  allow net "127.0.0.1"
-{
-  return json.parse(http.get("%s/x", auth: %s))
+action "go" {
+  description = "Call."
+  output = any
+  do { GET("%s/x").auth(%s).json() }
 }
 `, url, auth)
 }
@@ -337,7 +371,7 @@ func TestOverlappingSecretsScrubbedLongestFirst(t *testing.T) {
 
 func TestWarningsUnderJSON(t *testing.T) {
 	// KEY is declared but not set: a missing_secret warning, and the run itself succeeds
-	f := write(t, "server s \"s\"\n\nsecret KEY\n\naction go() -> int\n  \"Go.\"\n{\n  return 1\n}\n")
+	f := write(t, "secret KEY\n\naction \"go\" {\n  description = \"Go.\"\n  output = int\n  do { 1 }\n}\n")
 	out, stderr, code := run(t, nil, "run", f, "go", "--json")
 	var list []errs.Error
 	if code != 0 || strings.TrimSpace(out) != "1" || json.Unmarshal([]byte(stderr), &list) != nil || len(list) == 0 || !list[0].Warning {
@@ -346,11 +380,11 @@ func TestWarningsUnderJSON(t *testing.T) {
 }
 
 func TestDotEnvErrorUnderJSON(t *testing.T) {
-	f := write(t, "return 1\n")
+	f := write(t, "script \"s\" { do { 1 } }\n")
 	if err := os.Mkdir(filepath.Join(filepath.Dir(f), ".env"), 0o755); err != nil { // a folder: unreadable as a file
 		t.Fatal(err)
 	}
-	_, stderr, code := run(t, nil, "run", f, "--json")
+	_, stderr, code := run(t, nil, "run", f, "s", "--json")
 	var list []errs.Error
 	if code != 1 || json.Unmarshal([]byte(stderr), &list) != nil || len(list) != 1 {
 		t.Fatalf("exit %d stderr %q", code, stderr)
@@ -358,9 +392,7 @@ func TestDotEnvErrorUnderJSON(t *testing.T) {
 }
 
 func TestFailLineScrubbed(t *testing.T) {
-	f := write(t, `server t "t"
-
-secret KEY
+	f := write(t, `secret KEY
 
 test "leaky" {
   expect KEY == "never"

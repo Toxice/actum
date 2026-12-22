@@ -127,6 +127,24 @@ func parseSetting(def any, text string) (any, error) {
 	return text, nil
 }
 
+// SetSetting replaces a setting, as `mock setting` does. Text is parsed like a value from the environment.
+func (rt *Runtime) SetSetting(name string, v any) *errs.Error {
+	s := rt.Prog.Settings[name]
+	if s == nil {
+		return unknown("setting", name, slices.Collect(maps.Keys(rt.Prog.Settings)))
+	}
+	if text, ok := v.(string); ok {
+		parsed, err := parseSetting(s.Default, text)
+		if err != nil {
+			return errs.New("validation_error", "the setting "+name+" is "+strconv.Quote(text)+", which is not "+err.Error(), "set "+name+" to a value like its default")
+		}
+		v = parsed
+	}
+	rt.settings[name] = v
+	delete(rt.settingErr, name)
+	return nil
+}
+
 // CheckSettings is the first setting that is missing or has a bad value; `run` and `serve` stop on it.
 func (rt *Runtime) CheckSettings() *errs.Error {
 	for _, name := range slices.Sorted(maps.Keys(rt.settingErr)) {

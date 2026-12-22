@@ -29,7 +29,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	if len(pos) != 1 {
 		return usageErr(stderr, "serve needs one file")
 	}
-	p, ok := loadChecked(pos[0], true, *asJSON, stderr)
+	p, ok := loadCheckedV1(pos[0], true, *asJSON, stderr)
 	if !ok {
 		return 1
 	}
