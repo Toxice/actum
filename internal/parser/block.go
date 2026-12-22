@@ -347,7 +347,7 @@ func (p *parser) mcp(pos errs.Pos) *ast.MCP {
 var actionAttrs = map[string][]string{
 	"action": {"description", "input", "output", "timeout", "allow", "do"},
 	"script": {"description", "input", "output", "timeout", "allow", "do"},
-	"hook":   {"description", "on", "match", "fail", "timeout", "allow", "do"},
+	"hook":   {"description", "on", "match", "fail", "do"},
 }
 
 var allowKinds = []string{"net", "run", "read", "write", "mcp"}
