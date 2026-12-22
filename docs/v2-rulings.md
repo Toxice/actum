@@ -1,0 +1,174 @@
+# Actum v2: decisions made on your behalf
+
+These lines are exported from the build ledger, `.superpowers/sdd/2026-12-22-actum-v2/progress.md`, on 2026-12-22. Each line names what was decided, why, and what it costs if the decision is wrong. A line marked REVERSES replaces an earlier one. Please read them and flag any you disagree with.
+
+## Rulings (in order)
+- Ruling: one Sonnet implementer runs the tasks in order, Opus (controller) reviews at each milestone — the user requires Sonnet/Haiku to write code — none if wrong
+- Task 2: Ruling: the lexer rejects ?? ?. => -> |> itself, with a fix naming the replacement, instead of making tokens the parser then rejects — same error, less code — a later task that wants one of these tokens adds it back
+- Task 3: Ruling: a record literal with the same key twice is a parse_error — the design does not say and silently keeping one value hides a mistake — drop the check
+- Task 4: Ruling: File.Servers is a list and ast has no separate Field-block node; input {} is Input=[] and no input block is nil, so Task 6 can tell them apart — the checker needs both cases — a later task adds a flag
+- Task 4: Ruling: a setting default must be a single literal (no list or record); a hook may also carry timeout and allow (design 5.7 allows run-time targets) — the design names neither — tighten the attribute table
+- Task 4: Ruling (missing from implementer's list): `expect a == b fails "x"` is a parse_error; FromAST tests moved to an external test package — the grammar allows only a chain there; import cycle — none if wrong
+- Review (Opus) of Tasks 1-4: suite, vet, gofmt re-run green. Ruling: REVERSES "a hook may carry timeout and allow" — the design puts both on actions only and syntax additions need the user — a hook with a run-time target cannot be written until the user approves it. Fixed at the start of Task 5.
+- Ruling: scripts keep timeout and allow — design 5.6 says a script is "like an action" and its permissions work like an action's — none if wrong
+- Ruling: duplicate field names in input, output or a record type are duplicate_name (Task 6) — the design is silent; a silent overwrite would hide a typo — none if wrong
+- Task 5: Ruling: an ignored block of a used file warns with the new code ignored_block — the design says "a warning" and names no code — rename it
+- Task 5: Ruling: duplicate api, mcp or setting names, and one name used by both a secret and a setting, are duplicate_name; a secret, or a setting with the same default, may repeat across files — the design is silent and a silent overwrite hides a mistake — loosen the loader
+- Task 5: Ruling: a literal READ/WRITE path allows exactly that file through new perms.Set ReadFiles/WriteFiles — a folder entry would also open everything under the path to a later run-time read — drop the two fields
+- Task 5: Ruling: a READ/WRITE prefix with no folder in it ("a-{x}") infers nothing, and so does a UNC share root — granting the whole .act folder or a share is wider than what the code shows — such a program needs an allow line
+- Task 5: Ruling: a net host is inferred only for the step's own scheme (http/https for HTTP and ASK, grpc/grpcs for GRPC) and lower-cased — other schemes cannot be called — none if wrong
+- Task 5: Ruling: the action time limit counts only timeouts written on steps, not an api block's timeout or a called action's — that is Q1 as written — an action with a slow api and no timeout stops at 60 s
+- Task 5: Ruling: Signature tags come from PermissionList (inferred plus allow) and add [unrestricted] when a program may run, as v1 — RUN arguments are not checked — cosmetic
+- Task 6: Ruling: .as may redefine a name of an outer chain; duplicate_name only within one chain — the design says "same scope" — tighten scope.has in check and do the same in interp
+- Task 6: Ruling: .as of an api, secret, setting, action, "_" or "input" name is bad_name — each already means something there — loosen the list
+- Task 6: Ruling: in expect ... fails "validation_error" wrong, missing or unknown call arguments are not reported; with any other code they are — a test must be able to send bad input — widen to every code
+- Task 6: Ruling: calling a hook outside a test is unknown_name; a test calls a hook with tool, args, result, session, cwd, all optional — design 5.10 and 5.13 — relax later
+- Task 6: Ruling: schedule with and api headers take no steps (with also no names): validation_error / type_error — neither has an action whose permissions would cover a call, and a secret in with would leak — a computed schedule input needs a wrapper action
+- Task 6: Ruling: api auth must be a declared secret or basic(U, P); other values are type_error; an undeclared name is unknown_secret — design 5.6 — loosen
+- Task 6: Ruling: any option given twice is bad_option, header and catch included — design 5.2a says the same option twice is an error — two headers or two catch codes on one step need then(...) or the api block
+- Task 6: Ruling: hook on/match/decision-per-event rules are left to Task 16; only a decision outside a hook is bad_hook here — the plan puts them there — none
+- Task 6: Ruling: an empty input block is bad_block on scripts too; descriptions and output are required of actions only — design 5.6 — none
+- Task 7: Ruling: auth() takes only a declared secret or basic(), also for a value of unknown type — design 5.4 says auth(SECRET) — a per-user token from input cannot be sent as a bearer (header() takes it as a plain value)
+- Task 7: Ruling: basic()'s two arguments may be secrets, settings or any plain value — design names them U, P and v1 allowed a literal user — none
+- Task 7: Ruling: an unknown field is reported on input and on a hook's input always, on other records only when the name has 4+ letters and is close to a real field — a record read from outside may hold more than its type says — a typo in a short or far-off field reaches run time
+- Task 7: Ruling: NewUnion folds null into optional, so when(..., null) and catch(null) are not reported against a required output — a may-be-null value is left to the run — the error shows at run time instead
+- Task 7: Ruling: catch() adds its value's type to the result, so catch("code", "text") on a step that gives int is a type_error — design 5.5 rule for when applied to catch — relax
+- Task 7: Ruling: conditions of when, filter, find, any and all are not required to be bool; and, or, not are — only the operators have a written rule — the evaluator (Task 8) must decide what a non-bool condition does
+- Task 7: Ruling: a record field that is optional in a value's type is taken as present when checking what may be written where — the run decides — a truly missing field fails at run time
+- Task 7: Ruling: in expect ... fails, no type_error is reported (names, syntax and secrets still are); mock values are checked normally — plan table — none
+- Task 7: Ruling: ASK, TOOL, LLM, KV, get, pick, omit, merge and json give any — their shape is not known before the run (LLM's schema rule is Task 13's LLMType) — a later task narrows LLM
+- Ruling: REVERSES "conditions need not be bool" — when/filter/find/any/all conditions must be bool: type_error at run time (v1 strict bool), and at check time when the type is known and not bool or any — a truthy guess would hide bugs — cost if wrong: authors write `_ != null`. Fixed in Task 8.
+- Ruling: evaluator follows the checker on scopes: a nested chain may reuse an outer chain's name; the outer value is untouched — design 5.2a forbids it only in the same scope — none if wrong
+- Task 8: Ruling: range(n) counts its n items against the 1,000,000 limit and map/filter count them again, so range(600000).map(_) is loop_limit — the plan counts items; a range alone must not build 1e9 — raise the limit or stop counting range
+- Task 8: Ruling: built text counts too (100 bytes = 1 item) in +, join, replace, text, json and interpolation — doubling a string 30 times in one chain would fill memory — drop bytes()
+- Task 8: Ruling: an action shares its caller's item counter only when it is already on the call stack (recursion); other calls get a fresh one, as v1 — recursion holding lists could grow without end — share one counter for all calls
+- Task 8: Ruling: map keeps at most 256 goroutines per call tree; past that an item runs on its caller's goroutine — nested or recursive maps would multiply goroutines — less parallel in deep nests
+- Task 8: Ruling: sort_by puts durations between numbers and strings; a list or record key is type_error — the design lists no order for them — change rank()
+- Task 8: Ruling: an optional input left out stays absent from input (path gives null); it is not sent as null — POST(url, input) should not send nulls — set nil in bind
+- Task 8: Ruling: an unknown call argument is unknown_name, a missing one validation_error, as v1 — keeps v1's codes — one line each
+- Task 8: Ruling: catch never catches the current call's own timeout or its own loop_limit (v1 rule) — else a chain could run past its limits — none if wrong
+- Task 8: Ruling: RunCodeMode sets no 30 s limit; mcpserve sets it in Task 14, as v1 — one place for Code Mode limits — a direct caller has no limit
+- Task 8: Ruling: split(sep) keeps empty parts, only split() drops them; matches is an unanchored search; a number path on a list gives the item or null — design names only split() and the hook examples — small edits
+- Task 8: Ruling: frame also holds input, calls and live beyond the plan's list — needed for input.x, recursion and the goroutine cap — none
+- Task 8: Ruling: v1 tests not ported: TestParWritesOneRecord (values are never changed; TestScopes), TestCyclicValueToActionIsAnError (v2 values cannot be cyclic), TestConstantsAreFrozen (no constants), TestEnvRefusesSecrets (no env()) — the risk is gone with the construct — none
+- Task 8: Ruling: the checker requires a bool condition only when when() has two or more arguments, so when(x) alone reports the arity error once — avoids two errors for one mistake — none
+- Task 9: Ruling: an api path holding :// anywhere, its query too, is refused; the fix says to send a URL value with .query() — design 5.7 says "holds a scheme" — check only the part before ?
+- Task 9: Ruling: on one step auth() beats header("Authorization", ..) whatever the order, and either beats the api block — options are a set (design 5.2a) — none
+- Task 9: Ruling: the Idempotency-Key is random text, not host UUID() — a test's mock UUID list must not be used up by a header — none
+- Task 9: Ruling: an HTTP error body is scrubbed before it is cut to 2 KB (v1 cut first) — a cut could leave half a secret — none
+- Task 9: Ruling: a try that runs past a step's or api block's timeout gives a retryable timeout error naming the step — design: timeout covers each try — none
+- Task 9: Ruling: a POST with no body argument is accepted and sends none — steps table allows 1 argument — tighten the table
+- Task 9: Ruling: LOG takes one value and writes {time, message} — design 5.4 LOG(msg) — add fields later
+- Task 9: Ruling: v1 tests moved or dropped: fs, run, run-retry and exit-code tests move to Task 12; store tests to Task 11; TestRetryUnknownMethodIsAWrite dropped (no custom methods); TestScriptUsesTopLevelAllow dropped (no top-level allow); TestFnInheritsPerms became TestActionsUseTheirOwnPermissions; TestHTTPRequestRecord became TestHTTPRawRecord — the construct is gone — none
+- Task 10: Ruling: internal/guide/full.md is now design §5 word for word (not in this task's file list) and the acceptance check looks for "### 5.14 Code Mode" instead of v1's "### 5.17 Tests" — guide --full must not print v1 syntax once guide is v2 — revert the two edits
+- Task 10: Ruling: guide.md is a draft of the whole v2 language, including steps built only in later tasks — Task 22 wants every step named — until then an agent can write a step that run/test refuse with "not built yet"
+- Task 10: Ruling: serve still runs v1 while the guide it prints and check/test/run are v2; v1 Code Mode's description now carries the v2 guide — the half-and-half state the plan accepts — do not merge before Task 15
+- Task 10: Ruling: map runs one item at a time when the test mocks a UUID list of 2 or more, instead of reserving ids by item index — an item may call UUID any number of times, so reserving cannot work in general — a test cannot see real parallelism with mocked ids
+- Task 10: Ruling: NOW and UUID ask the host's optional Unmocked(step) before calling, because Host.Now and Host.UUID cannot fail — needed for not_mocked — none
+- Task 10: Ruling: a test reads no environment and no .env: secrets and settings come only from mocks — design 5.10 — a test that relied on a real value now fails missing_secret
+- Task 10: Ruling: mock targets whose step is not built (RUN LLM TOOL READ WRITE KV GRPC ASK) are accepted and ignored until their task adds them — the step itself says "not built yet" — none
+- Task 10: Ruling: test output scrubs mocked secret values as v1 did, so a mock like "t" turns every t in a failure message into *** (billing.act, research_desk.act) — safety over readability — skip scrubbing values under 4 characters in testrun
+- Task 10: Ruling: run takes an action or a script, never a hook (validation_error), and needs the name — design: run f.act <name> — none
+- Task 10: Ruling: check --json lists only actions under tools and prints [] rather than null — Q "actum check --json" — none
+- Task 10: Ruling: examples/clean.py stays although csv_clean.act is gone until Task 12 — Task 12 adds them back together — delete it
+- Task 10: Ruling: v1 runner tests not ported yet: TestFixtureRead, TestMocksFile, TestNotMockedFixes, TestRunMockMatchesLikePerms (RUN, LLM, TOOL, READ: Tasks 12 and 13), TestStoreIsolatedPerTest (Task 11); TestMockTimeUUIDEnv became TestMocks and TestMockSecretsAndSettings (env() is gone); mock values can no longer read a secret — the steps are not built — none
+- Task 10: Ruling: HANDOFF.md not updated at this stop point — the task forbids editing it — the controller updates it
+- Ruling: REVERSES "mocked secrets are still scrubbed" — under `actum test` nothing is scrubbed: the values are literals in the file and no environment is read, and `mock secret K = "t"` made every message unreadable — none if wrong. Fixed at the start of Task 11.
+- Task 11: Ruling: a SAVE in a called action or script also makes the caller's KV lock — the plan says "in the same action", but then parallel callers of KV(n).then(put(v:..)) lose updates — an action holds a key longer than the plan says
+- Task 11: Ruling: a KV with a run-time key locks when any SAVE follows — the keys may be equal — an extra lock
+- Task 11: Ruling: the 5 s wait gives internal_error (retryable, v1's code) naming the key; the call's own deadline gives timeout naming the key; the 5 s includes the queue inside the process — design names no code — change busyErr
+- Task 11: Ruling: catch releases the keys taken during the step whose error it swallowed (their SAVE can no longer run) and keeps the ones taken before — design says only SAVE or end of action — a chain that catches inside and saves later re-locks
+- Task 11: Ruling: a write under a lock that another process took over (machine slept past 30 s) fails instead of saving a value computed from an old read — design is silent — remove stillOwned
+- Task 11: Ruling: if releasing a key fails because store.lock is busy for 5 s, the entry stays and others clear it after 30 s — rare — add a retry
+- Task 11: Ruling: dynamic_key_lock only when two keys are held and at least one is built at run time; two literal keys taken in opposite order are not warned about — plan's test wording — widen the check
+- Task 11: Ruling: lock_held_across_effect also counts I/O done by a called action or script; NOW UUID LOG FAIL do not count — same reason as the design's list — none
+- Task 11: Ruling: mock KV seeds the in-memory store; mock KV "k" fails "code" makes reads of k fail — design says "seed" only for values — none
+- Task 11: Ruling: new files host/lock.go, program/locks.go, check/locks.go instead of growing store.go, perms.go, chain.go — small files — none
+- Task 12: Ruling: a symlink (or Windows junction) that already sits inside an allowed folder is followed, even to a target outside it — the check reads the path's text, as v1, and no step makes links; a test records it — a folder someone else fills (a cloned repo) can point READ or WRITE outside; fix is EvalSymlinks on the path and the allowed folders
+- Task 12: Ruling: where text comes before a {...} in a READ or WRITE path, an absolute value ("/x", "\x", "C:x") is permission_denied although cleaning would keep it inside the folder — plan's test wants permission_denied — drop pathArg
+- Task 12: Ruling: a program named by a path is run by its absolute path (relative to the .act file) — v1 checked Base/tools/x and could run cwd/tools/x, a file the action may have written — none
+- Task 12: Ruling: RUN has no time limit of its own; the action's limit (60 s or the written timeouts) covers it, v1's run default was also 60 s — an action with a long limit lets one program use all of it
+- Task 12: Ruling: the stderr tail in run_failed is the last 2 KB, scrubbed before the cut; stdout is returned as written, and serve scrubs results (Task 14 must keep that) — a program that echoes a secret hands it to the next step
+- Task 12: Ruling: cwd() is not permission-checked, as v1; stdin takes text only (use .text()); a missing cwd fails as "cannot start" — design silent — add a read check on cwd
+- Task 12: Ruling: under actum test an unmocked WRITE is not_mocked, mock WRITE records, and what was written wins over a mock READ of the same file; READ and WRITE mocks may use * — design 5.10 — none
+- Task 12: Ruling: the host's not_found and folder errors lost their v1 fixes (fs.exists, fs.list) — v1 shares the host and no v1 test reads the text — none
+- Task 13: Ruling: the schema rule reads .check(T) in any chain, and the output type only when the LLM step is last (but for .as/.tap) in the action's own do chain; str, str?, any and no shape ask for text; int, enums and str-less optionals ask for JSON — design 5.4 — none
+- Task 13: Ruling: the checker types an LLM result as str when there is no shape — so LLM(..).keys() is a type_error — the design says it returns text — loosen to any
+- Task 13: Ruling: a shaped answer that is not wrapped in {"value": ..} is validated as it is (v1 refused it) — lets mock LLM = [..] or a word stand for a list or enum answer — a record with its own field "value" is unwrapped first, as in v1
+- Task 13: Ruling: a mocked LLM string is returned as is, unless a shape is asked for and it is not JSON, then it is encoded — so mock LLM = "b" works for an enum — none
+- Task 13: Ruling: ANTHROPIC_API_KEY is loaded into Secrets whether declared or not, so it is scrubbed everywhere; under actum test an undeclared key is a placeholder — plan's settled table — none
+- Task 13: Ruling: no permission check for LLM (allow has no llm key and every LLM in a body is inferred) — a test line has no permissions, so call LLM(..) there works — add the check
+- Task 13: Ruling: TOOL at run time refuses an undeclared server (unknown_name) before the permission check, and a target without server and tool (type_error) — design silent for run-time targets — none
+- Task 13: Ruling: TestNoFalsePositives now declares mcp "gh", and TestUnbuiltEffect uses ASK — their TOOL calls named an undeclared server / a step now built — none
+- Task 13: Ruling: LLM error fixes in host/llm.go now use v2 syntax (.max_tokens, .retry, .model) — v1 shares the host — none
+- Ruling: when a lock wait ends and the call's context is also over, report timeout, not "locked" — a sleeping laptop is normal — none if wrong. Fixed at the start of Task 14.
+- Ruling: accept "symlinks inside an allowed folder are followed" — as v1; the author chose the folder — cost: a link planted there reaches outside it. Tell the user.
+- Task 16: Ruling: a matcher of only letters, digits, _ - space , | is exact in Claude Code; anything else is an UNANCHORED JS regex (Edit.* also hits NotebookEdit). Actum's match is whole-name, so the snippet prints simple lists as written and wraps any other pattern as ^(?:...)$ — one meaning in both places — cost if wrong: authors who want a partial match write .*x.*
+- Task 14: Ruling: a Code Mode script is checked before anything runs (every effect and decision step, env, scripts, hooks, secret and setting names, options a step does not take), so a step that only sometimes runs cannot slip in and catch cannot swallow the refusal — plan lists refusals, not when — none
+- Task 14: Ruling: a secret or setting name in Code Mode is unknown_name, as the Task 8 test and v1 had it; effects, env, allow, scripts and hooks are permission_denied — plan says "refused" only — change the code
+- Task 14: Ruling: an action's result reaches a Code Mode script already scrubbed, as an MCP client would get it — else split() or replace() carries a secret past the scrubber — a script cannot compute on text that equals a secret
+- Task 14: Ruling: binary operators count toward the 200 nesting limit (a + b + c ... was an unlimited tree) — 1 MB of +1 built a 500,000 deep tree — one expression is limited to about 200 terms
+- Task 14: Ruling: codemode = true with an action named run_script is duplicate_name at check — the tool would silently replace the action — delete the check
+- Task 14: Ruling: a source that starts with a block word gets "statements only" (allow: permission_denied) instead of the parse error — keeps the v1 test assertions and helps the model — drop wholeBlock
+- Task 14: Ruling: output = any, map, list and optional outputs are wrapped as {"result": ..}; only a record type is not, even when an any value is a record — design 5.8 — change outputSchema
+- Task 14: Ruling: a catch, retry or timeout written on an action call is allowed in Code Mode, and actions there may be retried — they are the script's own options — none
+- Task 15: Ruling: serve checks settings and webhook token values in serve.build (both --http) and cmd_serve (stdio), so a server never starts half configured — brief — none
+- Task 15: Ruling: deploy also lists settings with no default among the Railway variables — without them the deployed server stops with missing_setting — drop the loop in deploy.Variables
+- Task 15: Ruling: a schedule's with record is evaluated on every run and passed to rt.Call; it is literal only (checker) — plan — none
+- Task 15: Ruling: also removed value.Object.Kind (only v1's run() and basic() records set it) — unused — re-add the field
+- Task 15: Ruling: TestStoreTwoProcesses ported to Set (kept, not removed with Update), so store.lock across processes stays tested — never weaken coverage — none
+- Task 15: Ruling: HANDOFF.md not updated at this stop point — the task forbids editing it — the controller updates it
+- Task 16: Ruling: a hook under fail = open also skips a chain timeout or panic, not only a run-time error record — design says "any error its chain does not catch" — a logging hook that hangs lets the call through
+- Task 16: Ruling: under fail = open a DENY made before a later error in the same chain is dropped (design: run-time error = no opinion) — strictest reading of the design — keep recorded decisions in that case
+- Task 16: Ruling: a decision step records and passes _ on; it does not end the chain; the first DENY/CONFIRM reason wins and deny beats ask beats rewrite beats note — a later step or catch cannot undo a DENY — none
+- Task 16: Ruling: match may not use (?.. other than (?: nor \A \z \Q [[: (bad_hook) — the harness reads it as JavaScript and such a hook would never fire there — drop the jsOnly check
+- Task 16: Ruling: the snippet wraps matchers holding a space or comma too (narrows the earlier ruling's "simple" set) — Claude Code would read them as a list, Actum as one regex — none
+- Task 16: Ruling: a hook's own TOOL calls (and those of scripts it calls) are guarded by no hook — stops recursion — one hook cannot police another's calls
+- Task 16: Ruling: guarding hooks run in file order, each sees the arguments as rewritten so far, so a later deny sees an earlier rewrite; an earlier deny does not see a later rewrite — design says Actum does not merge for the harness, silent for its own calls — re-run deny hooks after rewrites
+- Task 16: Ruling: for Actum's own calls input has tool, args, result (after), cwd = the entry file's folder and no session — there is no session — a hook reading input.session gets null
+- Task 16: Ruling: an event whose hook_event_name does not match the hook's on is a failure (exit 2, or 1 on Stop); SubagentStop is accepted by a stop hook — a mis-wired guard must not pass silently — none
+- Task 16: Ruling: fail = closed on a stop hook only makes a run-time error exit 1 (shown to the user), never 2 — a stop hook can never trap the agent — none
+- Task 16: Ruling: a failure with unreadable stdin exits 2 unless the text names a Stop event or the loaded hook is on = stop — the event cannot be known otherwise — a broken stop event with a broken file and no readable name would block once
+- Task 16: Ruling: the whole reply is scrubbed, updatedInput too; events over 10 MB are a failure — secrets never reach output — a rewrite of a command that already held a secret shows ***
+- Task 16: Ruling: snippet "timeout" = the hook's limit + 35 s; Actum gives up at limit + 5 s — Actum must answer first — none
+- Task 16: Ruling: examples/guard.act added to the want list in acceptance_test.go (assertion extended) — the plan adds the example — none
+- Task 16: Ruling: HANDOFF.md not updated at this stop point — the task forbids editing it — the controller updates it
+- Task 19: Ruling: the card is fetched from the host's root (/.well-known/...), any path in the ASK URL is ignored for it, and without the auth header — the spec puts the public card at the domain root — an agent behind a path or with a protected card cannot be reached
+- Task 19: Ruling: interfaces whose protocolVersion is set and not 1.x are skipped; an https agent whose card points to http is refused — other versions use other method names; a downgrade would send the token in clear — loosen the filter
+- Task 19: Ruling: text parts are joined with a newline; a task answers with all artifacts' parts, else its status message; data with no text and no .check is a2a_error, not an empty string — design says only "joined" — change output()
+- Task 19: Ruling: with .check(T) and no data part the text is checked — lets .check(str) work — none
+- Task 19: Ruling: .raw() still raises a2a_error for FAILED, REJECTED etc — the states rule in 5.12 has no exception — raw cannot inspect a failed task; return it instead
+- Task 19: Ruling: .check(T) counts only the step right after ASK (skipping .as/.tap); the action's output type does not count, unlike LLM — design says "when .check(T) follows" — none
+- Task 19: Ruling: mock ASK "host" matches the URL's host[:port]; a non-string mock is the data part (JSON text without .check), and with .raw() the value as written — plan silent — none
+- Task 19: Ruling: types --a2a needs no file and sends no auth — the plan's test line — a protected card cannot be listed
+- Task 19: Ruling: examples/research_desk.act added to acceptance_test.go's list; the end-to-end test reaches its fixed host through a client that dials a loopback TLS server — no real network — none
+- Task 20: Ruling: the A2A server is internal/serve/a2a.go, not internal/a2a/server.go — host imports package a2a for ASK, so a2a cannot import interp (import cycle); BuildCard stays in a2a — none
+- Task 20: Ruling: the card's interface URL is the address the request reached (Host header, https under TLS or X-Forwarded-Proto), not the --http text — ":8080" or 0.0.0.0 behind a proxy would give a URL no caller can use — use the flag's address
+- Task 20: Ruling: "single str input" = exactly one str input and no other required input; several text parts are joined with a newline; with a data part the text is ignored — design silent on extras — tighten messageArgs
+- Task 20: Ruling: POST /a2a requires Content-Type application/json (415) — stops a browser page posting to a token-less localhost server — a client sending application/a2a+json on JSON-RPC is refused
+- Task 20: Ruling: CancelTask and a message with taskId answer -32004 (unsupported); every task is finished when returned; returnImmediately is ignored — design names only the unknown-method error — none
+- Task 20: Ruling: kept tasks are capped at 100 MB as well as 1,000; a contextId over 200 characters is replaced — 1,000 tasks of 10 MB would exhaust memory — raise the cap
+- Task 20: Ruling: the checker already refused a2a without version and a2a naming a script (Task 6), so blocks.go is unchanged; examples/triage_agent.act added to acceptance_test.go's list — none
+- Task 20: Ruling: HANDOFF.md not updated at this stop point — the task forbids editing it — the controller updates it
+- Ruling: accept the card URL from the request's Host instead of the --http text (design 5.12) — `--http 0.0.0.0:8080` behind a proxy would publish an address nobody can reach — cost if wrong: a client that sends a false Host sees that Host in its own card. Tell the user.
+- Task 21: Ruling: decision steps (DENY CONFIRM REWRITE NOTE) get their own scope support.function.decision, beside effect/pure/option — the table has that kind — merge the scopes
+- Task 21: Ruling: TestLexerKeywordsCovered became TestKeywordsCovered (six v2 keywords) and TestBlocksCovered reads blockWords from parser/block.go — the v1 lexer is deleted — none
+- Task 21: Ruling: the old per-construct grammar rows (fn, let, ?., ??, |>, =>, modules) were replaced with v2 rows — those constructs are gone — none
+- Task 21: Ruling: `or(` with no space is the step, `or (` the operator — the one word that is both — a spaced `.or ("x")` is colored as a method
+- Task 22: Ruling: TestLineCount pins examples/codemode_script.act at 19 lines, over design 8.7's limit of 17 (v1 had 16; the design's paper count was 17); the example was not edited — a program may not be changed to pass — ACCEPTANCE ITEM 7 IS NOT MET for this one file until the user decides: shorten the example, or accept it
+- Task 22: Ruling: TestEveryStepImplemented lives in internal/interp/steps_test.go, not acceptance_test.go, and lists GRPC as pending (Tasks 17-18) — it needs the unexported step table — none
+- Task 22: Ruling: billing.act is not in examples/, so the acceptance list is 12 examples plus 5 eval programs and TestLineCount covers the 14 converted programs — gRPC waits for the user — none
+- Task 22: Ruling: TestGuideExamplesCheck also runs each example's tests, not only check — a worked example that fails its own test would teach a mistake — none
+- Task 22: Ruling: the guide's examples use other subjects than the five eval tasks — Task 23 should measure writing, not copying — none
+- Task 22: Ruling: GEMINI.md is unchanged — it only points to HANDOFF.md and holds no v1 text — none
+- Task 22: Ruling: README drops v1's eval score and start-up figures; v2 has not been measured — no unverified claims — none
+- Task 22: Ruling: the MCP serverInfo version is 0.2.0 too — one version number — none
+- Task 22: Ruling: the three release builds went to a scratch folder with scripts/build.sh's commands, not through the script — dist/ holds the v1 binaries of 2026-12-20, which this session did not make and must not overwrite — run bash scripts/build.sh before deploying; dist/actum-linux is still v1
+
+## Also noted
+- For the user: design 5.2a refuses any option twice, so two .header() calls or two .catch("code") calls on one step are errors. Likely friction; changing it needs the user.
+- Task 11: one run of the suite exceeded the 120 s shell limit and was killed; not reproduced in 5 full runs and 20 repeats of the lock tests
+- Review (Opus) of Tasks 11-13: full suite 3x green (13 s each); 6 processes x 25 parallel appends = 150 of 150; opposite-order keys end with a clear error after 5 s. A 15x repeat failed TestLockWaitNamesTheKey once: the PC was in standby 20:08:34-20:09:07 (Windows Kernel-Power 506/507), so both timers were overdue and select picked the wrong one. Not a deadlock.
+- Final: minor (deferred): a hostile chain inside the 1,000,000-item limit can briefly use about 1 GB of memory.
+- Incident: the implementer ran `rm -rf examples/.actum` without checking that it existed. It is gitignored local store data; whether it existed is unknown. Tell the user.
+- Final: minor (deferred): `hooks print` also prints hooks whose match is server/tool, which never fires in Claude Code; guards run in file order, so a later REWRITE is not re-checked by an earlier hook.

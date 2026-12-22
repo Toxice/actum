@@ -6,124 +6,151 @@
 
 A small language for writing MCP servers and agent automations, with permissions, secrets, retries and tests built in.
 
-AI agents write Actum programs, and other agents call them as tools. One `.act` file of about 20 lines does the job of a few hundred lines of Python or TypeScript plus an MCP SDK, an HTTP client, retry code, secret loading and a scheduler. The interpreter is a single Go binary with no runtime to install.
+AI agents write Actum programs, and other agents call them as tools. One `.act` file holds what would otherwise be an MCP SDK, an HTTP client, retry code, secret loading and a scheduler. The interpreter is a single Go binary.
 
-**Status:** v0.1.0, experimental. The language and CLI may still change. Anthropic is the only LLM provider. Licensed under [MIT](LICENSE).
+**Status:** v0.2.0, experimental. The v2 syntax replaces v1's and old `.act` files do not run. gRPC is in the design but **not built yet**: `GRPC` passes `check` and fails when it runs. Anthropic is the only LLM provider. Licensed under [MIT](LICENSE).
 
 ## What it looks like
 
 <!-- Actum has no GitHub grammar yet; Swift's grammar colors it closest. -->
 ```swift
-server notes "Notes tools for agents"
+server "notes" { description = "Notes tools for agents" }
 
 secret NOTION_KEY
 
-action add_note(title: str "Note title", body: str) -> {id: str}
-  "Save a note to Notion. Returns the new note's id."
-  allow net "api.notion.com"
-  retry 3 safe
-  timeout 20s
-{
-  let page = http.post("https://api.notion.com/v1/pages", {title, body}, auth: NOTION_KEY)
-  return {id: page.id}
+action "add_note" {
+  description = "Save a note to Notion. Returns the new note's id."
+  input {
+    title: str "Note title"
+    body:  str "Note text"
+  }
+  output { id: str "Notion page id" }
+  timeout = 20s
+  do { POST("https://api.notion.com/v1/pages", input).auth(NOTION_KEY).retry(3, safe) }
 }
 
 test "add_note returns the new id" {
   mock secret NOTION_KEY = "test"
-  mock http.post "api.notion.com/*" -> {id: "p1"}
-  expect add_note("a", "b").id == "p1"
+  mock POST "api.notion.com/*" = {id: "p1"}
+  expect add_note(title: "a", body: "b").get("id") == "p1"
 }
 ```
 
 That file is an MCP server with one tool. The tool:
-- may only reach `api.notion.com`;
-- retries a failed write 3 times with the same idempotency key, so the note is never created twice;
-- cannot leak `NOTION_KEY`: a log line, an error, a return value or an LLM prompt that would contain it fails `actum check` with `secret_leak`.
+- may reach `api.notion.com` and nothing else, because that is the only host in the code;
+- retries transient failures up to 3 times, sending the same `Idempotency-Key` each time (whether that prevents a duplicate depends on the API honoring the key);
+- cannot put `NOTION_KEY` in a string, log, result or prompt: `actum check` rejects that with `secret_leak`.
 
-## Why Actum
-
-An agent that builds a tool in Python or TypeScript writes the same plumbing every time, and the plumbing is where it makes mistakes. Actum moves that plumbing into the language:
+## How it works
 
 | You need | In Actum |
 |---|---|
-| An MCP tool with a JSON schema | Write an `action`; the schema comes from its types. |
-| Only the access the tool needs | `allow net "host"`, `allow run "git"`, `allow read "./dir"`. The runtime refuses everything else. |
-| Retries that don't repeat a write | `retry 3 safe` sends one `Idempotency-Key` for all attempts. |
-| Secrets that stay secret | `secret` is a type. The checker rejects every path into a log, an error, a result or the model. |
-| Schedules and webhooks | `every 10m do refresh()`, `webhook "/orders" do save_order token HOOK_TOKEN`. |
-| Code Mode | Add `codemode`: models get a `run_script` tool that calls your actions from a short script, with no permissions of its own. |
-| Tests without network | `test` blocks with `mock http`, `mock llm`, `mock run`, `mock mcp`. |
-| Errors an agent can fix | Every error has a `code`, a `message` and a `fix` hint. |
+| An MCP tool with a JSON schema | Write an `action`; the schema comes from its `input` and `output`. |
+| Only the access the tool needs | Permissions are read from the code. A target built at run time needs `allow { }`. |
+| Logic | One chain per action: `GET(u).get("items").filter(_.open).take(5)`. No variables or loops. |
+| Retries that are safe to repeat | `retry(n)` on reads, `retry(n, safe)` on writes. |
+| Schedules and webhooks | `schedule` and `webhook` blocks, under `serve --http`. |
+| Code Mode | `codemode = true` adds a `run_script` tool: a model chains your actions, with no effect steps or secrets of its own. |
+| Guard a coding agent | `hook` blocks for Claude Code. |
+| Talk to other agents | `ASK(url, message)`, and `a2a { }` to be asked. |
+| Tests without network | `test` blocks with `mock`. |
+| Errors an agent can fix | Every error has a `code`, a `message`, a `fix` and a place. |
 
-A short guide teaches the language to an agent: `actum guide` prints it in under 1,500 words. In our test, 5 Haiku agents given only that guide each wrote a program for a new task, and all 5 passed `actum check` on the first try ([evals/results.md](evals/results.md)).
+`actum guide` prints the language for an agent in under 1,500 words. How well a small model writes v2 from that guide has not been measured yet; [evals/results.md](evals/results.md) records the v1 runs.
 
-**When to use something else:** Actum is for tools around agents, not for apps, UIs or heavy computation. It has no package manager, formatter or language server yet, and it serves MCP tools only (no resources or prompts). It calls other languages only by running their command line (`run`). If you need a library from Python or npm inside the tool itself, use that ecosystem's MCP SDK.
+**When to use something else:** Actum is for tools around agents, not apps, UIs or heavy computation. It has no package manager, formatter or language server, and it serves MCP tools only (no resources or prompts). It calls other languages by running their command line (`RUN`).
 
 ## Install
 
-You need Go 1.27 or newer. Clone the repository and build:
+You need Go 1.27 or newer.
 
 ```sh
 git clone https://github.com/Toxice/actum.git
 cd actum
 go build -o actum ./cmd/actum     # on Windows: -o actum.exe
-./actum version                   # actum 0.1.0
+./actum version                   # actum 0.2.0
 ```
 
-To build all three platforms (windows/amd64, linux/amd64, darwin/arm64) into `dist/`, run `bash scripts/build.sh`.
+`bash scripts/build.sh` builds windows/amd64, linux/amd64 and darwin/arm64 into `dist/`.
 
-## First run
+## First program
 
 ```sh
-./actum check examples/notes.act    # type and permission check; warns that NOTION_KEY is not set
-./actum test examples/notes.act     # 3 passed, 0 failed (no network needed)
+./actum check examples/notes.act    # warns that NOTION_KEY is not set
+./actum test examples/notes.act     # 3 passed, 0 failed (no network)
 ./actum run examples/notes.act preview_note --args '{"title":"Hi","body":"there"}'
 # {"line":"Hi: there"}
 ```
 
-To use it as an MCP server in Claude Code:
+As an MCP server in Claude Code:
 
 ```sh
 claude mcp add actum-notes -- /full/path/to/actum serve /full/path/to/examples/notes.act
 ```
 
-To teach Claude Code to write Actum, copy [skills/actum](skills/actum/SKILL.md) into `~/.claude/skills/actum/`.
-
-For syntax highlighting of `.act` files in VS Code, install the extension in [editors/vscode](editors/vscode/README.md) (copy or symlink it into `~/.vscode/extensions/toxice.actum-0.1.0`, or package a `.vsix` with `npx @vscode/vsce package`).
+To teach Claude Code to write Actum, copy [skills/actum](skills/actum/SKILL.md) into `~/.claude/skills/actum/`. For highlighting in VS Code, see [editors/vscode](editors/vscode/README.md).
 
 ## Commands
 
-```
-actum check f.act [--json]               check types, permissions and secrets
-actum run f.act                          run a script
-actum run f.act name --args '{"a":1}'    run one action
-actum serve f.act [--http ADDR]          MCP server (stdio, or HTTP with schedules and webhooks)
+```text
+actum check f.act [--json]               check names, types, permissions and secrets
 actum test f.act [--json]                run the file's tests
-actum types f.act [--mcp name] [--json]  print the typed API (or a remote MCP server's tools)
-actum guide [--full]                     the agent guide (--full: the whole language reference)
-actum deploy f.act [--json]              Dockerfile + Railway setup
+actum run f.act name [key=value ...]     run one action or script (also --args '{json}')
+actum serve f.act [--http ADDR]          MCP server (stdio, or HTTP with schedules, webhooks, A2A)
+actum types f.act [--mcp name] [--json]  print the tool signatures, or a remote MCP server's tools
+actum types --a2a URL [--json]           print the skills on a remote agent's card
+actum hook f.act name                    run one hook on an event read from stdin
+actum hooks print f.act                  print the Claude Code settings for the file's hooks
+actum guide [--full]                     the agent guide (--full: the language reference)
+actum deploy f.act [--json]              Dockerfile and Railway steps
+actum version
 ```
 
-`serve --http :8080` binds only 127.0.0.1. To listen on another address, set `ACTUM_TOKEN`; clients then send it as a bearer token.
+`serve --http :8080` listens on 127.0.0.1 only. Any other address needs `ACTUM_TOKEN`, which clients send as a bearer token. Every webhook needs its own `token`.
 
-`deploy` needs the Linux binary next to your `.act` file: copy `dist/actum-linux` there first. It refuses to run `railway up` while `.env` could be uploaded.
+`deploy` needs the Linux binary next to your `.act` file (copy `dist/actum-linux` there). It runs `railway up` if the Railway CLI is installed, and refuses while a `.env` could be uploaded.
+
+## Hooks
+
+A `hook` block answers Claude Code's `PreToolUse`, `PostToolUse` or `Stop` event with `DENY`, `CONFIRM`, `REWRITE` or `NOTE`. It can only tighten what the agent may do: there is no "allow". See [examples/guard.act](examples/guard.act).
+
+`actum hooks print` writes nothing. Paste its output into `settings.json` yourself. Blocking when a hook breaks relies on `onFailure`, which needs Claude Code v2.1.295 or later. Claude Code is the only target.
+
+## A2A
+
+`ASK("https://agent.example.com", "...")` calls an [A2A](https://a2a-protocol.org) 1.x agent over JSON-RPC or HTTP+JSON. With `server { a2a { action = x, version = "1.0.0" } }`, `serve --http` publishes `/.well-known/agent-card.json` and a JSON-RPC endpoint at `/a2a` for that one action. See [examples/triage_agent.act](examples/triage_agent.act) and [examples/research_desk.act](examples/research_desk.act).
+
+Not supported: streaming, push notifications, cancelling, and follow-up messages on a task. `ASK` reads the card from the host's root without credentials. The card's endpoint address is taken from the request's `Host` header.
+
+## Limits to know
+
+- A symbolic link or Windows junction inside an allowed folder is followed, even to a target outside it. Do not allow a folder that someone else can fill.
+- `RUN` arguments are not path-checked, and allowing a program allows whatever it can do.
+- A program you `RUN` that prints a secret hands it to the next step. `serve` still hides it in results.
+- Text put into a URL with `{...}` is not escaped. Use `.query()` for free text.
+- One action call stops at 1,000,000 list items; a script near that limit can use a lot of memory.
+- Two actions that lock two store keys in opposite order fail with an error after 5 seconds. `check` warns only when one of the keys is built at run time.
 
 ## Examples
 
-Every example has its own tests with all outside calls mocked:
+Each has tests with every outside call mocked.
 
 | File | Shows |
 |---|---|
-| [examples/notes.act](examples/notes.act) | MCP server, HTTP, secrets, `retry safe` |
-| [examples/csv_clean.act](examples/csv_clean.act) | Calling a Python script with `run` |
-| [examples/daily_digest.act](examples/daily_digest.act) | A daily schedule and the key-value `store` |
-| [examples/webhook.act](examples/webhook.act) | A webhook protected by a token |
-| [examples/extract.act](examples/extract.act) | LLM extraction into a typed record (`as T`) |
-| [examples/codemode_script.act](examples/codemode_script.act) | Code Mode calling two actions in parallel |
-| [examples/mcp_proxy.act](examples/mcp_proxy.act) | Calling another MCP server |
+| [notes.act](examples/notes.act) | MCP server, HTTP, a secret, `retry(3, safe)` |
+| [todo.act](examples/todo.act) | The store |
+| [github.act](examples/github.act) | An `api` block |
+| [csv_clean.act](examples/csv_clean.act) | Calling a Python script with `RUN` |
+| [daily_digest.act](examples/daily_digest.act) | A daily schedule |
+| [webhook.act](examples/webhook.act) | A webhook with a token |
+| [extract.act](examples/extract.act) | LLM extraction into a typed record |
+| [mcp_proxy.act](examples/mcp_proxy.act) | Calling another MCP server |
+| [codemode_script.act](examples/codemode_script.act) | A `script` over actions from two other files |
+| [guard.act](examples/guard.act) | Claude Code hooks |
+| [research_desk.act](examples/research_desk.act) | Asking another agent |
+| [triage_agent.act](examples/triage_agent.act) | Being asked over A2A |
 
 ## Learn more
 
-- [The agent guide](internal/guide/guide.md): the whole language in 1,500 words, also printed by `actum guide`.
-- [The language design](docs/superpowers/specs/2026-12-19-actum-language-design.md): goals, non-goals and the full reference.
-- [Release checks](evals/results.md): start-up time (3.7 ms on Linux, about 40 ms on Windows, where starting any process costs that much), the agent writing test, platform builds.
+- [The agent guide](internal/guide/guide.md), also `actum guide`.
+- [The v2 design](docs/superpowers/specs/2026-12-21-actum-v2-design.md), and [the decisions made while building it](docs/v2-rulings.md).
