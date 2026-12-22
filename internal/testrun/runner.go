@@ -44,7 +44,7 @@ func Run(p *program.Program) Report {
 
 // runTest runs one test with its own host and runtime, and returns the host so tests can look at its Calls.
 func runTest(p *program.Program, t *ast.Test) (Result, *MockHost) {
-	h := newMockHost()
+	h := newMockHost(p.Dir)
 	rt := interp.New(p, h)
 	defer rt.Close()
 	rt.NoScrub = true

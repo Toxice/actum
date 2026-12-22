@@ -1,11 +1,14 @@
 package testrun
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/toxice/actum/internal/host"
 	"github.com/toxice/actum/internal/program"
 )
 
@@ -262,5 +265,85 @@ test "seed fails" {
 }
 test "no lost update" { expect many() == 20 }`, map[string]string{
 		"first writes": "", "second sees nothing": "", "seeded": "", "seed fails": "", "no lost update": "",
+	})
+}
+
+func TestMockRun(t *testing.T) {
+	wantAll(t, `action "py" { description = "d", output = any, do { RUN("python", ["a.py"]) } }
+action "rows" { description = "d", output = any, do { RUN("python", ["a.py"]).json() } }
+test "text" {
+  mock RUN "python" = "out"
+  expect py() == "out"
+}
+test "a value arrives as JSON text" {
+  mock RUN "python" = [{n: 1}]
+  expect py() == "[\{\"n\":1}]"
+  expect rows().get("0.n") == 1
+}
+test "failure" {
+  mock RUN "python" fails "run_failed"
+  expect py() fails "run_failed"
+}
+test "another program" {
+  mock RUN "ruby" = "out"
+  expect py() == "out"
+}`, map[string]string{"text": "", "a value arrives as JSON text": "", "failure": "",
+		"another program": `add: mock RUN "python" = `})
+}
+
+// A mock names a program the way allow does, so a path or an extension does not matter.
+func TestRunMockMatchesLikePerms(t *testing.T) {
+	h := newMockHost(".")
+	h.mocks = []mock{{target: "RUN", pattern: "python", val: "ok"}}
+	cmds := []string{"python", "/usr/bin/python", `C:\py\python`}
+	if runtime.GOOS == "windows" {
+		cmds = append(cmds, `C:\py\PYTHON.EXE`)
+	}
+	for _, c := range cmds {
+		if _, err := h.Run(context.Background(), host.RunRequest{Cmd: c}); err != nil {
+			t.Errorf("%s: %v", c, err)
+		}
+	}
+}
+
+// Ported from TestFixtureRead and TestMocksFile: a test never touches the real disk.
+func TestMockReadWrite(t *testing.T) {
+	wantAll(t, `action "rows" { description = "d", output = str, do { READ("./fixtures/a.csv") } }
+action "save" { description = "d", input { text: str "t" }, output = str, do { WRITE("o.txt", input.text) } }
+action "back" { description = "d", output = str, do { READ("./o.txt") } }
+test "mocked file" {
+  mock READ "fixtures/a.csv" = "mocked"
+  expect rows() == "mocked"
+}
+test "unmocked read" { expect rows() == "" }
+test "what was written is read back" {
+  mock WRITE "o.txt"
+  expect save(text: "kept") == "kept"
+  expect back() == "kept"
+}
+test "written beats mocked" {
+  mock READ "o.txt" = "old"
+  mock WRITE "./o.txt"
+  expect back() == "old"
+  call save(text: "new")
+  expect back() == "new"
+}
+test "each test starts clean" { expect back() == "" }
+test "unmocked write" { expect save(text: "x") == "x" }
+test "write fails" {
+  mock WRITE "o.txt" fails "disk_full"
+  expect save(text: "x") fails "disk_full"
+}
+test "read fails" {
+  mock READ "fixtures/a.csv" fails "not_found"
+  expect rows() fails "not_found"
+}
+test "read mock must be text" {
+  mock READ "fixtures/a.csv" = 1
+  expect rows() == ""
+}`, map[string]string{
+		"mocked file": "", "unmocked read": `add: mock READ "`, "what was written is read back": "",
+		"written beats mocked": "", "each test starts clean": `add: mock READ "`,
+		"unmocked write": `add: mock WRITE "`, "write fails": "", "read fails": "", "read mock must be text": "type_error",
 	})
 }

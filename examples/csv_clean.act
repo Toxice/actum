@@ -1,0 +1,27 @@
+server "csv_tools" { description = "CSV cleaning tools" }
+
+type Row = {name: str, email: str, age: int?}
+
+action "clean_csv" {
+  description = "Clean a CSV file with the Python script and return its rows."
+  input { path: str "CSV file, relative to this folder" }
+  output = list<Row>
+  do { RUN("python", ["clean.py", input.path]).json() }
+}
+
+test "clean_csv parses rows" {
+  mock RUN "python" = [{name: "Ada", email: "ada@x.io", age: 36}, {name: "Bo", email: "bo@x.io", age: null}]
+  expect clean_csv(path: "in.csv").len() == 2
+  expect clean_csv(path: "in.csv").get("0.name") == "Ada"
+  expect clean_csv(path: "in.csv").get("1.age") == null
+}
+
+test "clean_csv rejects rows of the wrong shape" {
+  mock RUN "python" = [{name: "Ada", email: 7}]
+  expect clean_csv(path: "in.csv") fails "validation_error"
+}
+
+test "clean_csv reports a script failure" {
+  mock RUN "python" fails "run_failed"
+  expect clean_csv(path: "missing.csv") fails "run_failed"
+}

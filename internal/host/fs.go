@@ -13,7 +13,7 @@ func (r *Real) ReadFile(path string) ([]byte, error) {
 		return nil, fsErr(err, path)
 	}
 	if st.IsDir() {
-		return nil, errs.New("not_found", path+" is a folder, not a file", "use fs.list for a folder")
+		return nil, errs.New("not_found", path+" is a folder, not a file", "name a file in it")
 	}
 	if st.Size() > MaxBody {
 		return nil, tooLarge("file " + filepath.Base(path))
@@ -51,7 +51,7 @@ func fsErr(err error, path string) error {
 		return nil
 	}
 	if os.IsNotExist(err) {
-		return errs.New("not_found", path+" does not exist", "check the path, or test it first with fs.exists")
+		return errs.New("not_found", path+" does not exist", "check the path; catch(\"not_found\", value) gives a default")
 	}
-	return errs.New("internal_error", "file error: "+err.Error(), "check that the path is a readable file or folder")
+	return errs.New("internal_error", "file error: "+err.Error(), "check that the path is a file you may open")
 }

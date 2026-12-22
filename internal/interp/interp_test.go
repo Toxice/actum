@@ -34,9 +34,14 @@ func load(t *testing.T, src string) *program.Program {
 	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	return loadFile(t, path)
+}
+
+func loadFile(t *testing.T, path string) *program.Program {
+	t.Helper()
 	p, errList := program.Load(path)
 	if len(errList) > 0 {
-		t.Fatalf("load: %v (fix: %s)\n%s", errList[0], errList[0].Fix, src)
+		t.Fatalf("load: %v (fix: %s)", errList[0], errList[0].Fix)
 	}
 	return p
 }
