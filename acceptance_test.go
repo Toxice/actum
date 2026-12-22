@@ -131,7 +131,7 @@ func connectStdio(t *testing.T, file string) (*mcp.ClientSession, context.Contex
 
 // TestNotesServesOverStdio is spec 8.2: tools with correct schemas, and a call that returns structured content.
 func TestNotesServesOverStdio(t *testing.T) {
-	cs, ctx := connectStdio(t, filepath.Join(v1Examples, "notes.act"))
+	cs, ctx := connectStdio(t, filepath.Join("examples", "notes.act"))
 	tools, err := cs.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatal(err)

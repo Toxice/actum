@@ -40,16 +40,11 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return 1
 	}
-	dotenv, derr := host.LoadDotEnv(filepath.Join(p.Dir, ".env"))
-	if derr != nil {
-		printErrs(stderr, []*errs.Error{asErr(derr)}, nil, *asJSON)
+	h, _, ok := realHost(p.Dir, *asJSON, stderr)
+	if !ok {
 		return 1
 	}
-	dataDir := os.Getenv("ACTUM_DATA_DIR")
-	if dataDir == "" {
-		dataDir = filepath.Join(p.Dir, ".actum")
-	}
-	rt := interp.New(p, host.NewReal(dataDir, dotenv))
+	rt := interp.New(p, h)
 	defer rt.Close() // also closes the host, so stdio MCP children end with the command
 	scrub := rt.ScrubText
 	fail := func(e *errs.Error) int {
@@ -74,6 +69,19 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, scrub(string(b)))
 	}
 	return 0
+}
+
+// realHost is the host of a program in dir: its .env, and its store in ACTUM_DATA_DIR or .actum.
+func realHost(dir string, asJSON bool, stderr io.Writer) (h host.Host, dataDir string, ok bool) {
+	dotenv, err := host.LoadDotEnv(filepath.Join(dir, ".env"))
+	if err != nil {
+		printErrs(stderr, []*errs.Error{asErr(err)}, nil, asJSON)
+		return nil, "", false
+	}
+	if dataDir = os.Getenv("ACTUM_DATA_DIR"); dataDir == "" {
+		dataDir = filepath.Join(dir, ".actum")
+	}
+	return host.NewReal(dataDir, dotenv), dataDir, true
 }
 
 // buildArgs merges the --args JSON object with key=value pairs; a value that is valid JSON is parsed, else it is a string.

@@ -101,6 +101,7 @@ func TestBlockRules(t *testing.T) {
 		{"secret name", block(`secret notionKey`), "bad_name", "NOTION_KEY"},
 		{"setting name", block(`setting sku`), "bad_name", "SKU"},
 		{"named after a step", block(`action "filter" { ` + ok + ` }`), "bad_name", "another name"},
+		{"named run_script in Code Mode", block(`server "s" { codemode = true }` + "\n" + `action "run_script" { ` + ok + ` }`), "duplicate_name", "another name"},
 		{"named after an option", block(`script "retry" { do { 1 } }`), "bad_name", "another name"},
 		{"duplicate input", action(`input { n: int "n", n: str "n" }, ` + ok), "duplicate_name", "one n"},
 		{"duplicate output", action(`description = "d", output { a: int, a: int }, do { {a: 1} }`), "duplicate_name", "one a"},

@@ -54,6 +54,9 @@ func (c *checker) blocks() {
 	for _, s := range p.Schedules {
 		c.schedule(s)
 	}
+	if a := p.Actions["run_script"]; a != nil && a.Kind == "action" && p.Server != nil && p.Server.CodeMode {
+		c.add(a.Pos, "duplicate_name", "codemode = true adds its own tool named run_script", "give the action another name")
+	}
 	for _, w := range p.Webhooks {
 		switch {
 		case w.Token == "":

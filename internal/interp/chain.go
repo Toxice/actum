@@ -292,6 +292,9 @@ func (f *frame) callStep(a *ast.Action, s *ast.Step) (any, *errs.Error) {
 	if err != nil {
 		return nil, err
 	}
+	if f.codemode {
+		return f.rt.seen(out)
+	}
 	return out, nil
 }
 

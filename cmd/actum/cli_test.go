@@ -220,13 +220,17 @@ func TestTestCmdJSON(t *testing.T) {
 }
 
 func TestTypesJSON(t *testing.T) {
-	f := write(t, `server notes "Notes"
+	f := write(t, `server "notes" { description = "Notes" }
 
-action add_note(title: str "The title", n: int = 1) -> {id: str}
-  "Save a note."
-  allow net "api.notion.com"
-{
-  return {id: "1"}
+action "add_note" {
+  description = "Save a note."
+  input {
+    title: str "The title"
+    n: int = 1 "How many"
+  }
+  output { id: str }
+  allow { net = ["api.notion.com"] }
+  do { {id: "1"} }
 }
 `)
 	out, stderr, code := run(t, nil, "types", "--json", f)
@@ -242,33 +246,39 @@ action add_note(title: str "The title", n: int = 1) -> {id: str}
 		t.Fatalf("exit %d out %q err %q", code, out, stderr)
 	}
 	g := got[0]
-	if g.Name != "add_note" || g.Description != "Save a note." || !strings.Contains(g.Signature, "[net: api.notion.com]") ||
+	if g.Name != "add_note" || g.Description != "Save a note." || !strings.Contains(g.Signature, "[net api.notion.com]") ||
 		strings.Join(g.InputSchema.Required, ",") != "title" || g.InputSchema.Properties["title"].Type != "string" || g.InputSchema.Properties["title"].Description != "The title" || g.OutputSchema["type"] != "object" {
 		t.Fatalf("record: %+v", g)
 	}
 }
 
 func TestTypes(t *testing.T) {
-	f := write(t, `server notes "Notes"
+	f := write(t, `server "notes" { description = "Notes" }
 
-action add_note(title: str, body: str) -> {id: str}
-  "Save a note."
-  allow net "api.notion.com"
-{
-  return {id: "1"}
+action "add_note" {
+  description = "Save a note."
+  input {
+    title: str "Title"
+    body: str "Text"
+  }
+  output { id: str }
+  allow { net = ["api.notion.com"] }
+  do { {id: "1"} }
 }
 
-action sh(cmd: str) -> str
-  "Run a command."
-  allow run "sh"
-  allow run "bash"
-{
-  return "x"
+action "sh" {
+  description = "Run a command."
+  input { cmd: str "Command" }
+  output = str
+  allow { run = ["sh", "bash"] }
+  do { "x" }
 }
+
+script "helper" { do { 1 } }
 `)
 	out, _, code := run(t, nil, "types", f)
-	want := `add_note(title: str, body: str) -> {id: str}  // Save a note.  [net: api.notion.com]` + "\n"
-	if code != 0 || !strings.Contains(out, want) || !strings.Contains(out, "// Run a command.  [unrestricted]\n") {
+	want := `add_note(title: str, body: str) -> {id: str}  // Save a note.  [net api.notion.com]` + "\n"
+	if code != 0 || !strings.Contains(out, want) || !strings.Contains(out, "// Run a command.  [run bash] [run sh] [unrestricted]\n") || strings.Contains(out, "helper") {
 		t.Fatalf("exit %d out %q", code, out)
 	}
 }

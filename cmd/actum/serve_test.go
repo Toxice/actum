@@ -16,13 +16,13 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const serveProg = `server notes "Notes"
+const serveProg = `server "notes" { description = "Notes" }
 
-action ping(who: str "Who") -> {msg: str}
-  "Say hi."
-{
-  log("noise on stderr")
-  return {msg: "שלום " + who}
+action "ping" {
+  description = "Say hi."
+  input { who: str "Who" }
+  output { msg: str }
+  do { LOG("noise on stderr").then({msg: "שלום {input.who}"}) }
 }
 `
 
@@ -48,7 +48,7 @@ func TestStdioProcess(t *testing.T) {
 // TestTypesMCPAgainstServe lists the tools of an `actum serve` subprocess through `actum types --mcp`.
 func TestTypesMCPAgainstServe(t *testing.T) {
 	srv := write(t, serveProg)
-	client := write(t, "mcp notes = stdio \""+slash(bin)+" serve "+slash(srv)+"\"\naction a() -> null \"d\" { return null }\n")
+	client := write(t, "mcp \"notes\" { stdio = \""+slash(bin)+" serve "+slash(srv)+"\" }\n")
 	out, stderr, code := run(t, nil, "types", client, "--mcp", "notes")
 	if code != 0 || !strings.Contains(out, "ping(who: str)  // Say hi.") {
 		t.Fatalf("exit %d out %q err %q", code, out, stderr)
@@ -57,7 +57,7 @@ func TestTypesMCPAgainstServe(t *testing.T) {
 
 func TestTypesMCPJSONAgainstServe(t *testing.T) {
 	srv := write(t, serveProg)
-	client := write(t, "mcp notes = stdio \""+slash(bin)+" serve "+slash(srv)+"\"\naction a() -> null \"d\" { return null }\n")
+	client := write(t, "mcp \"notes\" { stdio = \""+slash(bin)+" serve "+slash(srv)+"\" }\n")
 	out, stderr, code := run(t, nil, "types", client, "--mcp", "notes", "--json")
 	var tools []struct {
 		Name, Description string
@@ -86,13 +86,33 @@ every 1s do tick()
 webhook "/hi" do hi token HOOK_TOKEN
 `
 
+// TestStdioStopsOnMissingSetting: a server must not start half configured.
+func TestStdioStopsOnMissingSetting(t *testing.T) {
+	f := write(t, "setting ACTUM_TEST_SKU\n")
+	stdout, stderr, code := run(t, nil, "serve", f)
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "missing_setting") {
+		t.Fatalf("exit %d out %q err %q", code, stdout, stderr)
+	}
+}
+
+const stdioProg = `server "hooks" { description = "Hooks" }
+
+action "tick" {
+  description = "Tick."
+  output = int
+  do { 1 }
+}
+
+schedule "tick" { every = 1s, action = tick }
+`
+
 // TestStdioHasNoScheduler: a stdio server is started once per client, so it must never run the schedules.
 func TestStdioHasNoScheduler(t *testing.T) {
-	f, data := write(t, httpProg), t.TempDir()
+	f, data := write(t, stdioProg), t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cmd := exec.Command(bin, "serve", f)
-	cmd.Env = append(os.Environ(), "ACTUM_DATA_DIR="+data, "HOOK_TOKEN=x")
+	cmd.Env = append(os.Environ(), "ACTUM_DATA_DIR="+data)
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
 	if err != nil {
 		t.Fatal(err)
