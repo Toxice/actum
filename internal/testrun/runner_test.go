@@ -347,3 +347,54 @@ test "read mock must be text" {
 		"unmocked write": `add: mock WRITE "`, "write fails": "", "read fails": "", "read mock must be text": "type_error",
 	})
 }
+
+func TestMockLLM(t *testing.T) {
+	wantAll(t, `type Row = {n: int}
+action "plain" { description = "d", output = str, do { LLM("x") } }
+action "row" { description = "d", output = Row, do { LLM("x") } }
+action "rows" { description = "d", output = list<Row>, do { LLM("x") } }
+action "word" { description = "d", output = "a" | "b", do { LLM("x") } }
+test "text" {
+  mock LLM = "[1]"
+  expect plain() == "[1]"
+}
+test "record" {
+  mock LLM = {n: 1}
+  expect row() == {n: 1}
+}
+test "list" {
+  mock LLM = [{n: 1}]
+  expect rows() == [{n: 1}]
+}
+test "word" {
+  mock LLM = "b"
+  expect word() == "b"
+}
+test "failure" {
+  mock LLM fails "llm_error"
+  expect plain() fails "llm_error"
+}
+test "unmocked" { expect plain() == "" }`, map[string]string{
+		"text": "", "record": "", "list": "", "word": "", "failure": "", "unmocked": `add: mock LLM = `,
+	})
+}
+
+func TestMockTool(t *testing.T) {
+	wantAll(t, `mcp "files" { stdio = "some-server" }
+action "read" { description = "d", output = any, do { TOOL("files/read", {}) } }
+test "text stays text" {
+  mock TOOL "files/read" = "[1]"
+  expect read() == "[1]"
+}
+test "a record is structured content" {
+  mock TOOL "files/*" = {n: 1}
+  expect read().get("n") == 1
+}
+test "failure" {
+  mock TOOL "files/read" fails "mcp_error"
+  expect read() fails "mcp_error"
+}
+test "unmocked" { expect read() == "" }`, map[string]string{
+		"text stays text": "", "a record is structured content": "", "failure": "", "unmocked": `add: mock TOOL "files/read" = `,
+	})
+}

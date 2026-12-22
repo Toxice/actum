@@ -906,5 +906,10 @@ func (f *frame) callMCP(d *ast.MCPDecl, tool string, args []any, named []namedVa
 	}); rerr != nil {
 		return nil, f.rt.scrub(rerr)
 	}
+	if text, ok := out.(string); ok { // v1 reads JSON text as a value
+		if v, err := value.Unmarshal([]byte(text)); err == nil {
+			return v, nil
+		}
+	}
 	return out, nil
 }

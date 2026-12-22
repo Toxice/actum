@@ -334,6 +334,10 @@ func (c *checker) builtin(s *ast.Step, spec steps.Spec, e env, isHead bool) type
 			t = c.typeOf(a.Type)
 		}
 		return t
+	case "TOOL":
+		if len(pos) == 2 {
+			c.toolTarget(pos[0])
+		}
 	case "range":
 		if !isHead {
 			c.add(s.Pos, "parse_error", "range cannot follow a dot", "range(n) can only start a chain, as in range(3).map(...)")
@@ -366,6 +370,11 @@ func (c *checker) builtin(s *ast.Step, spec steps.Spec, e env, isHead bool) type
 	}
 
 	switch s.Name {
+	case "LLM":
+		if t, ok := c.p.LLMType(c.act, s); ok {
+			return t
+		}
+		return types.Str
 	case "then":
 		return arg(0)
 	case "tap", "SAVE", "LOG":
@@ -444,6 +453,29 @@ func (c *checker) builtin(s *ast.Step, spec steps.Spec, e env, isHead bool) type
 func (c *checker) known(name string, sc *scope) bool {
 	_, named := sc.lookup(name)
 	return name == "_" || name == "input" || named || c.p.Secrets[name] || c.p.Settings[name] != nil
+}
+
+// toolTarget checks what the text of a TOOL target already says (design 5.4).
+func (c *checker) toolTarget(x ast.Expr) {
+	str, ok := x.(*ast.Str)
+	if !ok || len(str.Parts) == 0 || str.Parts[0].X != nil {
+		return
+	}
+	text, whole := literal(str)
+	if !whole {
+		text = str.Parts[0].Text
+	}
+	server, tool, cut := strings.Cut(text, "/")
+	switch {
+	case whole && (server == "" || tool == ""):
+		c.add(str.Pos, "type_error", "TOOL needs a target like server/tool", `write TOOL("files/read_file", {path: p})`)
+	case cut && c.p.MCPs[server] == nil:
+		var names []string
+		for n := range c.p.MCPs {
+			names = append(names, n)
+		}
+		c.add(str.Pos, "unknown_name", "there is no mcp server "+strconv.Quote(server), didYouMean(server, names, `declare it: mcp "`+server+`" { stdio = "command" }`))
+	}
 }
 
 // literal is the text of a string with no {...}.

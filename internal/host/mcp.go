@@ -76,10 +76,7 @@ func (r *Real) MCP(ctx context.Context, server, tool string, args any) (any, err
 			}
 		}
 	}
-	if v, err := value.Unmarshal([]byte(text)); err == nil {
-		return v, nil
-	}
-	return text, nil
+	return text, nil // text stays text (design 5.4); the caller decides whether to parse it
 }
 
 func resultText(res *mcp.CallToolResult) string {

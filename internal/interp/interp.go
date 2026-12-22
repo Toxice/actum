@@ -73,9 +73,10 @@ func (rt *Runtime) getenv(name string) (string, bool) {
 	return rt.Host.Getenv(name)
 }
 
-// LoadSecrets fills Secrets for every declared secret the host has. A missing one raises missing_secret at its use.
+// LoadSecrets fills Secrets for every declared secret the host has, and for the LLM key, so that it is
+// scrubbed like one. A missing one raises missing_secret at its use.
 func (rt *Runtime) LoadSecrets() {
-	for name := range rt.Prog.Secrets {
+	for _, name := range append(slices.Collect(maps.Keys(rt.Prog.Secrets)), llmKeyName) {
 		if v, ok := rt.getenv(name); ok {
 			rt.Secrets[name] = v
 		}

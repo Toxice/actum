@@ -1,0 +1,26 @@
+server "receipts" { description = "Receipt extraction" }
+
+type Item = {name: str, qty: float, price: float}
+type Receipt = {merchant: str, date: str, currency: "USD" | "EUR" | "GBP" | "ILS", total: float, items: list<Item>}
+
+action "extract_receipt" {
+  description = "Extract merchant, ISO date, currency, total and line items from receipt text. Fails with total_mismatch when the total differs from the item sum."
+  input { text: str "Raw OCR text of a shop receipt" }
+  output = Receipt
+  do {
+    LLM("Extract this shop receipt. Date as an ISO string.\n\n{input.text}").retry(2).check(Receipt).as(r)
+      .then(r.total - r.items.map(_.price).sum()).as(gap)
+      .when(gap > 0.01 or gap < -0.01, FAIL("total_mismatch", "Total {r.total} does not match the item sum", fix: "check the OCR text"))
+      .then(r)
+  }
+}
+
+test "extract_receipt returns the receipt" {
+  mock LLM = {merchant: "Corner Shop", date: "2026-03-04", currency: "EUR", total: 5.5, items: [{name: "Milk", qty: 2, price: 3.0}, {name: "Bread", qty: 1, price: 2.5}]}
+  expect extract_receipt(text: "raw ocr text").get("total") == 5.5
+}
+
+test "extract_receipt fails on total mismatch" {
+  mock LLM = {merchant: "Corner Shop", date: "2026-03-04", currency: "EUR", total: 9.0, items: [{name: "Milk", qty: 2, price: 3.0}]}
+  expect extract_receipt(text: "raw ocr text") fails "total_mismatch"
+}

@@ -76,7 +76,7 @@ const v1Examples = "internal/v1/testdata/examples"
 // TestExamplesCheckAndTest is design 8: each example passes check and test, with every outside call mocked.
 func TestExamplesCheckAndTest(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join("examples", "*.act"))
-	want := []string{"codemode_script", "csv_clean", "daily_digest", "github", "notes", "todo", "webhook"}
+	want := []string{"codemode_script", "csv_clean", "daily_digest", "extract", "github", "mcp_proxy", "notes", "todo", "webhook"}
 	var got []string
 	for _, f := range files {
 		got = append(got, strings.TrimSuffix(filepath.Base(f), ".act"))
