@@ -12,7 +12,7 @@ import (
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/v1/interp"
+	"github.com/toxice/actum/internal/interp"
 	"github.com/toxice/actum/internal/value"
 )
 
@@ -27,15 +27,11 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	if len(pos) == 0 {
 		return usageErr(stderr, "run needs a file")
 	}
-	file, rest := pos[0], pos[1:]
-	action := ""
-	if len(rest) > 0 && !strings.Contains(rest[0], "=") {
-		action, rest = rest[0], rest[1:]
+	if len(pos) < 2 || strings.Contains(pos[1], "=") {
+		return usageErr(stderr, "run needs a file and the name of an action or script: actum run file.act name key=value")
 	}
-	if action == "" && (*argsJSON != "" || len(rest) > 0) {
-		return usageErr(stderr, "arguments need an action name: actum run file.act action --args '{...}'")
-	}
-	callArgs, err := buildArgs(*argsJSON, rest)
+	file, name := pos[0], pos[1]
+	callArgs, err := buildArgs(*argsJSON, pos[2:])
 	if err != nil {
 		return usageErr(stderr, err.Error())
 	}
@@ -56,23 +52,24 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	rt := interp.New(p, host.NewReal(dataDir, dotenv))
 	defer rt.Close() // also closes the host, so stdio MCP children end with the command
 	scrub := rt.ScrubText
-
-	var res any
-	var rerr *errs.Error
-	if action == "" {
-		res, rerr = rt.RunScript(context.Background(), p.Entry)
-	} else {
-		res, rerr = rt.CallAction(context.Background(), action, callArgs)
-	}
-	if rerr != nil {
-		printErrs(stderr, []*errs.Error{rerr}, scrub, *asJSON)
+	fail := func(e *errs.Error) int {
+		printErrs(stderr, []*errs.Error{e}, scrub, *asJSON)
 		return 1
+	}
+	if a := p.Actions[name]; a != nil && a.Kind == "hook" {
+		return fail(errs.New("validation_error", name+" is a hook, and run takes an action or a script", "check the hook with a test block and `actum test`"))
+	}
+	if e := rt.CheckSettings(); e != nil {
+		return fail(e)
+	}
+	res, rerr := rt.Call(context.Background(), name, callArgs)
+	if rerr != nil {
+		return fail(rerr)
 	}
 	if res != nil {
 		b, merr := value.Marshal(res)
 		if merr != nil {
-			printErrs(stderr, []*errs.Error{value.AsErr(merr, errs.New("internal_error", "cannot print the result: "+merr.Error(), "return plain values (str, int, list, record)"))}, scrub, *asJSON)
-			return 1
+			return fail(value.AsErr(merr, errs.New("internal_error", "cannot print the result: "+merr.Error(), "return plain values (str, int, list, record)")))
 		}
 		fmt.Fprintln(stdout, scrub(string(b)))
 	}

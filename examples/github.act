@@ -1,0 +1,110 @@
+server "github" { description = "Simple GitHub MCP tools" }
+
+secret GITHUB_TOKEN
+
+api "gh" {
+  base    = "https://api.github.com"
+  auth    = GITHUB_TOKEN
+  headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+  timeout = 15s
+}
+
+type Repo = {full_name: str, description: str?, html_url: str, stargazers_count: int, open_issues_count: int, private: bool}
+type Issue = {number: int, title: str, state: "open" | "closed", html_url: str, body: str?}
+type PullRequest = {number: int, title: str, state: str, html_url: str, draft: bool}
+
+action "get_repo" {
+  description = "Fetch summary metadata for a GitHub repository."
+  input {
+    owner: str "Repository owner or org"
+    repo:  str "Repository name"
+  }
+  output = Repo
+  do { GET(gh, "/repos/{input.owner}/{input.repo}").retry(2) }
+}
+
+action "list_prs" {
+  description = "List pull requests for a repository (open, closed, or all)."
+  input {
+    owner: str "Repository owner or org"
+    repo:  str "Repository name"
+    state: "open" | "closed" | "all" = "open" "Which pull requests to list"
+  }
+  output = list<PullRequest>
+  do { GET(gh, "/repos/{input.owner}/{input.repo}/pulls").query({state: input.state}).retry(2) }
+}
+
+action "create_repo" {
+  description = "Create a new GitHub repository under the authenticated user."
+  input {
+    name:        str         "New repository name"
+    description: str = ""    "Repository description"
+    private:     bool = true "Make it private"
+  }
+  output = Repo
+  do { POST(gh, "/user/repos", input).retry(2, safe).timeout(20s) }
+}
+
+action "create_empty_file" {
+  description = "Create an empty file in a GitHub repository."
+  input {
+    owner:   str "Repository owner or org"
+    repo:    str "Repository name"
+    path:    str "File path in the repository"
+    message: str = "Add empty file" "Commit message"
+  }
+  output { path: str "Path in the repo", sha: str "Blob sha", html_url: str "Link to the file" }
+  do { PUT(gh, "/repos/{input.owner}/{input.repo}/contents/{input.path}", {message: input.message, content: ""}).retry(2, safe).get("content") }
+}
+
+action "list_issues" {
+  description = "List issues in a GitHub repository filtered by state."
+  input {
+    owner: str "Repository owner or org"
+    repo:  str "Repository name"
+    state: "open" | "closed" = "open" "Issue state"
+  }
+  output = list<Issue>
+  do { GET(gh, "/repos/{input.owner}/{input.repo}/issues").query({state: input.state}).retry(2) }
+}
+
+action "create_issue" {
+  description = "Create a new issue in a GitHub repository."
+  input {
+    owner: str "Repository owner or org"
+    repo:  str "Repository name"
+    title: str "Issue title"
+    body:  str = "" "Issue body"
+  }
+  output = Issue
+  do { POST(gh, "/repos/{input.owner}/{input.repo}/issues", {title: input.title, body: input.body}).retry(2, safe) }
+}
+
+test "get_repo keeps the declared fields" {
+  mock secret GITHUB_TOKEN = "t"
+  mock GET "api.github.com/repos/me/app" = {full_name: "me/app", description: null, html_url: "https://github.com/me/app", stargazers_count: 3, open_issues_count: 1, private: true, owner: {login: "me"}}
+  expect get_repo(owner: "me", repo: "app").get("stargazers_count") == 3
+  expect get_repo(owner: "me", repo: "app").keys().any(_ == "owner") == false
+}
+
+test "list_prs sends the state filter" {
+  mock secret GITHUB_TOKEN = "t"
+  mock GET "api.github.com/repos/me/app/pulls*" = [{number: 7, title: "Fix", state: "closed", html_url: "u", draft: false}]
+  expect list_prs(owner: "me", repo: "app", state: "closed").get("0.number") == 7
+}
+
+test "create_empty_file returns the content part" {
+  mock secret GITHUB_TOKEN = "t"
+  mock PUT "api.github.com/repos/me/app/contents/a.txt" = {content: {path: "a.txt", sha: "abc", html_url: "u"}, commit: {sha: "c1"}}
+  expect create_empty_file(owner: "me", repo: "app", path: "a.txt").get("sha") == "abc"
+}
+
+test "create_issue reports a GitHub failure" {
+  mock secret GITHUB_TOKEN = "t"
+  mock POST "api.github.com/repos/me/app/issues" fails "http_error"
+  expect create_issue(owner: "me", repo: "app", title: "Bug") fails "http_error"
+}
+
+test "a bad state is refused before any call" {
+  expect list_issues(owner: "me", repo: "app", state: "merged") fails "validation_error"
+}

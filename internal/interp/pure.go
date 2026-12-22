@@ -495,7 +495,7 @@ func (f *frame) mapStep(s *ast.Step, xs []any) (any, *errs.Error) {
 		return nil, err
 	}
 	out := make([]any, len(xs))
-	if !f.hasEffect(x) {
+	if !f.hasEffect(x) || f.ordered() {
 		for i, v := range xs {
 			if err := f.check(); err != nil {
 				return nil, err
@@ -730,6 +730,9 @@ func (f *frame) binary(x *ast.Binary) (any, *errs.Error) {
 	}
 	return binop(x.Op, l, r)
 }
+
+// Binary applies an operator other than and/or to two values; the test runner uses it to show both sides.
+func Binary(op string, l, r any) (any, *errs.Error) { return binop(op, l, r) }
 
 func binop(op string, l, r any) (any, *errs.Error) {
 	switch op {

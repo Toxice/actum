@@ -29,7 +29,7 @@ func cmdTypes(args []string, stdout, stderr io.Writer) int {
 	if len(pos) != 1 {
 		return usageErr(stderr, "types needs one file")
 	}
-	p, ok := loadChecked(pos[0], false, *asJSON, stderr)
+	p, ok := loadCheckedV1(pos[0], false, *asJSON, stderr)
 	if !ok {
 		return 1
 	}

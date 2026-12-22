@@ -70,10 +70,13 @@ func actum(t *testing.T, args ...string) (out, errOut string, code int) {
 	return o.String(), e.String(), code
 }
 
-// TestExamplesCheckAndTest is spec 8.1: each example passes check and test, with every outside call mocked.
+// v1Examples are what `serve` still runs until it moves to v2.
+const v1Examples = "internal/v1/testdata/examples"
+
+// TestExamplesCheckAndTest is design 8: each example passes check and test, with every outside call mocked.
 func TestExamplesCheckAndTest(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join("examples", "*.act"))
-	want := []string{"notes", "csv_clean", "daily_digest", "webhook", "extract", "codemode_script", "mcp_proxy"}
+	want := []string{"notes", "github"}
 	var got []string
 	for _, f := range files {
 		got = append(got, strings.TrimSuffix(filepath.Base(f), ".act"))
@@ -83,6 +86,11 @@ func TestExamplesCheckAndTest(t *testing.T) {
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("examples: want %v, found %v", want, got)
 	}
+	evals, _ := filepath.Glob(filepath.Join("evals", "expected", "*.act"))
+	if len(evals) == 0 {
+		t.Fatal("no eval programs in evals/expected")
+	}
+	files = append(files, evals...)
 	passed := regexp.MustCompile(`(\d+) passed, 0 failed`)
 	for _, f := range files {
 		t.Run(filepath.Base(f), func(t *testing.T) {
@@ -102,7 +110,7 @@ func TestGuideWordLimit(t *testing.T) {
 	if n := len(strings.Fields(guide.Short())); n > 1500 {
 		t.Fatalf("guide.md has %d words, the limit is 1500", n)
 	}
-	if !strings.Contains(guide.Full(), "## 5. The language") || !strings.Contains(guide.Full(), "### 5.17 Tests") {
+	if !strings.Contains(guide.Full(), "## 5. The language") || !strings.Contains(guide.Full(), "### 5.14 Code Mode") {
 		t.Fatal("full.md is not a copy of spec section 5")
 	}
 }
@@ -123,7 +131,7 @@ func connectStdio(t *testing.T, file string) (*mcp.ClientSession, context.Contex
 
 // TestNotesServesOverStdio is spec 8.2: tools with correct schemas, and a call that returns structured content.
 func TestNotesServesOverStdio(t *testing.T) {
-	cs, ctx := connectStdio(t, filepath.Join("examples", "notes.act"))
+	cs, ctx := connectStdio(t, filepath.Join(v1Examples, "notes.act"))
 	tools, err := cs.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -275,9 +283,9 @@ func TestHTTPAcceptance(t *testing.T) {
 	}
 }
 
-// TestWebhookExample serves the real examples/webhook.act and calls it.
+// TestWebhookExample serves the v1 webhook example and calls it.
 func TestWebhookExample(t *testing.T) {
-	base := startHTTP(t, filepath.Join("examples", "webhook.act"), t.TempDir(), "ORDERS_TOKEN=tok")
+	base := startHTTP(t, filepath.Join(v1Examples, "webhook.act"), t.TempDir(), "ORDERS_TOKEN=tok")
 	if code, body := post(t, base+"/hooks/orders", "tok", `{"id":"o1","total":12.5}`); code != 200 || !strings.Contains(body, `"count":1`) {
 		t.Fatalf("webhook: %d %s", code, body)
 	}

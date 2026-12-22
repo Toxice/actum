@@ -3,316 +3,343 @@
 ### 5.1 A complete example
 
 ```actum
-server notes "Notes tools for agents"
-
-secret NOTION_KEY
-
-type Row = {name: str, email: str, age: int?}
-
-action add_note(title: str "Note title", body: str) -> {id: str}
-  "Save a note to Notion. Returns the new note's id."
-  allow net "api.notion.com"
-  retry 3 safe
-  timeout 20s
-{
-  let page = http.post("https://api.notion.com/v1/pages",
-                       {title, body}, auth: NOTION_KEY)
-  return {id: page.id}
+server "todo" {
+  description = "A small to-do list that agents can read and update"
+  codemode    = true
 }
 
-action clean_csv(path: str) -> list<Row>
-  "Clean a CSV file with the Python script and return its rows."
-  allow run "python"
-{
-  return run("python", ["clean.py", path]).json()
+type Task = {id: str, title: str, done: bool, priority: "low" | "high"}
+
+action "add_task" {
+  description = "Add a task to the list and return it."
+  input {
+    title:    str                     "What needs doing"
+    priority: "low" | "high" = "low"  "Task priority"
+  }
+  output = Task
+  do {
+    input.title.trim()
+      .when(_ == "", FAIL("empty_title", "A task needs a title", fix: "pass a non-empty title"))
+      .then({id: UUID(), title: _, done: false, priority: input.priority}).as(task)
+      .tap(KV("tasks", []).append(task).SAVE("tasks"))
+  }
 }
 
-every "09:00 Asia/Jerusalem" do add_note("Daily", "New day")
+action "top_story" {
+  description = "Title and link of the top Hacker News story"
+  output { title: str, url: str }
+  do {
+    GET("https://hacker-news.firebaseio.com/v0/topstories.json").retry(3)
+      .first()
+      .then(GET("https://hacker-news.firebaseio.com/v0/item/{_}.json"))
+  }
+}
 
-test "add_note returns the id" {
-  mock http.post "api.notion.com/*" -> {id: "p1"}
-  expect add_note("a", "b").id == "p1"
+test "an empty title is refused" {
+  expect add_task(title: "   ") fails "empty_title"
 }
 ```
 
-### 5.2 Lexical rules
+`top_story` needs no `.pick("title", "url")`: the output block keeps only the fields it declares (5.8).
 
-- UTF-8 source. Comments: `// to end of line`. No block comments.
-- Blocks use `{ }`. Newlines end statements; no semicolons. A line continues when it ends inside an open `(` or `[`, or ends with a binary operator other than `<` and `>` (they also close generic types like `list<Row>`), `,` or `|>`. A leading UTF-8 byte-order mark is ignored. Inside a record or map literal `{...}` newlines are ignored; inside a block `{...}` they end statements. **[call]**
-- A lambda that returns a record literal wraps it in parentheses: `(x) => ({name: x})`, as in JavaScript. (braces, not indentation: agents edit by search-and-replace, which breaks indentation)
-- Identifiers: `[a-zA-Z_][a-zA-Z0-9_]*`. Names of actions and params must be `snake_case` (MCP tool names). Types are `PascalCase`. Secrets are `UPPER_CASE`.
-- Strings: `"..."` with `{expr}` interpolation and escapes `\n \t \" \\ \{`. Triple-quoted `"""..."""` for multi-line text, same interpolation.
-- Numbers: `42`, `-3`, `1_000`, `3.14`. Durations: `500ms 30s 5m 2h 1d`.
-- Keywords: `server type secret mcp use action fn let if else for in while return fail try catch test expect mock every webhook do allow retry safe timeout as and or not true false null`.
+### 5.2 The five rules
 
-### 5.3 Types
+1. A file is a list of **top-level blocks** with `{ }` **[user]**: `server`, `secret`, `setting`, `type`, `api`, `mcp`, `action`, `script`, `hook`, `schedule`, `webhook`, `test`, `use`.
+2. An action's body is **one chain**: `do { head.step().option().step() }` **[user]**. The value flowing along the chain is `_`. The last value is the output. There is no `return`, `let`, loop, `try`, pipe, lambda, ternary or user-defined function **[user]**.
+3. **UPPERCASE steps do things** (network, programs, store, model, clock, files, logging, failing). They are the only steps that are mocked in tests and the only steps that need permission. **lowercase steps are pure** transforms, or options **[call]**. No exceptions: the store write is `SAVE`, not `save` **[call]**.
+4. An **option** changes the step right before it: `GET(u).retry(2).timeout(5s)` **[user]**.
+5. A later step reaches an earlier value through a **named step**: `.as(task)`, then `task` or `task.id`. `input.x` is the tool input. That is the whole variable story **[user]**.
 
-All values are JSON-shaped, so every value can cross MCP, HTTP, CLI and the store without conversion. **[call]**
+**The dot rule [call]** (how "the dot is a reading aid" stays true):
+- `.name(...)` (with parentheses) is always the next step or an option, from the fixed list in 5.4. Users cannot define new ones.
+- A dot **without** parentheses is a field path, and paths are allowed **only on a reference**: `_`, `input`, a named step, a secret or setting. This is Terraform's own reference style (`task.id`).
+- After a step call, `GET(u).title` is a `parse_error` with the fix "use .get(title)".
+- So inside a chain the dot means only "next". Field paths appear only on names.
 
-| Type | Meaning |
+### 5.2a Chain semantics [grill]
+
+- **The head of a `do`:** `_` starts as `input` (an empty record when the action has no input). In a `script`, `hook` or Code Mode script, `_` starts as that block's `input` too.
+- **Action and script steps never receive `_` implicitly.** Arguments are always named and always explicit: `.then(read_file(path: _))`, never `.read_file()`. A call with a missing required argument is a check error.
+- **Order:** steps run left to right; arguments and record-literal fields are evaluated left to right; `and`/`or` short-circuit.
+- **Names (`.as`):**
+  - scoped to the chain they are made in and to the chains nested inside it, from that point on;
+  - cannot be redefined in the same scope (`duplicate_name`);
+  - must not clash with a step, option or action name (`.as(all)` is a check error because `all()` is a step);
+  - inside `map`, each item gets its own scope, so parallel items never share a name; a name made inside `map` is not visible after it.
+- **`map` and errors:** items start in order, up to the `limit`. If any item fails, no new items start, the items already running finish, and the error of the lowest-index failed item is raised. Results stay in item order, but the **side effects** of parallel items happen in any order; `.limit(1)` makes a `map` run one item at a time, for when the order of stores or writes matters **[grill: found converting the appendix]**. Mocks that return lists (`mock UUID = [...]`) are consumed in item order, not in time order.
+- **`retry` and `catch` placement:** `retry` is allowed only directly after an effect step or after that step's other options (`LLM(p).system(s).retry(2)` is fine) (`.map(POST(...).retry(2, safe))`, never `.map(...).retry(...)`, which would repeat writes that already succeeded). `catch` is allowed after an effect step, after `then(...)` and after `map(...)`.
+- **`retry(n)`** means n retries after the first try (v1's meaning).
+- **Options are a set on their step [grill 2]:** their order does not matter. `timeout` covers each try; `catch` applies after all retries have failed. The same option twice on one step is a check error.
+
+### 5.2b Null rules [grill]
+
+| Case | Result |
 |---|---|
-| `str`, `int` (64-bit), `float`, `bool`, `null` | scalars |
-| `list<T>` | list |
-| `map<T>` | object with string keys and values of type `T` |
-| `{a: str, b: int?}` | record; `?` after the type marks an optional field |
-| `T?` | `T` or `null` |
-| `"draft" \| "done"` | union of string literals (enum) |
-| `any` | unknown JSON; checked when it meets a typed place |
-| `duration`, `secret` | special: see 5.9 and 5.10 |
+| `first() last() min() max()` on an empty list | `null` |
+| `sum()` on an empty list | `0` |
+| path to a field that is missing on a record (`input.args.command` with no `command`) | `null` |
+| path on a name that is null (`task.id` when `task` is null) | `null_access`, fix: "use `.get(id)`, which is null-safe" |
+| `get(path)` through a null | `null` |
+| `==` / `!=` with null | normal comparison |
+| `< <= > >= + - * /` with null | `type_error` at run time |
+| `.or(x)` | replaces null with `x`; `a or b` on non-boolean values is a check error with the fix "use `.or()`" |
 
-- `type Name = <type>` declares a named type.
-- Params, action returns and `fn` returns must be typed. Local `let` types are inferred.
-- **Boundary validation:** every time an `any` value reaches a typed place (an action return, a typed param, `as T`), the runtime validates it and fails with `validation_error` naming the JSON path, for example `$.rows[3].age: expected int, got "12"`. **[call]**
-- `expr as T` validates and narrows: `let rows = http.get(url) as list<Row>`.
-- Integers in JSON become `int` when the target is `int`; `int` widens to `float` automatically, never the reverse.
-- Equality `==` is deep and structural.
-- **Extra fields are kept.** `as T`, params and returns check only the fields `T` declares; extra fields pass through untouched (real APIs always return more). **[call]**
-- **The checker is gradual. [call]**
-  - It reports a type error only where both sides are known.
-  - A value of type `any`, and anything derived from it, is not checked statically; it is checked at the next typed boundary at run time.
-  - Lambda params take the element type of the list they are called on when that type is known, otherwise `any`.
-  - Using a `T?` value without a null check is not a check error. At run time, field access on `null` raises `null_access`, with a fix hint suggesting `?.` or `??`.
-  - Reason: agents must pass `check` on the first try (8.6), and a strict checker would roughly double the biggest package.
+### 5.3 Grammar (summary)
 
-### 5.4 Top-level declarations
-
-| Declaration | Meaning |
-|---|---|
-| `server name "description"` | At most one per file. Makes the file an MCP server. Optional flag: `codemode` (see 5.15). |
-| `use "./other.act"` | Imports the types, `fn`s and actions of another file. No cycles. |
-| `type Name = ...` | Named type. |
-| `secret NAME` | Declares a secret read from the environment or `.env`. |
-| `mcp name = stdio "command args"` / `mcp name = http "url"` | Connects to another MCP server (see 5.12). |
-| `let NAME = <constant expr>` | Module constant; immutable. |
-| `fn name(params) -> T { }` | Private helper. Not exposed anywhere. |
-| `action ...` | Public action (5.5). |
-| `every ... do ...` | Schedule (5.13). |
-| `webhook ... do ...` | Webhook (5.14). |
-| `test "name" { }` | Test (5.17). |
-
-A file with no `server` line may also hold top-level statements; `actum run file.act` runs them in order (a **script**). A file with a `server` line may not have top-level statements. **[call]**
-
-**Script permissions [call]:**
-- A script may place `allow` clauses at the top level (before its first statement), with the same syntax as on actions. Its top-level statements then run under those permissions.
-- A script with no `allow` lines can only call actions (which carry their own permissions) and the pure built-ins.
-- Code Mode's `run_script` uses the same code path, but `allow` lines are refused there, so a model-written script can never grant itself access.
-
-### 5.5 Actions
-
-```
-action name(param: Type "optional param description", ...) -> ReturnType
-  "Required description, shown to agents."
-  <clauses, one per line, any order>
-{
-  body
-}
+```ebnf
+file      = { block } ;
+block     = "use" STRING
+          | "secret" UPPER | "setting" UPPER [ "=" literal ]
+          | "type" Pascal "=" type
+          | ("server"|"action"|"script"|"hook"|"api"|"mcp"|"schedule"|"webhook"|"test") STRING "{" body "}" ;
+body      = { (attr | fieldblock | doblock | nested | testline) [","|NL] } ;
+attr      = ident "=" ( expr | WORD ) ;               (* description = "...", timeout = 20s; WORD: a fixed enum word such as on = before_tool, fail = open *)
+nested    = ident [ STRING ] "{" body "}" ;           (* a2a { }, allow { } *)
+fieldblock= ("input"|"output") "{" { field [","|NL] } "}" | "output" "=" type ;
+field     = ident ":" type [ "=" literal ] [ STRING ] ; (* STRING = description; required in input *)
+doblock   = "do" "{" chain "}" ;
+chain     = head { "." step } ;                       (* newlines before "." are free *)
+head      = VERB "(" args ")" | ref | literal | step ; (* a bare step starts from _ *)
+step      = ident "(" [ args ] ")" ;                  (* the fixed list in 5.4, or an action/script name *)
+ref       = ("_" | "input" | name | UPPER) { "." (ident | INT) } ;
+expr      = chain { binop chain } | "not" expr | "(" expr ")" ;
+binop     = "==" | "!=" | "<" | "<=" | ">" | ">=" | "+" | "-" | "*" | "/" | "%" | "and" | "or" ;
+args      = arg { "," arg } ;   arg = [ ident ":" ] expr ;
+literal   = STRING | NUMBER | DURATION | "true" | "false" | "null" | "[" args "]" | "{" [ (ident | STRING) ":" expr {"," ...} ] "}" ;
+mocktarget= VERB STRING | "GRPC" STRING | "ASK" STRING | "TOOL" STRING | "RUN" STRING | "READ" STRING | "WRITE" STRING | "KV" STRING
+          | "LLM" | "NOW" | "UUID" | "secret" UPPER | "setting" UPPER ;
+type      = "str"|"int"|"float"|"bool"|"any"|"null" | "list<" type ">" | "map<" type ">"
+          | "{" ident ":" type {"," ...} "}" | STRING { "|" STRING } | Pascal | type "?" ;   (* optional field: name: T? *)
+testline  = "mock" mocktarget ( "=" expr | "fails" STRING ) | "call" chain | "expect" expr | "expect" chain "fails" STRING ;
 ```
 
-- The description line is **required**; `actum check` fails without it (`missing_description`). Agents choose tools by these lines.
-- Params may have defaults: `limit: int = 10`. A param with a default is optional in the MCP schema.
-- Clauses:
-  - `allow net "host"`: may call this host over HTTP. `*.example.com` matches subdomains. Several hosts: `allow net "a.com", "b.com"`.
-  - `allow run "cmd"`: may run this program (matched on the program name, without path or extension).
-  - `allow read "./dir"` / `allow write "./dir"`: file access under this folder (relative to the `.act` file). `write` implies `read`.
-  - `allow mcp "name"`: may call the MCP server declared as `name`.
-  - `allow llm`: may call the LLM.
-  - `allow store`: may use the key-value store.
-  - `retry N` / `retry N safe`: see 5.11.
-  - `timeout D`: limit for the whole action (default `60s`).
-- With no `allow` clause an action can only compute and call other actions and `fn`s.
-- **Permissions of called actions:** when action A calls action B, B runs with B's own permissions. A `fn` runs with the permissions of the action that called it. **[call]**
-- Actions may be called like functions from other actions, `fn`s, tests, schedules, webhooks and scripts, with positional or named arguments: `add_note("t", body: "b")`.
+- Comments: `// to end of line`. Strings: `"..."` and `"""..."""`, with `{ref}` interpolation.
+- **Interpolation [user, 2026-12-21]:** a reference, optionally followed by steps that take **no arguments**: `"{input.title}"`, `"{tasks.len()}"`, `"{name.trim().upper()}"`. No arguments means no nested quotes or nested chains, so the lexer stays simple. Anything more complex is named with `.as(...)` first. A secret inside interpolation is a `secret_leak` check error.
+- **One record syntax [user, 2026-12-21]:** `name: type` everywhere, in `type` declarations, record types and `input`/`output` blocks: `input { title: str "Note title" }`. Record literals use the same colon: `{id: "p1"}`. Keys that are not identifiers are quoted: `{"Accept": "application/json"}`.
+- **Bare names in arguments [user, 2026-12-21]:** field paths and error codes are strings: `get("items.0.name")`, `pick("title", "url")`, `catch("run_failed", X)`. A bare name in an argument is always a reference, so `get(items)` never means two things.
+- Names: actions, scripts and hooks are `snake_case` (MCP tool names); types `PascalCase`; secrets and settings `UPPER_CASE`.
+- Lexical details, numbers, durations and the type system (gradual checking, boundary validation, extra fields kept on input) are as in v1 §5.2–5.3, except where this section differs.
 
-### 5.6 Statements and expressions
+### 5.4 Built-in steps and options (the whole list)
 
-```
-let x = 1            // declare; reassign with x = 2
-if cond { } else if cond { } else { }
-for item in list { }
-for i, item in list { }
-for key, value in map { }
-while cond { }       // stops with error loop_limit after 1,000,000 turns
-return expr
-fail("code", "message", fix: "how to fix")   // raise an error
-try { } catch e { }  // e is an Error record (5.16)
-```
+**Effect steps** (UPPERCASE). They can start a chain, or appear after a dot, or inside `then/tap/map/when`:
 
-- Operators: `+ - * / %`, `== != < <= > >=`, `and or not`, `??` (default when null), `?.` (null-safe field), `[i]` index, `.field`.
-- `+` joins strings and lists. Strings and numbers never mix silently: `"a" + 1` is a type error; use interpolation.
-- Lambdas: `(x) => x.age > 18`, or with a block `(x) => { return x * 2 }`.
-- Pipe: `a |> f(b)` means `f(a, b)`. `|>` binds loosest of all operators, so `x |> f() as T` is an error; write `(x |> f()) as T`. This is how pipelines read: `rows |> clean() |> summarize()`. **[call]**
-- Record shorthand: `{title, body}` means `{title: title, body: body}`.
-
-### 5.7 Built-in methods (the whole list)
-
-- **str:** `len() lower() upper() trim() split(sep) contains(s) starts_with(s) ends_with(s) replace(a, b) slice(i, j) to_int() to_float()`
-- **list:** `len() map(f) filter(f) find(f) any(f) all(f) sort_by(f) reverse() first() last() slice(i, j) join(sep) contains(v) sum() unique() chunk(n)`
-- **map / record:** `keys() values() has(k) get(k, default) merge(other) without(k)`
-- **any value:** `to_json()`, `type_name()`
-
-### 5.8 Built-in modules
-
-| Module | Functions | Needs |
+| Step | Out | Options |
 |---|---|---|
-| `http` | `get put post patch delete (url, body?, headers:, query:, auth:)`, `request(method, url, ...)` | `allow net` |
-| `run` | `run(cmd, args, stdin:, env:, cwd:, timeout:)` | `allow run` |
-| `llm` | `llm.ask(prompt, as: T?, model:, system:, max_tokens:)` | `allow llm` |
-| `fs` | `fs.read(path) fs.write(path, text) fs.list(dir) fs.exists(path)` | `allow read/write` |
-| `store` | `store.get(key, default) store.set(key, value) store.update(key, f, default) store.delete(key) store.keys(prefix)` | `allow store` |
-| `json` | `json.parse(text) json.stringify(value, pretty: false)` | none |
-| `time` | `time.now() time.format(t, layout) time.parse(text) time.add(t, duration)` (times are ISO-8601 strings) | none |
-| `env` | `env("NAME", default)` for non-secret settings | none |
-| `log` | `log(message, fields?)` → structured JSON line on **stderr** | none |
-| `par` | `par(list, f, limit: 8)` runs `f` on each item in parallel and keeps the order | none |
-| `uuid` | `uuid()` | none |
+| `GET HEAD OPTIONS DELETE (url)`, `POST PUT PATCH (url, body)`. `url` may be `api_name, "/path"` | parsed JSON when the content type is JSON, else text | retry, timeout, auth, header, query, raw, catch |
+| `GRPC("grpcs://host:port/pkg.Service/Method", body)` | response message as a record; server-streaming → list | retry, timeout, auth, header, proto, catch |
+| `ASK(agent_url, message)` (A2A client) | final text, or the data part when `.check(T)` follows | timeout, auth, raw, catch (no retry, see 5.12) |
+| `TOOL("server/tool", args)` (MCP client) | structured content if the tool sent any, else its text **as text** (call `.json()` to parse) **[grill]** | retry, timeout, catch |
+| `RUN(program, [args])` | stdout text; non-zero exit raises `run_failed` | retry, timeout, cwd, stdin, env, catch |
+| `LLM(prompt)` | text, or a validated value (see "LLM schema" below) | retry, timeout, system, model, max_tokens, catch |
+| `READ(path)`, `WRITE(path, text)` | text | catch |
+| `KV(key, default)` | the stored value | — |
+| `SAVE(key)` | stores `_`, passes it on | — |
+| `NOW()`, `UUID()` | ISO time, id | — |
+| `LOG(msg)` | `_` unchanged; a JSON line on stderr | — |
+| `FAIL(code, message, fix: "...")` | raises | — |
+| `DENY(reason)`, `CONFIRM(reason)`, `REWRITE({...})`, `NOTE(text)` | a hook decision (hooks only, see 5.13) | — |
+| any action or script name: `read_file(path: _)` | that action's output | `retry(n, safe)` only (a plain retry could repeat its writes), timeout, catch |
 
-**http details:**
-- The body is sent as JSON when it is a record, map or list, and as text when it is a `str`.
-- The response body is parsed as JSON when the content type is JSON, otherwise it is returned as `str`.
-- A non-2xx status raises `http_error` with `status`, and the response body is trimmed to 2 KB.
-- `auth:` takes a `secret` and sends `Authorization: Bearer <value>`. `auth: basic(USER, PASS)` sends basic auth.
-- `http.request(method, url, ...)` returns the full response `{status, headers, body}` and does not raise on a non-2xx status.
+**Options** (lowercase, change the step before them): `retry(n)` / `retry(n, safe)` · `timeout(d)` · `auth(SECRET)` / `auth(basic(U, P))` · `header(name, value)` · `query({...})` · `raw()` · `catch("code", X)` / `catch(X)` · `limit(n)` (after `map`) · `system(s)` `model(m)` `max_tokens(n)` · `cwd(dir)` `stdin(x)` `env({...})` · `proto("./x.proto")`.
 
-**run details:**
-- Returns `{code, out, err}`, plus a `.json()` method that parses `out`.
-- A non-zero exit raises `run_failed`, with the last 2 KB of stderr attached.
-- The default timeout is 60 s; when it runs out the process is killed and `timeout` is raised.
-- No shell is involved: args are passed as a list, so there is no shell injection.
-- On Windows, `python` is resolved through PATH and PATHEXT.
+- `retry` keeps v1's rules (v1 §5.11) **[grill]**: plain `retry` only for `GET`, `HEAD`, `OPTIONS` and `LLM`; `retry(n, safe)` also retries `POST/PUT/PATCH/DELETE` (with one `Idempotency-Key` on every try), `GRPC`, `TOOL` and `RUN`, where `safe` is the author's statement that the call can be repeated. Transient failures only, same backoff. `ASK` takes no retry: A2A does not promise that a repeated `messageId` is deduplicated, so a retry could run the remote task twice (anti-goal).
+- **LLM schema [grill]:** `LLM` asks for JSON when a schema is known: the type in the next `.check(T)`, skipping options, `.as` and `.tap`; or the action's output type when nothing but those follows it. A reply that still does not match after one automatic retry raises `llm_error`. Everywhere else a shape mismatch is `validation_error`.
+- `auth(SECRET)` sends `Authorization: Bearer <value>`; `auth(basic(U, P))` sends basic auth.
+- `raw()`: for HTTP, returns `{status, headers, body}` and never raises on status; for `ASK`, returns the whole A2A Task.
+- An option in the wrong place (after a pure step, or one that does not apply to the step before) is a check error naming the step it needs.
 
-**llm details:**
-- Uses the Anthropic Messages API. The key comes from `ANTHROPIC_API_KEY`, and that secret is declared implicitly by `allow llm`. The model defaults to `claude-haiku-5-5`; set `ACTUM_MODEL` or pass `model:` to change it.
-- With `as: T`, the reply is requested as JSON that matches the schema of `T` and is validated against it. One automatic retry is allowed, with the validation error fed back to the model. If the answer still does not match `as:` after the one retry, `llm_error` is raised with the validation path in its message.
-- Without `as:`, it returns `str`.
+**Pure steps** (lowercase):
+- Flow: `then(X)` replaces `_` with X · `tap(X)` runs X and keeps `_` · `as(name)` names the current value · `when(cond, X, ..., else: Y)` (5.5) · `check(T)` validates, raising `validation_error` with the JSON path.
+- Lists: `map(X)` `filter(cond)` `find(cond)` `any(cond)` `all(cond)` `sort_by(X)` `reverse()` `first()` `last()` `last(n)` `take(n)` `len()` `sum()` `min()` `max()` `unique()` `append(x)` `join(sep)` `range(n)` (only as a head).
+- Records: `get("path")` (null-safe, e.g. `get("items.0.name")`), `pick("a", "b")`, `omit("a")`, `merge({...})`, `keys()`, `values()`.
+- Values: `or(default)` (null → default), `json()` (parses text into a value), `text()` (turns a value into JSON text, or a string unchanged), `trim()` `lower()` `upper()` `split(sep?)` (no argument: split on runs of whitespace, empty strings dropped) `contains(s)` `starts_with(s)` `ends_with(s)` `matches(regex)` `replace(a, b)`.
+- `sort_by` orders `null` first, then `false` before `true`, numbers numerically, strings by code point.
+- Removed after the review as bloat **[grill]**: `cache`, `abs`, `round`.
 
-**store details:**
-- A JSON file at `<data dir>/store.json`. The data dir is `.actum/` next to the entry `.act` file, or `ACTUM_DATA_DIR` when that is set.
-- **Several processes may share it [call]:** for example a stdio server for Claude Code, an HTTP server for schedules, and `actum run`, all at the same time.
-  - Every operation takes a cross-process lock file (`store.lock`, created exclusively, with retry for up to 5 s; a lock older than 30 s counts as stale).
-  - Under the lock it re-reads the file, applies the change, and writes it atomically (temp file, then rename).
-- `store.update(key, (old) => new, default)` does read-modify-write under one lock, so webhooks and schedules can't race.
-- Values are any JSON value.
-- *shortcut: a single JSON file with a lock file, which is fine for thousands of keys and a few writes per second; upgrade to bbolt or SQLite when stores grow past a few MB.*
+Each v1 construct that left was replaced, not dropped: lambdas → chains that start with a step; `??` → `.or()`; `try` → `.catch`; loops and `par` → `map`/`filter`/`range`; `fn` helpers → `script` and `api` blocks; `store.update` → `KV(...)...SAVE(...)` with key locking (5.9).
 
-### 5.9 Durations
+### 5.5 Branching and lists, without loops or variables
 
-A duration literal (`30s`) has type `duration`. It can be passed to `timeout:` and `time.add`, and compared. Interpolated, it prints as `30s`.
+Only four constructs:
+- **`when(cond, X)`**, with an optional `else:` argument: the one branch. Mostly a guard: `.when(_ == "", FAIL(...))`.
+  - **Several branches [user, 2026-12-21]:** `when` takes pairs and an optional `else:`, as one step: `.when(_ == "a", "A", _ == "b", "B", else: "other")`. All conditions test the same incoming `_`. A `when` directly after another `when` is a check error with the fix "merge them into one `when`". Without this, `.when(..).when(..)` tests the first branch's result, a trap the review found.
+  - Without `else`, an unmatched `when` passes `_` on unchanged, so its type is the union of `_` and the branch's type; the checker reports a `type_error` when that union cannot fit the place it flows into **[grill]**.
+- **`map(X)`**: ordered; runs in parallel when X has an effect step; `.limit(n)` caps parallel calls (default 8). Inside, `_` is the item. Replaces `for` and `par`.
+- **`filter(cond)` / `find(cond)`**.
+- **Chains that start with a step** stand in for lambdas: `map(when(_.id == input.id, done))` means "for each item, `_.when(...)`".
 
-### 5.10 Secrets
+**Shadowing:** inside `map/filter/find/sort_by/when`, `_` is the inner value. To reach the outer value, name it with `.as(...)` before. The checker reports `shadowed_value` when an inner chain refers to a field that the inner value's type does not have but the unnamed outer value's type does, and suggests `.as(name)` **[call]**.
 
-- `secret NAME` reads `NAME` from the process environment first, then from `.env` next to the entry file. If it is missing, the first use raises `missing_secret`, with a fix that names the variable. `actum check` warns about it up front.
-- A value of type `secret` can only be passed to `auth:`, to `headers:` values, to `env:` of `run`, to `basic()`, or to a **`fn`** param typed `secret`. Actions may **not** have `secret` params, because the param would appear in the MCP schema and ask the model to supply it. **[call]**
-- **Never allowed**, and stopped by the checker as `secret_leak`: interpolating a secret into a string, joining it with `+`, returning it, logging it, storing it, putting it in any record, list or map (the one exception: a map literal written directly as the `headers:` argument, e.g. `headers: {"X-Api-Key": KEY}`), or passing it to `llm`.
-- **How far the checker follows a secret [call]:** `secret` is a real type, so the checker follows it through `let` aliases, reassignment and `fn` params typed `secret`. A secret can never become `any`: it can't be assigned to `any`, can't go into a collection, and can't be captured by a lambda. Those three rules make simple type checking enough to catch every leak, with no separate data-flow pass. The leak suite in 8.4 tests exactly these rules.
-- The runtime also scrubs every known secret value from logs, errors and tool results, as a second layer.
-
-### 5.11 Retries and idempotency
-
-Retries apply **per outgoing call** inside the action (each `http`, `mcp`, `llm` and `run` call), never to the whole action. That way, steps that already succeeded are never repeated. **[call]**
-
-- `retry N` retries only calls that are safe to repeat: `http.get`, HTTP `HEAD`, and `llm`.
-- `retry N safe` also retries `post/put/patch/delete`, `mcp` and `run` calls. Every HTTP write gets an `Idempotency-Key` header, a UUID that stays the same across all retries of that one call. `safe` is the author's statement that the other calls can be repeated.
-- Only transient failures are retried: network errors, `timeout`, HTTP 408/425/429/5xx, MCP transport errors, and LLM overload/429. A 4xx, `validation_error`, `run_failed` with exit code 1–125, and user `fail` are never retried.
-- Backoff: 0.5 s × 2ⁿ with ±20% jitter, honoring `Retry-After`, with a 30 s cap. All retries stay inside the action's `timeout`.
-- `actum check` warns (`unsafe_retry_hint`) when an action has `retry N` without `safe` but makes write calls, because those writes will not be retried.
-
-### 5.12 Calling other MCP servers
+### 5.6 Blocks
 
 ```actum
-mcp github = stdio "npx -y @modelcontextprotocol/server-github"
-mcp search = http "https://example.com/mcp" auth SEARCH_KEY
+server "helpdesk" {
+  description = "Helpdesk tools"
+  codemode    = true          // adds the run_script tool
+  a2a {                       // serves /.well-known/agent-card.json and an A2A endpoint (5.12)
+    action   = triage_ticket
+    version  = "1.2.0"
+    examples = ["My login is broken"]
+  }
+}
+secret DESKLY_KEY             // from the environment, then .env; usable only in auth(), header(), env() and the auth attribute of api/mcp blocks
+setting WATCH_SKU = "sku-1"   // non-secret config; missing with no default = a startup error
+api "gh" { base = "https://api.github.com", auth = GITHUB_TOKEN, headers = {...}, timeout = 15s }
+mcp "files" { stdio = "npx -y some-server" }      // or http = "https://.../mcp", auth = KEY
+schedule "watch" { every = 30m, action = check_price }   // or at = "09:00 Asia/Jerusalem", cron = "0 9 * * 1"; with = {...}
+webhook "/form" { token = FORM_TOKEN, action = create_ticket }
+script "nightly" { do { ... } }    // not an MCP tool; callable by name; `actum run f.act nightly`
+```
 
-action open_issue(title: str) -> any
-  "Open an issue in the main repo."
-  allow mcp "github"
-{
-  return github.create_issue({owner: "me", repo: "app", title})
+- **The `server` block** is the one-per-file switch that makes the file an MCP server (renamed from v1's `server` line; same meaning). It serves stdio by default and streamable HTTP with `--http`, exactly as v1 §5.15 **[user: no HTTP server code by hand]**.
+- **`action "x"`** needs `description`, an `input` block whose fields each carry a description string, and an `output` (`output { ... }` or `output = Type`). An action with no input leaves out `input`. Attributes `timeout = 20s` and `allow { }` sit on the action **[user: descriptions per tool and per input]**.
+- **`api "name"`** is a named base URL with its auth, headers and timeout. `GET(gh, "/repos/{input.repo}")` uses it. It replaces v1's hand-written client helpers.
+- **`schedule`, `webhook`**: v1 behaviour (v1 §5.13–5.14), now as blocks. Schedules run only under `serve --http`; webhooks require a token.
+- **`script "name"`** may have `input` and `output` blocks like an action (descriptions optional) **[call, grill 2]**. It is a reusable chain that is not an MCP tool: the v2 replacement for `fn` helpers and for v1 scripts. Its permissions are inferred like an action's. Code Mode cannot call scripts, only actions, so a script's effects cannot leak into the sandbox **[grill]**.
+- **One namespace:** actions, scripts and hooks share one set of names, and none may be named after a built-in step or option (`filter`, `retry`) **[grill 2]**.
+- **Calls are by named argument only:** `add_note(title: "a", body: "b")`.
+- **`use "./other.act"`** imports the other file's types, actions, scripts, `secret` and `setting` declarations, `api` and `mcp` blocks. Its `schedule`, `webhook`, `hook` and `test` blocks are ignored with a warning **[grill 2]**. Only the entry file's `server` block counts; a `server` block in a used file is ignored with a warning **[grill]**.
+- **`setting` without a default:** `actum check` passes; `serve` and `run` fail at start with `missing_setting` and the variable name **[grill]**.
+
+### 5.7 Permissions, inferred
+
+The checker works out each action's permissions from the code **[call]**:
+- a literal host in `GET("https://h/...")`, or an `api` block's base URL → net to that host
+- a literal program in `RUN` → run that program
+- the literal path prefix of `READ`/`WRITE` before the first `{` → read or write under it; `..` escapes are refused at run time
+- a literal `TOOL("files/...")` → that MCP server
+- a literal host in `ASK("https://h")` or `GRPC("grpcs://h:443/...")` → net to that host; an A2A card whose interface URL is on another host needs that host in `allow` **[grill 2]**
+- any `KV`/`SAVE` → store; any `LLM` → the model
+
+Only a target built at run time needs `allow { net = ["*.deskly.io"], run = ["git"] }` on the action; without it, the runtime refuses the call with `permission_denied` and the exact `allow` line to add. The `allow` keys are `net`, `run`, `read`, `write` and `mcp`. `actum check --json` prints the inferred permission list for each tool, so a human can still review what a file may touch.
+
+**Hardening [grill]:**
+- A host is inferred from a literal URL only when the literal reaches the first `/` after the host, or the end of the string, (`"https://api.x.com/{input.p}"`). `"https://api.x.com{input.p}"` infers nothing and needs `allow`, because `input.p = "@evil.com"` would change the host.
+- The runtime checks the **final** host of every request against the permission list, including after each redirect. A redirect to a host that is not allowed fails with `permission_denied`.
+- With an `api` block, the path argument must start with a single `/`. A path that starts with `//` or holds a scheme (`https://`) is refused at run time.
+- MCP `readOnlyHint` is true only when the action, **and every action and script it calls**, has no write HTTP verb, `GRPC`, `RUN`, `WRITE`, `TOOL`, `SAVE` or `ASK`.
+
+**Known limit [call]:** `RUN` arguments are not path-checked, as in v1. `RUN("pandoc", ["../secret.md"]).cwd("./docs")` still runs. The guide says so; a `path()` argument marker is on the later list.
+
+### 5.8 Types, inputs and outputs
+
+- Input fields: `name type [= default] "description"`. A default makes the field optional in the MCP `inputSchema`; enums become `enum`; the description becomes the field's `description`.
+- **The output block is a contract and a projection [call]:** the final value is validated against it and fields it does not declare are dropped, at every depth: inside nested records and inside the items of a `list<T>` **[grill]**. That keeps MCP `outputSchema` honest and removes most `.pick()` calls. `output = any` turns projection off and sends no `outputSchema` (there is no valid object schema for "anything") **[grill]**.
+- Non-record outputs are wrapped as `{"result": value}` for MCP, as in v1. Every result is sent as `structuredContent` **plus a text copy** of the same JSON, as the MCP spec recommends and v1 does **[grill]**.
+
+### 5.9 Store
+
+- `KV(key, default)` reads, `SAVE(key)` writes `_` and passes it on. The store file, location and cross-process locking are v1's (v1 §5.8, store details).
+- **Atomic read-modify-write [grill]:** `KV(k)` takes a lock on key `k`, and the `SAVE(k)` that follows releases it (or the end of the action, if no `SAVE(k)` comes). So `KV("tasks", []).append(task).SAVE("tasks")` cannot lose an update.
+  - The lock is **re-entrant only along the caller's own chain of ancestors**: an action that holds `tasks` and calls `add_task(...)` does not deadlock on itself, but sibling items of a parallel `map` wait for each other like separate calls, so no update is lost **[grill 2]**.
+  - The checker warns `lock_held_across_effect` when an effect step that does I/O (`GET`, `RUN`, `LLM`, ...; not `NOW`, `UUID`, `LOG` or `FAIL`) sits between `KV(k)` and `SAVE(k)`, because the lock would be held during a slow call. The fix hint: fetch first, then `KV(...)...SAVE(...)`.
+  - The lock lives in the store's existing cross-process lock file, with a lock table per key; the 5-second wait and 30-second stale rules are v1's.
+  - Keys built at run time (`"hits:{input.name}"`) are allowed; the checker warns `dynamic_key_lock` when one action holds more than one key at a time, since two actions taking two keys in opposite order could deadlock.
+  - A Code Mode script that calls several actions is **not** atomic across them; each action is atomic on its own. The guide says so.
+
+### 5.10 Errors and tests
+
+- Error codes: v1's list plus `a2a_error`, `grpc_error`, `hook_denied`, `missing_setting`, and user codes from `FAIL`. New check warnings: `shadowed_value`, `dynamic_key_lock`, `lock_held_across_effect`, `grpc_schema_missing`. Error JSON is unchanged: `code, message, fix, where, retryable`.
+- `.catch(code, X)` catches that code from the step before; `.catch(X)` catches every code. Inside X, `_` is the error record. `.catch(null)` means "use null". To cover several steps, wrap them in `then(...)` and catch after it.
+- Tests are blocks of lines:
+
+```actum
+test "create_ticket reports a Deskly failure" {
+  mock secret DESKLY_KEY = "t"
+  mock POST "api.deskly.io/*" fails "http_error"
+  expect create_ticket(subject: "a", body: "b") fails "http_error"
 }
 ```
 
-- Tools are called as `name.tool_name(args_record)`. The result is the tool's structured content if it has any, otherwise its text, parsed as JSON when possible.
-- A tool result with `isError` raises `mcp_error`.
-- Connections open lazily on first use and are reused.
-- `actum types --mcp github` prints the remote tools with their input types, so an agent can read the API before writing code.
+- Mock targets are exactly the effect steps: `GET/POST/... "host/path*"`, `GRPC "host/pkg.Svc/Method"`, `ASK "host"`, `TOOL "server/tool"` (a record mock stands for `structuredContent`, a string mock for text), `RUN "prog"` (a non-string value is sent as JSON stdout), `LLM`, `READ "path"`, `WRITE "path"` (records what was written; `READ` of the same path in the test returns it), `NOW`, `UUID` (a list = values in order), `KV "key"` (seed), `secret X`, `setting X`. An effect that is not mocked fails with `not_mocked`; `LOG`, `SAVE`, `KV` (the per-test store) and `FAIL` need no mock. A secret that is used but not mocked fails with `missing_secret` only when the step using it runs **[grill 2]**. The store is in memory, per test.
+- A test may call actions, scripts and hooks by name. `call X` runs a step for its effect; `expect cond` checks; `expect X fails "code"` replaces v1's seven-line `try`/`catch` pattern **[user complaint, v1]**.
 
-### 5.13 Schedules
+### 5.11 gRPC (calling only)
 
-```actum
-every 5m do sync_inbox()
-every "09:00 Asia/Jerusalem" do add_note("Daily", "New day")
-every "cron 0 9 * * 1" do weekly_report()     // cron is in UTC unless "cron TZ=Asia/Jerusalem ..."
-```
+- `GRPC("grpcs://pay.internal:443/payments.v1.Payments/GetInvoice", {id: input.id})`. `grpc://` is plaintext and is allowed only for localhost unless an `allow` names the host.
+- Where the schema comes from, in order: `.proto("./protos/payments.proto")` when given; otherwise **server reflection** (`grpc.reflection.v1`, falling back to `v1alpha`).
+- **No network during `check` [grill]:** `actum types --grpc grpcs://host:port` fetches the descriptors by reflection (with `--auth SECRET_NAME` if needed) and stores them in `.actum/grpc/`; `--refresh` replaces them. `actum check` reads only `.proto()` files and that cache, and type-checks the request body against the request message. With neither, check gives a `grpc_schema_missing` warning and the call is validated at run time instead.
+- `.proto()` imports resolve relative to the `.proto` file's folder; the well-known types (`google/protobuf/*.proto`) are bundled.
+- **JSON mapping [grill]:** messages use the ProtoJSON mapping, with two changes so types line up: 64-bit integers become `int` (not strings) and enums become their name as a string-literal union.
+- **Retryable gRPC codes:** `UNAVAILABLE`, `DEADLINE_EXCEEDED` and `RESOURCE_EXHAUSTED`. Any other non-OK status raises `grpc_error` with the status name.
+- Unary and server-streaming calls only. Client and bidirectional streaming, and gRPC serving, are not in v2 **[call, accepted by user]**.
 
-- Schedules run **only** under `actum serve --http`, never under stdio MCP. A stdio server is started once per client, which would run each job several times. **[call]**
-- If the previous run of the same schedule is still going, the new run is skipped and logged. Missed runs while the process was down are not caught up.
-- Each run is appended to `.actum/runs.jsonl`: `{schedule, action, start, end, ok, error?}`.
+### 5.12 A2A (both directions)
 
-### 5.14 Webhooks
+Based on the A2A protocol v1.0.0 (a2a-protocol.org, checked 2026-12-21).
 
-```actum
-secret HOOK_TOKEN
-webhook "/notion" do add_note token HOOK_TOKEN
-```
+- **Calling:** `ASK("https://agent.example.com", "Summarize {input.url}")`.
+  - The runtime fetches `/.well-known/agent-card.json`, picks the first entry of `supportedInterfaces` whose `protocolBinding` it speaks (JSON-RPC or HTTP+JSON), and sends `SendMessage`.
+  - `SendMessage` may answer with a **Message** or a **Task** **[grill]**. A Message is final: its parts are the output. A Task that is not final is polled with `GetTask` until a final state or the step timeout.
+  - Output: the text parts joined, or with `.check(T)` the first data part, validated. `.raw()` returns the whole Message or Task.
+  - States (v1.0 names carry the `TASK_STATE_` prefix): `COMPLETED` gives the output; `FAILED`, `REJECTED`, `CANCELED`, `INPUT_REQUIRED` and `AUTH_REQUIRED` raise `a2a_error` naming the state **[grill]**.
+  - No `retry` (5.4).
+- **Serving: one action per server [user, 2026-12-21].** An `LLM` router that picks among several actions is on the later list. `server { a2a { action = triage_ticket, version = "1.2.0", tags = [...], examples = [...] } }`. `version` is the agent's own version; the protocol version on each interface is set by the runtime **[grill]**. The card is generated: name, description, version, `supportedInterfaces` from the `--http` address, `capabilities.streaming = false`, and one skill with the action's description. A data part maps to the action input by field name; a lone text part goes to the action's single `str` input. The output becomes a completed Task with one artifact (a data part plus a text copy).
+- **Endpoint [grill 2]:** JSON-RPC binding at `POST /a2a` under `serve --http`, next to `/mcp`. It uses the same bearer-token rule as `/mcp` (v1: required when the address is not localhost, `ACTUM_TOKEN`), and the card advertises it as a bearer security scheme. A text part sent to an action without a single `str` input is rejected with an A2A error naming the expected data fields. The card itself is checked by a Go acceptance test, not an Actum `test`.
+- **Why one action:** A2A skills are descriptive; the spec has no standard "call skill X". Generic clients from other vendors send plain text, so routing between several skills (by `metadata.skill`) would work only for Actum clients. One action per server works for everyone. More skills need more servers.
+- Push notifications and streaming as syntax are on the later list.
 
-- Served under `actum serve --http` at `POST /hooks/notion`.
-- `token` is **required** (a check error if it is missing). The caller sends `Authorization: Bearer <token>` or `?token=`, and a mismatch returns 401. **[call]**
-- The JSON body maps to the action's params by name and is validated.
-- The response is 200 with the action's result as JSON, or the error JSON with status 400 (validation), 403 (permission) or 500.
-
-### 5.15 MCP serving and Code Mode
-
-`actum serve file.act` serves every action as an MCP tool:
-
-- The tool name is the action name, and the description is the description line.
-- `inputSchema` is a JSON Schema built from the params: param descriptions go into `description`, a default makes a param optional, and enums become `enum`.
-- `outputSchema` comes from the return type. The result is sent as `structuredContent`, plus a text copy of the same JSON. MCP requires `structuredContent` to be an object, so a non-record return (list, str, number and so on) is wrapped as `{"result": value}`, and its schema is wrapped to match. **[call]**
-- An error becomes a result with `isError: true` and the error record (5.16) as JSON text.
-- `readOnlyHint` is true when the action has no `allow net/run/write/mcp/store`.
-- Transport: stdio by default. With `--http :8080` it uses streamable HTTP at `/mcp`, plus `/hooks/*`, `/healthz` and the scheduler. When the address is not localhost, HTTP mode requires `ACTUM_TOKEN` and checks it as a bearer token. **[call]**
-- **stdout carries only the MCP protocol in stdio mode.** Everything else (`log`, warnings) goes to stderr.
-
-**Code Mode.** `server notes "..." codemode` adds one extra tool, `run_script`:
-
-- Its input is Actum script source. Its description holds the output of `actum types` (every action as a typed signature with its description) and the short guide.
-- The script may call this server's actions and the pure built-ins (`json`, `time`, `par`, list and string methods, `log`).
-- The script has no `allow` of its own, so it can only reach the outside world through the actions. This is the whole sandbox: the language has no other way to do I/O.
-- Limits: 30 s by default, 1,000,000 loop turns, and a 1 MB result.
-
-Without `codemode`, Code Mode still works from the command line: `actum run script.act`, where the script does `use "./notes.act"` and calls its actions.
-
-### 5.16 Errors
-
-Every error, at check time or run time, is one record:
-
-```json
-{"code": "http_error", "message": "POST api.notion.com returned 401",
- "fix": "Check that NOTION_KEY is set and valid.", "where": "notes.act:12:15",
- "retryable": false, "status": 401}
-```
-
-- Built-in codes: `parse_error type_error unknown_name missing_description permission_denied secret_leak missing_secret validation_error http_error run_failed mcp_error llm_error timeout loop_limit not_found not_mocked null_access index_error too_large internal_error expect_failed`. Check-time codes: `bad_name duplicate_name server_statements unknown_secret webhook_token webhook_unknown_action use_script`. Server, deploy and MCP codes: `mcp_transport bad_schedule bad_address listen_failed serve_failed unauthorized method_not_allowed bad_entry missing_binary secret_upload railway_failed read_failed write_failed`. Warnings: `unsafe_retry_hint missing_secret`.
-- `fail(code, message, fix:)` raises a user error, and its `code` must be `snake_case`.
-- Every built-in error has a `fix` hint. An `unknown_name` lists the closest names ("did you mean `title`?"). A `permission_denied` gives the exact clause to add (`add: allow net "api.notion.com"`). A `type_error` shows the expected and actual types.
-- `try { } catch e { }` catches everything except `timeout` of the whole action and `loop_limit`.
-
-### 5.17 Tests
+### 5.13 Harness hooks
 
 ```actum
-test "clean_csv parses rows" {
-  mock run "python" -> {code: 0, out: "[\{\"name\":\"a\",\"email\":\"x\"}]", err: ""}
-  let rows = clean_csv("in.csv")
-  expect rows.len() == 1
-  expect rows[0].name == "a"
+hook "block_danger" {
+  description = "Stop destructive shell commands before they run."
+  on    = before_tool            // before_tool | after_tool | stop
+  match = "Bash"                 // regex on the tool name
+  do {
+    input.args.command
+      .when(_.matches("rm -rf /|git push --force|DROP TABLE"), DENY("Blocked: {_}"))
+  }
+}
+
+hook "log_web" {
+  description = "Keep a log of every web request the agent makes."
+  on    = after_tool
+  match = "WebFetch|WebSearch"
+  fail  = open                   // a logging problem must never block the agent
+  do { KV("web_log", []).append({at: NOW(), tool: input.tool}).last(500).SAVE("web_log") }
 }
 ```
 
-- `mock http.<method> "host/path-glob" -> value`, `mock run "cmd" -> {code, out, err}`, `mock mcp github.create_issue -> value`, `mock llm -> value`, `mock secret NAME = "test"`.
-- Every mock may be followed by `fail("code", "msg")` instead of `-> value` (no arrow: `mock http.post "x.com/*" fail("timeout", "slow")`), to test error paths.
-- Inside tests, **any** real outgoing call that is not mocked fails with `not_mocked`, so tests never touch the network. The store is in-memory per test. **[call]**
-- Fixed values for tests: `mock time "2026-01-01T09:00:00Z"` (a frozen `time.now()`), `mock uuid "id-1", "id-2"` (returned in order, then cycling), `mock env NAME = "value"`. **[call]**
-- `fs` in tests is real, but limited to the action's `allow read/write` folders as usual, so tests can use fixture files. `mock fs.read "path" -> "text"` overrides a single file. **[call]**
-- `expect cond` fails with the source of the expression and the values on both sides of a comparison.
-- `actum test file.act` runs all tests in the file and in the files it `use`s.
+- `input` is the same shape for every harness: `tool`, `args`, `result` (after_tool only), `session`, `cwd`.
+- A chain that ends without a decision means "no opinion": the harness carries on as normal.
+- **No `ALLOW()` [user, 2026-12-21]:** in Claude Code an "allow" answer skips the user's permission prompt, so a hook could grant the agent permissions (anti-goal 3). Hooks can only tighten, never loosen.
+- **`stop` hooks default to `fail = open`, and the runtime returns no opinion without running the chain when the input has `stop_hook_active: true`**, so a broken stop hook can never trap the agent in a loop **[grill 2]**.
+- **Fail closed [grill]:** if the hook itself fails at run time (any error that its chain does not `catch`), `actum hook` exits with code 2 and the error on stderr, which Claude Code treats as a block. A normal decision is printed as JSON with exit code 0. `fail = open` on the hook block switches a runtime error to "no opinion", for logging hooks that must never block work.
 
----
+**Decisions per event [grill]** (target: Claude Code):
 
+| Decision | `before_tool` (PreToolUse) | `after_tool` (PostToolUse) | `stop` (Stop) |
+|---|---|---|---|
+| `DENY(reason)` | block the call; the reason goes to the model | tell the model the result was rejected, with the reason | keep the agent working, with the reason as its next instruction; ignored when the harness reports the stop hook is already active, so it cannot loop |
+| `CONFIRM(reason)` | ask the user | check error | check error |
+| `REWRITE({...})` **[user]** | run the call with these arguments instead (merged over `input.args`) | check error | check error |
+| `NOTE(text)` | add context for the model | add context for the model | check error |
+
+- `actum hook f.act block_danger` reads the harness's event JSON on stdin and prints the harness's reply. `actum hooks print f.act --target claude-code` prints the `settings.json` snippet to paste; **it never writes settings itself** (project rule: no changes to the user's tool config without asking).
+- v2 supports one harness target, Claude Code. The `prompt` and `session_start` events were dropped as bloat **[grill]**; they and other harnesses (Codex, Gemini CLI, Cursor) are on the later list. An `on` value the target cannot map is a check error.
+- **Checked against the live Claude Code hooks reference (code.claude.com/docs/en/hooks, 2026-12-21):**
+  - `before_tool` → `PreToolUse`, reply in `hookSpecificOutput`: `DENY` = `permissionDecision: "deny"` with `permissionDecisionReason`; `CONFIRM` = `"ask"`; `NOTE` = `additionalContext`.
+  - `REWRITE` = `updatedInput` **paired with `"ask"`**: the user sees the changed call and approves it. Pairing it with `"allow"` would skip the prompt, and with no decision auto mode may deny the call, so Actum always sends `"ask"`. `updatedInput` replaces the whole input, so the runtime merges the hook's fields over `input.args` before sending.
+  - `after_tool` → `PostToolUse`: `DENY` = top-level `decision: "block"` with `reason`; `NOTE` = `additionalContext`.
+  - `stop` → `Stop`: `DENY` = `decision: "block"` with `reason` ("prevents Claude from stopping"); the runtime returns no opinion when the input has `stop_hook_active: true`.
+  - **Fail closed** uses the official setting: `actum hooks print` emits `"onFailure": "block"` on every hook without `fail = open` (needs Claude Code v2.1.295 or later; the printed snippet says so). Exit code 2 is kept as a second layer, since a `PreToolUse` call stays blocked on exit 2 whatever the JSON says.
+  - The hook snippet uses exec form (`command` plus `args`), so paths with spaces need no quoting, and on Windows `command` points at `actum.exe`.
+- **Hooks in tests [call]:** a test calls a hook by name with its input fields, `block_danger(tool: "Bash", args: {command: "rm -rf /"})`, and gets a decision record `{decision, reason?, args?, note?}`, where `decision` is `"deny"`, `"ask"`, `"rewrite"` or `"note"` and `args` is the merged input after a `REWRITE`; or `null` for no opinion. This tests the meaning without the Claude Code JSON; `actum hook` adds that layer, and has its own acceptance test (section 8).
+- **Several hooks on one tool:** each hook block becomes its own entry in the settings snippet, and Claude Code combines their answers (a deny from any hook wins). Actum does not merge hooks itself.
+- **Guarding Actum's own calls:** inside an Actum server, hooks whose `match` names `server/tool` also guard its outgoing `TOOL(...)` calls. There is no user to ask there, so `DENY` and `CONFIRM` both make the call fail with `hook_denied`; `REWRITE` and `NOTE` apply as above **[grill]**.
+
+### 5.14 Code Mode
+
+`codemode = true` on the `server` block adds the `run_script(code)` tool. The script is exactly a `do` body: one chain that sees this server's actions as steps plus the pure steps. It has no effect steps of its own and no secrets, so it can reach the outside world only through the actions (v1's sandbox, unchanged). Limits: 30 s, 1 MB result, as in v1. The tool description lists each action's typed signature from its input and output blocks. A model writes:
+
+```actum
+list_files(dir: "src")
+  .filter(_.ends_with(".go"))
+  .then(summarize_files(paths: _))
+  .filter(_.lines > 300)
+  .sort_by(_.lines).reverse().take(5)
+```
+
+One call instead of four tool round-trips. A value used twice is named with `.as(...)`.
