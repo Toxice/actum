@@ -157,6 +157,9 @@ func (c *checker) action(a *ast.Action) {
 		}
 	}
 	c.typ(a.Output)
+	if a.Kind == "hook" {
+		c.hook(a)
+	}
 	if a.Body == nil {
 		c.add(a.Pos, "bad_block", a.Kind+" "+a.Name+" has no do block", "add do { ... } with one chain of steps")
 		return
@@ -166,6 +169,34 @@ func (c *checker) action(a *ast.Action) {
 	c.locks(a)
 	if a.Output != nil {
 		c.expect(last(a.Body), got, c.typeOf(a.Output), "the result of "+a.Name)
+	}
+}
+
+// decisionsOf lists what a hook may decide on each event (design 5.13).
+var decisionsOf = map[string][]string{
+	"before_tool": {"DENY", "CONFIRM", "REWRITE", "NOTE"},
+	"after_tool":  {"DENY", "NOTE"},
+	"stop":        {"DENY"},
+}
+
+// jsOnly is the regex syntax Go reads and the harness's JavaScript does not; such a hook would never fire there.
+var jsOnly = regexp.MustCompile(`\(\?[^:]|\\[AzQ]|\[\[:`)
+
+func (c *checker) hook(a *ast.Action) {
+	bad := func(msg, fix string) { c.add(a.Pos, "bad_hook", "hook "+a.Name+" "+msg, fix) }
+	switch {
+	case decisionsOf[a.On] == nil:
+		bad("has no event this harness knows", "write on = before_tool, after_tool or stop")
+	case a.On == "stop":
+		if a.Match != "" {
+			bad("runs on stop, which has no tool to match", "remove match")
+		}
+	case a.Match == "":
+		bad("has no match", `add match = "Bash", a regex over the whole tool name`)
+	default:
+		if _, err := regexp.Compile(a.Match); err != nil || jsOnly.MatchString(a.Match) {
+			bad("has a match that is not a regex both Actum and the harness read", `write plain regex syntax, such as "Edit|Write" or "files/delete.*"`)
+		}
 	}
 }
 

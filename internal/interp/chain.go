@@ -310,7 +310,11 @@ func (f *frame) call(a *ast.Action, args *value.Object) (any, *errs.Error) {
 	ctx, cancel := context.WithTimeout(f.ctx, f.rt.limits[a.Name])
 	defer cancel()
 	g := &frame{rt: f.rt, ctx: ctx, act: a, perms: f.rt.perms[a.Name], it: in, input: in, loops: new(int64),
-		depth: f.depth + 1, calls: append(slices.Clip(f.calls), a.Name), live: f.live, holds: &holds{parent: f.holds}}
+		depth: f.depth + 1, calls: append(slices.Clip(f.calls), a.Name), live: f.live, holds: &holds{parent: f.holds},
+		inHook: f.inHook || a.Kind == "hook"}
+	if a.Kind == "hook" {
+		g.dec = &decisions{}
+	}
 	defer g.holds.release()
 	if slices.Contains(f.calls, a.Name) { // recursion shares one budget, or it could grow without end
 		g.loops = f.loops
@@ -319,8 +323,11 @@ func (f *frame) call(a *ast.Action, args *value.Object) (any, *errs.Error) {
 		return nil, err
 	}
 	v, err := g.eval(a.Body)
-	if err != nil || a.Kind == "hook" { // a hook answers with a decision, not with its chain's value
+	if err != nil {
 		return nil, err
+	}
+	if a.Kind == "hook" { // a hook answers with a decision, not with its chain's value
+		return g.dec.record(), nil
 	}
 	if a.Output == nil {
 		return v, nil

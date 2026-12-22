@@ -413,3 +413,84 @@ test "leaky" {
 		t.Fatalf("secret printed: %q", out)
 	}
 }
+
+func hookCmd(t *testing.T, stdin string, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	cmd := exec.Command(bin, args...)
+	cmd.Stdin = strings.NewReader(stdin)
+	var o, e bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &o, &e
+	err := cmd.Run()
+	if ee, ok := err.(*exec.ExitError); ok {
+		code = ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return o.String(), e.String(), code
+}
+
+const bashEvent = `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"%s","timeout":5}}`
+
+func TestHookCommandGuard(t *testing.T) {
+	const pre = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":`
+	for _, c := range []struct{ name, command, want string }{
+		{"block_danger", "rm -rf /", pre + `"deny","permissionDecisionReason":"Blocked: rm -rf /"}}` + "\n"},
+		{"block_danger", "DROP TABLE t", pre + `"ask","permissionDecisionReason":"This command deletes data: DROP TABLE t"}}` + "\n"},
+		{"safer_installs", "npm install x", pre + `"ask","updatedInput":{"command":"npm install x --ignore-scripts","timeout":5}}}` + "\n"},
+		{"block_danger", "ls", ""},
+	} {
+		out, errOut, code := hookCmd(t, fmt.Sprintf(bashEvent, c.command), "hook", "../../examples/guard.act", c.name)
+		if out != c.want || code != 0 {
+			t.Errorf("%s: exit %d out %q err %q, want %q", c.command, code, out, errOut, c.want)
+		}
+	}
+}
+
+// Every failure on a PreToolUse event blocks; none on a Stop event does.
+func TestHookCommandFailures(t *testing.T) {
+	broken := write(t, `hook "h" { do {`)
+	unchecked := write(t, "hook \"h\" {\n description = \"d\"\n on = before_tool\n match = \"x\"\n do { nothing } }\n")
+	missing := filepath.Join(t.TempDir(), "no.act")
+	pre, stop := fmt.Sprintf(bashEvent, "ls"), `{"hook_event_name":"Stop"}`
+	for _, c := range []struct {
+		stdin string
+		args  []string
+		want  int
+	}{
+		{pre, []string{"hook", broken, "h"}, 2},
+		{pre, []string{"hook", unchecked, "h"}, 2},
+		{pre, []string{"hook", missing, "h"}, 2},
+		{pre, []string{"hook", missing}, 2},
+		{pre, []string{"hook", "../../examples/guard.act", "nope"}, 2},
+		{"", []string{"hook", broken, "h"}, 2},
+		{stop, []string{"hook", broken, "h"}, 1},
+		{stop, []string{"hook", unchecked, "h"}, 1},
+		{stop, []string{"hook", missing, "h"}, 1},
+		{stop, []string{"hook", missing}, 1},
+		{`{"hook_event_name":"Stop",`, []string{"hook", broken, "h"}, 1},
+		{`{"hook_event_name":"Stop","stop_hook_active":true}`, []string{"hook", missing, "h"}, 0},
+	} {
+		out, errOut, code := hookCmd(t, c.stdin, c.args...)
+		if code != c.want || out != "" || (c.want != 0 && errOut == "") {
+			t.Errorf("%q %v: exit %d out %q err %q, want %d", c.stdin, c.args, code, out, errOut, c.want)
+		}
+	}
+}
+
+func TestHooksPrint(t *testing.T) {
+	out, errOut, code := run(t, nil, "hooks", "print", "../../examples/guard.act", "--target", "claude-code")
+	if code != 0 || !json.Valid([]byte(out)) || !strings.Contains(out, `"block_danger"`) || !strings.Contains(errOut, "2.1.295") {
+		t.Errorf("exit %d\n%s\n%s", code, out, errOut)
+	}
+	if _, _, code := run(t, nil, "hooks", "print", "../../examples/guard.act", "--target", "codex"); code != 2 {
+		t.Errorf("unknown target: exit %d, want 2", code)
+	}
+}
+
+func TestGuardExample(t *testing.T) {
+	for _, cmd := range []string{"check", "test"} {
+		if out, errOut, code := run(t, nil, cmd, "../../examples/guard.act"); code != 0 {
+			t.Errorf("%s: exit %d %s %s", cmd, code, out, errOut)
+		}
+	}
+}

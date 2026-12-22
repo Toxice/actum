@@ -23,6 +23,8 @@ const usage = `usage: actum <command> [args]
   types file.act [--mcp name] [--json]
   serve file.act [--json] [--http ADDR]
   deploy file.act [--json]
+  hook file.act name            (reads the harness's event on stdin)
+  hooks print file.act [--target claude-code]
   guide [--full]
   version`
 
@@ -49,6 +51,10 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 		return cmdServe(rest, stdout, stderr)
 	case "deploy":
 		return cmdDeploy(rest, stdout, stderr)
+	case "hook":
+		return cmdHook(rest, os.Stdin, stdout, stderr)
+	case "hooks":
+		return cmdHooks(rest, stdout, stderr)
 	case "guide":
 		return cmdGuide(rest, stdout, stderr)
 	case "version":
