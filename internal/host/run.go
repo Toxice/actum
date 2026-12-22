@@ -50,6 +50,9 @@ func (r *Real) Run(ctx context.Context, q RunRequest) (*RunResult, error) {
 	out, errb := &capBuf{cancel: cancel}, &capBuf{cancel: cancel}
 	cmd.Stdout, cmd.Stderr = out, errb
 	cmd.WaitDelay = 2 * time.Second // a grandchild holding the pipes open must not hang Wait
+	if err := prepare(cmd, q.Cmd); err != nil {
+		return nil, err
+	}
 	err := cmd.Run()
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
