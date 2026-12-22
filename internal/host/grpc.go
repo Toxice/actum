@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -140,6 +141,10 @@ var statusNames = [...]string{"OK", "CANCELLED", "UNKNOWN", "INVALID_ARGUMENT", 
 
 // grpcError turns what a call returned into the context's error or an error record. what names the call.
 func grpcError(ctx context.Context, what string, err error) error {
+	// gRPC reads the clock against the deadline and can report it before Go's timer has ended ctx; the timer is due, so wait for it
+	if d, ok := ctx.Deadline(); ok && !d.After(time.Now()) {
+		<-ctx.Done()
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

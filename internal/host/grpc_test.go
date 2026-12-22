@@ -145,6 +145,40 @@ func TestGRPCTypes(t *testing.T) {
 	}
 }
 
+// lateTimer is a context whose deadline has passed but whose timer has not yet ended it.
+type lateTimer struct {
+	context.Context
+	deadline time.Time
+	done     chan struct{}
+}
+
+func (c lateTimer) Deadline() (time.Time, bool) { return c.deadline, true }
+func (c lateTimer) Done() <-chan struct{}       { return c.done }
+func (c lateTimer) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func TestGRPCDeadlineBeforeTimer(t *testing.T) {
+	reset := status.Error(codes.DeadlineExceeded, "stream terminated by RST_STREAM")
+	ctx := lateTimer{context.Background(), time.Now().Add(-time.Millisecond), make(chan struct{})}
+	time.AfterFunc(5*time.Millisecond, func() { close(ctx.done) })
+	if err := grpcError(ctx, "Get", reset); !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != context.DeadlineExceeded {
+		t.Errorf("err = %v, ctx.Err() = %v", err, ctx.Err())
+	}
+
+	// the server's own DEADLINE_EXCEEDED, with time still left, is the service's error
+	early := lateTimer{context.Background(), time.Now().Add(time.Hour), make(chan struct{})}
+	var e *errs.Error
+	if err := grpcError(early, "Get", reset); !errors.As(err, &e) || e.Code != "grpc_error" || !e.Retryable {
+		t.Errorf("server deadline: %v", err)
+	}
+}
+
 func TestGRPCStatusAndLimits(t *testing.T) {
 	big := strings.Repeat("x", 6<<20)
 	s := grpctest.Start(t, grpctest.Options{Handle: func(ctx context.Context, method, body string, send func(proto.Message) error) error {
