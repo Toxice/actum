@@ -31,6 +31,10 @@ func askStep(f *frame, s *ast.Step) (any, *errs.Error) {
 		return nil, err
 	}
 	q := host.AskRequest{URL: target, Text: text, WantData: f.rt.Prog.Checked(f.act, s), Allow: f.perms.Host, Named: f.allowNames}
+	if f.testing {
+		q.Allow = func(string) bool { return true }
+		q.Named = q.Allow
+	}
 	_, q.Raw = f.opt(s, "raw")
 	if o, ok := f.opt(s, "auth"); ok {
 		a, err := f.authorization(o.Args[0].Value)
@@ -55,7 +59,11 @@ func askStep(f *frame, s *ast.Step) (any, *errs.Error) {
 		return e
 	})
 	if err != nil {
-		return nil, f.shortened(err) // the agent's own words, which may be long
+		e := f.shortened(err) // the agent's own words, which may be long
+		if e.Code == "permission_denied" {
+			e.Fix = f.allowFix(e.Fix)
+		}
+		return nil, e
 	}
 	return out, nil
 }

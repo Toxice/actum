@@ -29,9 +29,9 @@ func (f *frame) llmRequest(s *ast.Step) (host.LLMRequest, *errs.Error) {
 	if err != nil {
 		return q, err
 	}
-	key, ok := f.rt.Secrets[llmKeyName]
-	if !ok {
-		return q, errs.New("missing_secret", "the secret "+llmKeyName+" is not set", "set "+llmKeyName+" in the environment or in .env next to "+f.rt.entryName())
+	key, kerr := f.rt.secret(llmKeyName)
+	if kerr != nil {
+		return q, kerr
 	}
 	q.APIKey = key
 	if m, ok := h.Getenv("ACTUM_MODEL"); ok && m != "" {

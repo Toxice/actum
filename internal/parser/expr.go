@@ -68,7 +68,7 @@ func (p *parser) expr() ast.Expr {
 
 func (p *parser) binary(lv int) ast.Expr {
 	if lv == len(binLevels) {
-		return p.unary()
+		return p.chain()
 	}
 	if lv == notLevel && p.is(lexer.Not) {
 		pos := p.next().Pos
@@ -89,11 +89,8 @@ func (p *parser) binary(lv int) ast.Expr {
 	return l
 }
 
-// unary allows '-' only in front of a number: -3 is a literal.
-func (p *parser) unary() ast.Expr {
-	if !p.is(lexer.Minus) {
-		return p.chain()
-	}
+// negative reads -3, a literal: '-' is allowed only in front of a number.
+func (p *parser) negative() ast.Expr {
 	pos := p.next().Pos
 	switch t := p.peek(); t.Kind {
 	case lexer.Int, lexer.Float:
@@ -247,6 +244,14 @@ func (p *parser) head() ast.Expr {
 			p.fail(p.peek().Pos, "a ( ) group cannot be followed by a step", "wrap it in then(...), as in then(a + b).text()")
 		}
 		return x
+	case lexer.Minus:
+		return p.negative()
+	case lexer.Or: // or(...) is also a step
+		p.next()
+		if p.is(lexer.LParen) {
+			t.Text = "or"
+			return p.step(t)
+		}
 	case lexer.LBrack:
 		return p.list()
 	case lexer.LBrace:

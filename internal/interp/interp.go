@@ -41,6 +41,7 @@ type Runtime struct {
 
 	settings   map[string]any
 	settingErr map[string]*errs.Error
+	secretErr  map[string]*errs.Error // mock secret X fails "code"
 	perms      map[string]perms.Set
 	limits     map[string]time.Duration
 	locks      map[*ast.Step]bool // the KV steps that take a lock
@@ -149,6 +150,34 @@ func (rt *Runtime) SetSetting(name string, v any) *errs.Error {
 	return nil
 }
 
+// FailSecret and FailSetting make every use of the name raise err, as `mock secret X fails "code"` does.
+func (rt *Runtime) FailSecret(name string, err *errs.Error) {
+	if rt.secretErr == nil {
+		rt.secretErr = map[string]*errs.Error{}
+	}
+	rt.secretErr[name] = err
+}
+
+func (rt *Runtime) FailSetting(name string, err *errs.Error) *errs.Error {
+	if rt.Prog.Settings[name] == nil {
+		return unknown("setting", name, slices.Collect(maps.Keys(rt.Prog.Settings)))
+	}
+	rt.settingErr[name] = err
+	return nil
+}
+
+// secret is the value of a secret at its use.
+func (rt *Runtime) secret(name string) (string, *errs.Error) {
+	if e := rt.secretErr[name]; e != nil {
+		c := *e
+		return "", &c
+	}
+	if v, ok := rt.Secrets[name]; ok {
+		return v, nil
+	}
+	return "", errs.New("missing_secret", "the secret "+name+" is not set", "set "+name+" in the environment or in .env next to "+rt.entryName())
+}
+
 // CheckSettings is the first setting that is missing or has a bad value; `run` and `serve` stop on it.
 func (rt *Runtime) CheckSettings() *errs.Error {
 	for _, name := range slices.Sorted(maps.Keys(rt.settingErr)) {
@@ -192,6 +221,7 @@ type frame struct {
 	holds    *holds     // key locks of this action call or map item
 	dec      *decisions // what the hook being run has decided; nil outside a hook
 	inHook   bool       // a hook's own TOOL calls are not guarded, or hooks would call each other without end
+	testing  bool       // a line of a test: mocks answer everything, so it needs no permission
 }
 
 func (rt *Runtime) newFrame(ctx context.Context) *frame {
@@ -219,6 +249,17 @@ func (rt *Runtime) Call(ctx context.Context, name string, args *value.Object) (a
 func (rt *Runtime) Eval(ctx context.Context, x ast.Expr) (any, *errs.Error) {
 	return rt.run(func() (any, *errs.Error) {
 		f := rt.newFrame(ctx)
+		defer f.holds.release()
+		return f.eval(x)
+	})
+}
+
+// TestLine evaluates one expression of a test block. It has no action, so no permissions: only the test runner
+// may call it, on a host that answers everything from mocks. Paths start at the program's folder.
+func (rt *Runtime) TestLine(ctx context.Context, x ast.Expr) (any, *errs.Error) {
+	return rt.run(func() (any, *errs.Error) {
+		f := rt.newFrame(ctx)
+		f.testing, f.perms.Base = true, rt.Prog.Dir
 		defer f.holds.release()
 		return f.eval(x)
 	})

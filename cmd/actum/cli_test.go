@@ -517,3 +517,25 @@ func TestTypesA2A(t *testing.T) {
 		t.Errorf("unreachable: exit %d %q", code, errOut)
 	}
 }
+
+// A test run checks first: a passing test on a program that cannot be served misleads. Warnings do not stop it.
+func TestTestCmdChecksFirst(t *testing.T) {
+	f := write(t, "hook \"bad_stop\" {\n  description = \"d\"\n  on = stop\n  do { CONFIRM(\"no\") }\n}\ntest \"t\" { expect bad_stop(tool: \"x\").get(\"decision\") == \"ask\" }\n")
+	out, stderr, code := run(t, nil, "test", f)
+	if code != 1 || !strings.Contains(stderr, "bad_hook") || strings.Contains(out, "PASS") {
+		t.Fatalf("exit %d out %q err %q", code, out, stderr)
+	}
+	f = write(t, "secret K\ntest \"t\" { expect true }\n")
+	if out, stderr, code := run(t, nil, "test", f); code != 0 || !strings.Contains(out, "PASS t") {
+		t.Fatalf("a warning: exit %d out %q err %q", code, out, stderr)
+	}
+}
+
+// A fix must be something its block can do: a hook takes no allow (L9).
+func TestHookFixDoesNotAskForAllow(t *testing.T) {
+	f := write(t, "hook \"audit\" {\n  description = \"d\"\n  on = after_tool\n  match = \"WebFetch\"\n  do { GET(input.args.url) }\n}\n")
+	out, stderr, code := run(t, nil, "check", f)
+	if all := out + stderr; code != 1 || strings.Contains(all, "add: allow") || !strings.Contains(all, "script") {
+		t.Fatalf("exit %d %s", code, all)
+	}
+}
