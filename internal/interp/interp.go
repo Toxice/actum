@@ -37,6 +37,7 @@ type Runtime struct {
 	Host    host.Host
 	Secrets map[string]string // secret name -> value
 	Log     io.Writer         // stderr by default, never stdout
+	NoScrub bool              // actum test: secrets are literals in the file, so hiding them only garbles text
 
 	settings   map[string]any
 	settingErr map[string]*errs.Error
@@ -255,6 +256,9 @@ func (rt *Runtime) addScrub(s string) {
 // scrubText hides every secret value in s, longest first so "abcdef" is not left as "***def".
 // It also hides the JSON-escaped and Go-quoted spellings, which differ for a secret holding " \ < > & or control characters.
 func (rt *Runtime) scrubText(s string) string {
+	if rt.NoScrub {
+		return s
+	}
 	var vals []string
 	for _, v := range rt.Secrets {
 		if v != "" {

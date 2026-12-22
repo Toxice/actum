@@ -202,17 +202,25 @@ test "late mocks" {
 }`, map[string]string{"late mocks": ""})
 }
 
-func TestMockedSecretIsScrubbed(t *testing.T) {
-	r := Run(src(t, `secret KEY
+// A test's secrets are literals in the file and no environment is read, so nothing is scrubbed: a mock like "t"
+// would otherwise turn every t of a message into ***.
+func TestMockedSecretsAreNotScrubbed(t *testing.T) {
+	wantAll(t, `secret KEY
 action "a" { description = "d", output = any, do { GET("https://x.com/i").auth(KEY) } }
-test "echo" {
-  mock secret KEY = "topsecretvalue"
-  mock GET "x.com/*" = "you sent topsecretvalue"
+action "why" { description = "d", output = str, do { GET("https://x.com/i").auth(KEY).catch(_.message) } }
+test "failure message" {
+  mock secret KEY = "t"
+  mock GET "x.com/*" = "sent t"
   expect a() == "no"
-}`))
-	if e := r.Results[0].Err; e == nil || strings.Contains(e.Message+e.Fix, "topsecretvalue") || !strings.Contains(e.Message, "***") {
-		t.Fatalf("err = %+v", e)
-	}
+}
+test "inside catch" {
+  mock secret KEY = "t"
+  mock GET "x.com/*" fails "http_error"
+  expect why() == "the mock of GET failed"
+}`, map[string]string{
+		"failure message": `expect a() == "no" (left: "sent t", right: "no")`,
+		"inside catch":    "",
+	})
 }
 
 // Ported from TestUsedFilesTestsRun: the tests of a used file are ignored, with a warning (design 5.6).
