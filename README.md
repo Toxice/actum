@@ -134,6 +134,8 @@ Not supported: streaming, push notifications, cancelling, and follow-up messages
 
 `grpc://` is plain text: it works for localhost, or when the action's `allow { net = [...] }` names the host. 64-bit integers are `int`, enums are their names, and `bytes`, `Timestamp` and `Duration` are text. See [examples/billing.act](examples/billing.act).
 
+In `actum test`, a mocked call is checked against the `.proto` file or the cache as a real one is; without either, any body passes. A running server keeps at most 64 gRPC connections, closing the oldest idle one, and drops one that never reached its server. A message type whose fields pass the 2000-field limit is `any`.
+
 ## Limits to know
 
 - A `RUN` program and a stdio MCP server inherit the environment without declared secrets, webhook tokens, `ACTUM_TOKEN` and `ANTHROPIC_API_KEY`. Pass what a program needs with `.env({NAME: SECRET})`; an MCP server's own key must be a variable the file does not declare.

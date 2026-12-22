@@ -10,7 +10,7 @@ import (
 const typeBudget = 2000
 
 // MessageType is the Actum type of a message as a response gives it (design 5.11). A message inside itself,
-// and whatever is past the budget, is any.
+// and one whose fields no longer fit the budget, is any: a record always has all its fields.
 func MessageType(d protoreflect.MessageDescriptor) types.Type {
 	b := &builder{on: map[protoreflect.FullName]bool{}, left: typeBudget}
 	return b.message(d)
@@ -49,16 +49,16 @@ func (b *builder) message(d protoreflect.MessageDescriptor) types.Type {
 	if t := WellKnown(d); t != nil {
 		return t
 	}
-	if b.on[d.FullName()] || b.left <= 0 {
+	fields := d.Fields()
+	if b.on[d.FullName()] || b.left < fields.Len() {
 		return types.Any
 	}
+	b.left -= fields.Len() // taken first, so that what a field holds cannot use up its siblings' share
 	b.on[d.FullName()] = true
 	defer delete(b.on, d.FullName())
 	r := &types.Record{}
-	fields := d.Fields()
-	for i := 0; i < fields.Len() && b.left > 0; i++ {
+	for i := 0; i < fields.Len(); i++ {
 		f := fields.Get(i)
-		b.left--
 		var t types.Type
 		switch {
 		case f.IsMap():

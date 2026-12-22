@@ -345,6 +345,9 @@ func (h *MockHost) GRPC(_ context.Context, r host.GRPCRequest) (any, error) {
 	if !ok {
 		return nil, notMocked("GRPC "+hostname+method, "GRPC "+strconv.Quote(hostname+method)+" = {...}")
 	}
+	if err := host.CheckGRPC(r); err != nil { // the request, as the real call checks it
+		return nil, err
+	}
 	if m.fail != nil {
 		return nil, m.fail
 	}
