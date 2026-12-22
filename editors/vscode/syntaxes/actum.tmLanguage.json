@@ -6,23 +6,57 @@
     "act"
   ],
   "patterns": [
-    { "include": "#comments" },
-    { "include": "#strings" },
-    { "include": "#named-label" },
-    { "include": "#declarations" },
-    { "include": "#allow-clause" },
-    { "include": "#numbers" },
-    { "include": "#member-access" },
-    { "include": "#language-constants" },
-    { "include": "#keywords" },
-    { "include": "#builtin-types" },
-    { "include": "#builtin-modules" },
-    { "include": "#builtin-functions" },
-    { "include": "#function-calls" },
-    { "include": "#type-references" },
-    { "include": "#constants" },
-    { "include": "#operators" },
-    { "include": "#punctuation" }
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#blocks"
+    },
+    {
+      "include": "#sections"
+    },
+    {
+      "include": "#tests"
+    },
+    {
+      "include": "#steps"
+    },
+    {
+      "include": "#attributes"
+    },
+    {
+      "include": "#named-label"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#member-access"
+    },
+    {
+      "include": "#language-constants"
+    },
+    {
+      "include": "#builtin-types"
+    },
+    {
+      "include": "#function-calls"
+    },
+    {
+      "include": "#type-references"
+    },
+    {
+      "include": "#constants"
+    },
+    {
+      "include": "#operators"
+    },
+    {
+      "include": "#punctuation"
+    }
   ],
   "repository": {
     "comments": {
@@ -31,38 +65,58 @@
     },
     "strings": {
       "patterns": [
-        { "include": "#string-triple" },
-        { "include": "#string-double" }
+        {
+          "include": "#string-triple"
+        },
+        {
+          "include": "#string-double"
+        }
       ]
     },
     "string-triple": {
       "name": "string.quoted.triple.actum",
       "begin": "\"\"\"",
       "beginCaptures": {
-        "0": { "name": "punctuation.definition.string.begin.actum" }
+        "0": {
+          "name": "punctuation.definition.string.begin.actum"
+        }
       },
       "end": "\"\"\"",
       "endCaptures": {
-        "0": { "name": "punctuation.definition.string.end.actum" }
+        "0": {
+          "name": "punctuation.definition.string.end.actum"
+        }
       },
       "patterns": [
-        { "include": "#string-escapes" },
-        { "include": "#string-interpolation" }
+        {
+          "include": "#string-escapes"
+        },
+        {
+          "include": "#string-interpolation"
+        }
       ]
     },
     "string-double": {
       "name": "string.quoted.double.actum",
       "begin": "\"",
       "beginCaptures": {
-        "0": { "name": "punctuation.definition.string.begin.actum" }
+        "0": {
+          "name": "punctuation.definition.string.begin.actum"
+        }
       },
       "end": "(\")|$",
       "endCaptures": {
-        "1": { "name": "punctuation.definition.string.end.actum" }
+        "1": {
+          "name": "punctuation.definition.string.end.actum"
+        }
       },
       "patterns": [
-        { "include": "#string-escapes" },
-        { "include": "#string-interpolation" }
+        {
+          "include": "#string-escapes"
+        },
+        {
+          "include": "#string-interpolation"
+        }
       ]
     },
     "string-escapes": {
@@ -81,159 +135,392 @@
       "name": "meta.embedded.expression.actum",
       "begin": "\\{",
       "beginCaptures": {
-        "0": { "name": "punctuation.section.interpolation.begin.actum" }
+        "0": {
+          "name": "punctuation.section.interpolation.begin.actum"
+        }
       },
       "end": "\\}",
       "endCaptures": {
-        "0": { "name": "punctuation.section.interpolation.end.actum" }
+        "0": {
+          "name": "punctuation.section.interpolation.end.actum"
+        }
       },
       "patterns": [
-        { "include": "#interpolation-braces" },
-        { "include": "$self" }
+        {
+          "include": "$self"
+        }
       ]
     },
-    "interpolation-braces": {
-      "begin": "\\{",
-      "beginCaptures": {
-        "0": { "name": "punctuation.section.braces.begin.actum" }
-      },
-      "end": "\\}",
-      "endCaptures": {
-        "0": { "name": "punctuation.section.braces.end.actum" }
-      },
+    "blocks": {
       "patterns": [
-        { "include": "#interpolation-braces" },
-        { "include": "$self" }
+        {
+          "match": "^\\s*(use)(\\s*)(\"(?:\\\\.|[^\"\\\\])*\")",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.use.actum"
+            },
+            "3": {
+              "name": "string.quoted.double.actum"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(server)(\\s*)(\"(?:\\\\.|[^\"\\\\])*\")",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.server.actum"
+            },
+            "3": {
+              "name": "string.quoted.double.actum"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(api)(\\s*)(\"(?:\\\\.|[^\"\\\\])*\")",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.api.actum"
+            },
+            "3": {
+              "name": "string.quoted.double.actum"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(mcp)(\\s*)(\"(?:\\\\.|[^\"\\\\])*\")",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.mcp.actum"
+            },
+            "3": {
+              "name": "string.quoted.double.actum"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(action)(\\s*)(\"(?:\\\\.|[^\"\\\\])*\")",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.action.actum"
+            },
+            "3": {
+              "name": "string.quoted.double.actum"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(script)(\\s*)(\"(?:\\\\.|[^\"\\\\])*\")",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.script.actum"
+            },
+            "3": {
+              "name": "string.quoted.double.actum"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(hook)(\\s*)(\"(?:\\\\.|[^\"\\\\])*\")",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.hook.actum"
+            },
+            "3": {
+              "name": "string.quoted.double.actum"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(schedule)(\\s*)(\"(?:\\\\.|[^\"\\\\])*\")",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.schedule.actum"
+            },
+            "3": {
+              "name": "string.quoted.double.actum"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(webhook)(\\s*)(\"(?:\\\\.|[^\"\\\\])*\")",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.webhook.actum"
+            },
+            "3": {
+              "name": "string.quoted.double.actum"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(test)(\\s*)(\"(?:\\\\.|[^\"\\\\])*\")",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.test.actum"
+            },
+            "3": {
+              "name": "string.quoted.double.actum"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(secret)(\\s+)([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.secret.actum"
+            },
+            "3": {
+              "name": "variable.other.constant.secret.actum"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(setting)(\\s+)([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.setting.actum"
+            },
+            "3": {
+              "name": "variable.other.constant.actum"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(type)(\\s+)([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.type.actum"
+            },
+            "3": {
+              "name": "entity.name.type.actum"
+            }
+          }
+        }
       ]
+    },
+    "sections": {
+      "patterns": [
+        {
+          "match": "\\b(do|input|output|allow|a2a)(\\s*)(\\{)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.section.actum"
+            },
+            "3": {
+              "name": "punctuation.section.braces.begin.actum"
+            }
+          }
+        },
+        {
+          "match": "\\b(output)(\\s*)(=)(\\s)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.section.actum"
+            },
+            "3": {
+              "name": "keyword.operator.assignment.actum"
+            }
+          }
+        }
+      ]
+    },
+    "tests": {
+      "patterns": [
+        {
+          "match": "\\b(mock)(\\s+)(GET|HEAD|OPTIONS|DELETE|POST|PUT|PATCH|GRPC|ASK|TOOL|RUN|READ|WRITE|KV|LLM|NOW|UUID)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.other.test.actum"
+            },
+            "3": {
+              "name": "support.function.effect.actum"
+            }
+          }
+        },
+        {
+          "match": "\\b(mock)(\\s+)(secret)(\\s+)([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.test.actum"
+            },
+            "3": {
+              "name": "keyword.other.test.actum"
+            },
+            "5": {
+              "name": "variable.other.constant.secret.actum"
+            }
+          }
+        },
+        {
+          "match": "\\b(mock)(\\s+)(setting)(\\s+)([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.test.actum"
+            },
+            "3": {
+              "name": "keyword.other.test.actum"
+            },
+            "5": {
+              "name": "variable.other.constant.actum"
+            }
+          }
+        },
+        {
+          "match": "\\b(call|expect)(\\s+)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.test.actum"
+            }
+          }
+        },
+        {
+          "match": "\\b(fails)(\\s*)(\"[^\"]*\")",
+          "captures": {
+            "1": {
+              "name": "keyword.other.test.actum"
+            },
+            "3": {
+              "name": "string.quoted.double.actum"
+            }
+          }
+        }
+      ]
+    },
+    "attributes": {
+      "match": "\\b([a-z_][a-z0-9_]*)(\\s*)(=)(\\s|$)",
+      "captures": {
+        "1": {
+          "name": "variable.other.attribute.actum"
+        },
+        "3": {
+          "name": "keyword.operator.assignment.actum"
+        }
+      }
     },
     "named-label": {
-      "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)(\\s*)(:)",
+      "match": "\\b([A-Za-z_][A-Za-z0-9_]*)(\\s*)(:)",
       "captures": {
-        "1": { "name": "variable.parameter.actum" },
-        "3": { "name": "punctuation.separator.colon.actum" }
+        "1": {
+          "name": "variable.parameter.actum"
+        },
+        "3": {
+          "name": "punctuation.separator.colon.actum"
+        }
       }
     },
-    "declarations": {
-      "patterns": [
-        { "include": "#server-declaration" },
-        { "include": "#mcp-declaration" },
-        { "include": "#webhook-declaration" },
-        { "include": "#simple-declarations" }
-      ]
-    },
-    "server-declaration": {
-      "begin": "^\\s*(server)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
-      "beginCaptures": {
-        "1": { "name": "keyword.declaration.server.actum" },
-        "2": { "name": "entity.name.namespace.actum" }
-      },
-      "end": "$",
-      "patterns": [
-        { "include": "#comments" },
-        { "include": "#strings" },
-        {
-          "name": "keyword.other.modifier.actum",
-          "match": "\\bcodemode\\b"
-        }
-      ]
-    },
-    "mcp-declaration": {
-      "begin": "^\\s*(mcp)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*(=)",
-      "beginCaptures": {
-        "1": { "name": "keyword.declaration.mcp.actum" },
-        "2": { "name": "entity.name.namespace.actum" },
-        "3": { "name": "keyword.operator.assignment.actum" }
-      },
-      "end": "$",
-      "patterns": [
-        { "include": "#comments" },
-        { "include": "#strings" },
-        {
-          "match": "\\b(auth)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
-          "captures": {
-            "1": { "name": "keyword.other.mcp.actum" },
-            "2": { "name": "variable.other.constant.secret.actum" }
-          }
-        },
-        {
-          "name": "keyword.other.mcp.actum",
-          "match": "\\b(stdio|http|auth)\\b"
-        },
-        { "include": "#constants" }
-      ]
-    },
-    "webhook-declaration": {
-      "begin": "^\\s*(webhook)\\b",
-      "beginCaptures": {
-        "1": { "name": "keyword.declaration.webhook.actum" }
-      },
-      "end": "$",
-      "patterns": [
-        { "include": "#comments" },
-        { "include": "#strings" },
-        {
-          "match": "\\b(do)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
-          "captures": {
-            "1": { "name": "keyword.control.flow.actum" },
-            "2": { "name": "entity.name.function.call.actum" }
-          }
-        },
-        {
-          "match": "\\b(token)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
-          "captures": {
-            "1": { "name": "keyword.other.webhook.actum" },
-            "2": { "name": "variable.other.constant.secret.actum" }
-          }
-        },
-        {
-          "name": "keyword.control.flow.actum",
-          "match": "\\bdo\\b"
-        },
-        {
-          "name": "keyword.other.webhook.actum",
-          "match": "\\btoken\\b"
-        },
-        { "include": "#constants" }
-      ]
-    },
-    "simple-declarations": {
+    "steps": {
       "patterns": [
         {
-          "match": "\\b(action)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+          "match": "(\\.)?\\b(GET|HEAD|OPTIONS|DELETE|POST|PUT|PATCH|GRPC|ASK|TOOL|RUN|LLM|READ|WRITE|KV|SAVE|LOG|NOW|UUID|FAIL)(\\s*)(\\()",
           "captures": {
-            "1": { "name": "keyword.declaration.action.actum" },
-            "2": { "name": "entity.name.function.action.actum" }
+            "1": {
+              "name": "punctuation.accessor.actum"
+            },
+            "2": {
+              "name": "support.function.effect.actum"
+            },
+            "4": {
+              "name": "punctuation.section.parens.begin.actum"
+            }
           }
         },
         {
-          "match": "\\b(fn)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+          "match": "(\\.)?\\b(DENY|CONFIRM|REWRITE|NOTE)(\\s*)(\\()",
           "captures": {
-            "1": { "name": "keyword.declaration.function.actum" },
-            "2": { "name": "entity.name.function.actum" }
+            "1": {
+              "name": "punctuation.accessor.actum"
+            },
+            "2": {
+              "name": "support.function.decision.actum"
+            },
+            "4": {
+              "name": "punctuation.section.parens.begin.actum"
+            }
           }
         },
         {
-          "match": "\\b(type)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+          "match": "(\\.)?\\b(then|map|tap|as|check|filter|find|any|all|sort_by|take|append|join|range|get|contains|starts_with|ends_with|matches|merge|when|reverse|first|len|sum|min|max|unique|keys|values|json|text|trim|lower|upper|last|split|pick|omit|replace)(\\s*)(\\()",
           "captures": {
-            "1": { "name": "keyword.declaration.type.actum" },
-            "2": { "name": "entity.name.type.actum" }
+            "1": {
+              "name": "punctuation.accessor.actum"
+            },
+            "2": {
+              "name": "support.function.pure.actum"
+            },
+            "4": {
+              "name": "punctuation.section.parens.begin.actum"
+            }
           }
         },
         {
-          "match": "\\b(secret)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+          "match": "(\\.)?\\b(or)()(\\()",
           "captures": {
-            "1": { "name": "keyword.declaration.secret.actum" },
-            "2": { "name": "variable.other.constant.secret.actum" }
+            "1": {
+              "name": "punctuation.accessor.actum"
+            },
+            "2": {
+              "name": "support.function.pure.actum"
+            },
+            "4": {
+              "name": "punctuation.section.parens.begin.actum"
+            }
+          }
+        },
+        {
+          "match": "(\\.)?\\b(retry|catch|header|timeout|auth|query|proto|system|model|max_tokens|cwd|stdin|env|limit|raw)(\\s*)(\\()",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.actum"
+            },
+            "2": {
+              "name": "support.function.option.actum"
+            },
+            "4": {
+              "name": "punctuation.section.parens.begin.actum"
+            }
+          }
+        },
+        {
+          "match": "\\b(basic)(\\s*)(\\()",
+          "captures": {
+            "1": {
+              "name": "support.function.builtin.actum"
+            },
+            "3": {
+              "name": "punctuation.section.parens.begin.actum"
+            }
           }
         }
       ]
     },
-    "allow-clause": {
-      "match": "\\b(allow)\\s+(net|run|read|write|mcp|llm|store)\\b",
-      "captures": {
-        "1": { "name": "keyword.other.allow.actum" },
-        "2": { "name": "keyword.other.capability.actum" }
-      }
+    "member-access": {
+      "patterns": [
+        {
+          "match": "(\\.)([A-Za-z_][A-Za-z0-9_]*)(\\s*)(\\()",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.actum"
+            },
+            "2": {
+              "name": "entity.name.function.method.actum"
+            },
+            "4": {
+              "name": "punctuation.section.parens.begin.actum"
+            }
+          }
+        },
+        {
+          "match": "(\\.)([A-Za-z0-9_]+)",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.actum"
+            },
+            "2": {
+              "name": "variable.other.property.actum"
+            }
+          }
+        }
+      ]
     },
     "numbers": {
       "patterns": [
@@ -251,25 +538,6 @@
         }
       ]
     },
-    "member-access": {
-      "patterns": [
-        {
-          "match": "(\\?\\.|\\.)([a-zA-Z_][a-zA-Z0-9_]*)(\\s*)(\\()",
-          "captures": {
-            "1": { "name": "punctuation.accessor.actum" },
-            "2": { "name": "entity.name.function.method.actum" },
-            "4": { "name": "punctuation.section.parens.begin.actum" }
-          }
-        },
-        {
-          "match": "(\\?\\.|\\.)([a-zA-Z_][a-zA-Z0-9_]*)",
-          "captures": {
-            "1": { "name": "punctuation.accessor.actum" },
-            "2": { "name": "variable.other.property.actum" }
-          }
-        }
-      ]
-    },
     "language-constants": {
       "patterns": [
         {
@@ -279,42 +547,10 @@
         {
           "name": "constant.language.null.actum",
           "match": "\\bnull\\b"
-        }
-      ]
-    },
-    "keywords": {
-      "patterns": [
-        {
-          "name": "keyword.control.flow.actum",
-          "match": "\\b(if|else|for|in|while|return|try|catch|do)\\b"
         },
         {
-          "name": "keyword.control.exception.actum",
-          "match": "\\bfail\\b"
-        },
-        {
-          "name": "keyword.control.import.actum",
-          "match": "\\buse\\b"
-        },
-        {
-          "name": "storage.type.actum",
-          "match": "\\blet\\b"
-        },
-        {
-          "name": "keyword.declaration.actum",
-          "match": "\\b(server|type|mcp|action|fn|every|webhook)\\b"
-        },
-        {
-          "name": "keyword.other.clause.actum",
-          "match": "\\b(allow|retry|safe|timeout)\\b"
-        },
-        {
-          "name": "keyword.other.test.actum",
-          "match": "\\b(test|expect|mock)\\b"
-        },
-        {
-          "name": "keyword.operator.cast.actum",
-          "match": "\\bas\\b"
+          "name": "variable.language.actum",
+          "match": "\\b(_|input)\\b"
         },
         {
           "name": "keyword.operator.logical.actum",
@@ -324,21 +560,17 @@
     },
     "builtin-types": {
       "name": "support.type.primitive.actum",
-      "match": "\\b(str|int|float|bool|list|map|any|duration|secret)\\b"
-    },
-    "builtin-modules": {
-      "name": "support.class.builtin.actum",
-      "match": "\\b(http|llm|fs|store|json|time)\\b"
-    },
-    "builtin-functions": {
-      "name": "support.function.builtin.actum",
-      "match": "\\b(run|env|log|par|uuid|basic)\\b"
+      "match": "\\b(str|int|float|bool|list|map|any)\\b"
     },
     "function-calls": {
-      "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)(\\s*)(\\()",
+      "match": "\\b([A-Za-z_][A-Za-z0-9_]*)(\\s*)(\\()",
       "captures": {
-        "1": { "name": "entity.name.function.call.actum" },
-        "3": { "name": "punctuation.section.parens.begin.actum" }
+        "1": {
+          "name": "entity.name.function.call.actum"
+        },
+        "3": {
+          "name": "punctuation.section.parens.begin.actum"
+        }
       }
     },
     "type-references": {
@@ -347,30 +579,10 @@
     },
     "constants": {
       "name": "variable.other.constant.actum",
-      "match": "\\b[A-Z][A-Z0-9_]+\\b"
+      "match": "\\b[A-Z][A-Z0-9_]+\\b|\\b[A-Z]\\b"
     },
     "operators": {
       "patterns": [
-        {
-          "name": "storage.type.function.arrow.actum",
-          "match": "=>"
-        },
-        {
-          "name": "keyword.operator.arrow.actum",
-          "match": "->"
-        },
-        {
-          "name": "keyword.operator.pipe.actum",
-          "match": "\\|>"
-        },
-        {
-          "name": "punctuation.accessor.optional.actum",
-          "match": "\\?\\."
-        },
-        {
-          "name": "keyword.operator.coalesce.actum",
-          "match": "\\?\\?"
-        },
         {
           "name": "keyword.operator.comparison.actum",
           "match": "==|!=|<=|>=|<|>"
