@@ -66,6 +66,19 @@ func TestHelperProcess(t *testing.T) {
 		os.Stdout.WriteString("x")
 		time.Sleep(time.Minute)
 		os.Exit(0)
+	case "orphan":
+		c := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$")
+		c.Env = append(os.Environ(), "ACTUM_HELPER=sleep")
+		c.Stdout, c.Stderr = os.Stdout, os.Stderr
+		if err := c.Start(); err != nil {
+			os.Exit(1)
+		}
+		os.Stdout.WriteString("done\n")
+		code, _ := strconv.Atoi(os.Getenv("ACTUM_HELPER_CODE"))
+		os.Exit(code)
+	case "sleep":
+		time.Sleep(3 * time.Second)
+		os.Exit(0)
 	case "big":
 		buf := make([]byte, 1<<20)
 		for i := range buf {

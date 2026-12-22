@@ -638,6 +638,12 @@ func canon(b *strings.Builder, v any, depth int) bool {
 		b.WriteString(strconv.Quote(x))
 	case time.Duration:
 		fmt.Fprintf(b, "d%d", x)
+	case float64:
+		if x == math.Trunc(x) && x >= -(1<<63) && x < 1<<63 { // as the int it equals; -0.0 is 0
+			b.WriteString(strconv.FormatInt(int64(x), 10))
+		} else {
+			b.WriteString(toStr(x))
+		}
 	default:
 		b.WriteString(toStr(x))
 	}
@@ -835,6 +841,18 @@ func toFloat(v any) (float64, bool) {
 	return 0, false
 }
 
+// cmpIntFloat compares exactly: float64(i) alone would round an int past 2^53. Rounding never changes the
+// order, so only when the two are equal after it is there more to ask, and then f is a whole number.
+func cmpIntFloat(i int64, f float64) int {
+	if c := cmp.Compare(float64(i), f); c != 0 {
+		return c
+	}
+	if f >= 1<<63 {
+		return -1
+	}
+	return cmp.Compare(i, int64(f))
+}
+
 // compare orders two numbers, two strings or two durations.
 func compare(l, r any) (int, *errs.Error) {
 	li, lInt := l.(int64)
@@ -844,6 +862,12 @@ func compare(l, r any) (int, *errs.Error) {
 	}
 	if lf, ok := toFloat(l); ok {
 		if rf, ok := toFloat(r); ok {
+			switch {
+			case lInt:
+				return cmpIntFloat(li, rf), nil
+			case rInt:
+				return -cmpIntFloat(ri, lf), nil
+			}
 			return cmp.Compare(lf, rf), nil
 		}
 	}
@@ -883,9 +907,12 @@ func deepEq(a, b any, depth int, proven map[[2]any]bool) bool {
 			return x == y
 		}
 		y, ok := b.(float64)
-		return ok && float64(x) == y
+		return ok && cmpIntFloat(x, y) == 0
 	case float64:
-		y, ok := toFloat(b)
+		if y, ok := b.(int64); ok {
+			return cmpIntFloat(y, x) == 0
+		}
+		y, ok := b.(float64)
 		return ok && x == y
 	case []any:
 		y, ok := b.([]any)

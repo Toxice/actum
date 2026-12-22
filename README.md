@@ -143,6 +143,7 @@ Not supported: streaming, push notifications, cancelling, and follow-up messages
 - A symbolic link or Windows junction inside an allowed folder is followed, even to a target outside it. Do not allow a folder that someone else can fill.
 - A path built at run time cannot reach `.env`, the data folder (`.actum` or `ACTUM_DATA_DIR`) or the program's `.act` files, unless `allow` names that exact file or the code writes the path out.
 - `RUN` arguments are not path-checked, and allowing a program allows whatever it can do.
+- If a child of a `RUN` program still holds its output 2 seconds after the program ends, `RUN` returns what was printed by then and leaves the child running.
 - A program you `RUN` that prints a secret hands it to the next step. Results, logs and errors show it as `***`, also after repeated JSON encoding (up to five times) and in quoted form. A program or action that changes it first (base64, hex, splitting it) gets it through.
 - On Windows a `.bat` or `.cmd` program (`npm` and `npx` are two) is run by `cmd.exe`, so an argument holding any of `" % & | < > ^ ! ( )`, a line break or NUL is refused with `run_failed`. Call the real `.exe` instead, for example `node` with the script's path, or pass the text with `stdin`.
 - Text put into a URL with `{...}` is not escaped. Use `.query()` for free text.

@@ -3,6 +3,7 @@ package host
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"runtime"
@@ -77,7 +78,8 @@ func (r *Real) Run(ctx context.Context, q RunRequest) (*RunResult, error) {
 		return nil, tooLarge("the output of " + q.Cmd)
 	}
 	res := &RunResult{Out: out.buf.Bytes(), Err: errb.buf.Bytes()}
-	if err == nil {
+	// ErrWaitDelay: the program ended well, and only a child of its own still held the output
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		return res, nil
 	}
 	if ee, ok := err.(*exec.ExitError); ok {
