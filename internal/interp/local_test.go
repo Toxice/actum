@@ -24,6 +24,15 @@ func TestLocalHelper(t *testing.T) {
 		in, _ := io.ReadAll(os.Stdin)
 		fmt.Printf("%s|%s|%s\xff", filepath.Base(wd), in, os.Getenv("TOK"))
 		os.Exit(0)
+	case "env": // which of these names the child can see
+		out := "set:"
+		for _, n := range []string{"STRIPE_KEY", "FORM_TOKEN", "ACTUM_TOKEN", "ANTHROPIC_API_KEY", "TOK", "Mixed_Case_Key", "PLAIN_VAR"} {
+			if os.Getenv(n) != "" {
+				out += " " + n
+			}
+		}
+		fmt.Print(out)
+		os.Exit(0)
 	case "fail":
 		fmt.Fprintf(os.Stderr, "%s token=%s THE END", strings.Repeat("x", 5000), os.Getenv("TOK"))
 		os.Exit(3)

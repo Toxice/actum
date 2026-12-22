@@ -19,7 +19,10 @@ import (
 
 // MCPServer says how to reach one declared server. Token is the revealed `auth` secret of an http server.
 // The Host interface only gets a server name, so the interpreter puts this in the call's context.
-type MCPServer struct{ Kind, Target, Token string }
+type MCPServer struct {
+	Kind, Target, Token string
+	Hide                []string // environment variables a stdio server does not get
+}
 
 type mcpServerKey struct{}
 
@@ -57,7 +60,7 @@ func (r *Real) MCP(ctx context.Context, server, tool string, args any) (any, err
 		var je *jsonrpc.Error
 		switch {
 		case errors.As(err, &je):
-			return nil, errs.New("mcp_error", server+"."+tool+" failed: "+trim([]byte(je.Message), 2048), "check the tool name and arguments with: actum types --mcp "+server)
+			return nil, errs.New("mcp_error", server+"."+tool+" failed: "+je.Message, "check the tool name and arguments with: actum types --mcp "+server)
 		case ctx.Err() != nil:
 			return nil, ctx.Err()
 		}
@@ -66,7 +69,7 @@ func (r *Real) MCP(ctx context.Context, server, tool string, args any) (any, err
 	}
 	text := resultText(res)
 	if res.IsError {
-		return nil, errs.New("mcp_error", server+"."+tool+" reported an error: "+trim([]byte(text), 2048), "check the arguments with: actum types --mcp "+server)
+		return nil, errs.New("mcp_error", server+"."+tool+" reported an error: "+text, "check the arguments with: actum types --mcp "+server)
 	}
 	if res.StructuredContent != nil {
 		b, err := json.Marshal(res.StructuredContent)
@@ -90,7 +93,7 @@ func resultText(res *mcp.CallToolResult) string {
 }
 
 func transport(server string, err error) *errs.Error {
-	e := errs.New("mcp_transport", "cannot talk to mcp server "+server+": "+trim([]byte(err.Error()), 2048), "check that the server starts (stdio) or is reachable (http), then try again")
+	e := errs.New("mcp_transport", "cannot talk to mcp server "+server+": "+err.Error(), "check that the server starts (stdio) or is reachable (http), then try again")
 	e.Retryable = true
 	return e
 }
@@ -170,6 +173,7 @@ func dial(ctx context.Context, name string, s MCPServer) (*mcp.ClientSession, er
 			return nil, transport(name, errors.New("the command is empty"))
 		}
 		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Env = ChildEnv(s.Hide)
 		cmd.Stderr = os.Stderr // the server's own log lines go to stderr, never to our stdout
 		t = &mcp.CommandTransport{Command: cmd, TerminateDuration: 2 * time.Second}
 	case "http":

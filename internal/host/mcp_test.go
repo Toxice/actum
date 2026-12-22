@@ -50,6 +50,12 @@ func TestMCPHelper(t *testing.T) {
 	s.AddTool(&mcp.Tool{Name: "plain_text", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "just words"}}}, nil
 	})
+	s.AddTool(&mcp.Tool{Name: "getenv", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "[" + os.Getenv("STRIPE_KEY") + "|" + os.Getenv("PLAIN_VAR") + "]"}}}, nil
+	})
+	s.AddTool(&mcp.Tool{Name: "long", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: strings.Repeat("x", 5000) + "THE END"}}}, nil
+	})
 	s.Run(context.Background(), &mcp.StdioTransport{})
 }
 
@@ -176,7 +182,7 @@ func TestMCPTransportError(t *testing.T) {
 
 func TestListTools(t *testing.T) {
 	ts, err := ListTools(helperServer(t), "h", MCPServer{Kind: "stdio", Target: `"` + os.Args[0] + `" -test.run=^TestMCPHelper$`})
-	if err != nil || len(ts) != 4 {
+	if err != nil || len(ts) != 6 {
 		t.Fatalf("tools = %+v, %v", ts, err)
 	}
 	var echo *ToolInfo
@@ -200,5 +206,28 @@ func TestSplitCommand(t *testing.T) {
 		if got := strings.Join(splitCommand(in), "|"); got != want {
 			t.Errorf("%q -> %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestMCPStdioChildGetsNoHiddenVariables(t *testing.T) {
+	t.Setenv("STRIPE_KEY", "made-up")
+	t.Setenv("PLAIN_VAR", "kept")
+	r := NewReal(t.TempDir(), nil).(*Real)
+	defer r.Close()
+	srv, _ := helperServer(t).Value(mcpServerKey{}).(MCPServer)
+	srv.Hide = []string{"STRIPE_KEY"}
+	got, err := r.MCP(WithMCPServer(context.Background(), srv), "h", "getenv", nil)
+	if err != nil || got != "[|kept]" {
+		t.Errorf("got %v, %v", got, err)
+	}
+}
+
+// The runtime scrubs an error before it cuts it, so the host must not cut first.
+func TestMCPErrorIsNotCutByTheHost(t *testing.T) {
+	r := NewReal(t.TempDir(), nil).(*Real)
+	defer r.Close()
+	_, err := r.MCP(helperServer(t), "h", "long", nil)
+	if err == nil || !strings.Contains(err.Error(), "THE END") {
+		t.Errorf("err = %.80v", err)
 	}
 }

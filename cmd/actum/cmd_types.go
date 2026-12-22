@@ -49,7 +49,7 @@ func cmdTypes(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if *mcpName != "" {
-		return typesMCP(*mcpName, p.MCPs, p.Dir, *asJSON, stdout, stderr)
+		return typesMCP(*mcpName, p.MCPs, p.Dir, p.SecretEnv(), *asJSON, stdout, stderr)
 	}
 	if *asJSON {
 		b, _ := json.Marshal(mcpserve.ToolSchemas(p))
@@ -95,7 +95,7 @@ func typesA2A(url string, asJSON bool, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func typesMCP(name string, decls map[string]*ast.MCP, dir string, asJSON bool, stdout, stderr io.Writer) int {
+func typesMCP(name string, decls map[string]*ast.MCP, dir string, hide []string, asJSON bool, stdout, stderr io.Writer) int {
 	d, ok := decls[name]
 	if !ok {
 		names := make([]string, 0, len(decls))
@@ -106,7 +106,7 @@ func typesMCP(name string, decls map[string]*ast.MCP, dir string, asJSON bool, s
 		printErrs(stderr, []*errs.Error{errs.New("unknown_name", "no mcp server named "+name+" is declared", "declare it with: mcp \""+name+`" { stdio = "command" } or { http = "https://..." }; declared: `+strings.Join(names, ", "))}, nil, asJSON)
 		return 1
 	}
-	srv := host.MCPServer{Kind: d.Kind, Target: d.Target}
+	srv := host.MCPServer{Kind: d.Kind, Target: d.Target, Hide: hide}
 	var secrets []string
 	if d.Auth != "" {
 		dotenv, err := host.LoadDotEnv(filepath.Join(dir, ".env"))
@@ -132,17 +132,19 @@ func typesMCP(name string, decls map[string]*ast.MCP, dir string, asJSON bool, s
 		if !isErr {
 			e = errs.New("mcp_error", err.Error(), "check that the server runs and that its address and auth are right")
 		}
-		printErrs(stderr, []*errs.Error{e}, scrubber(secrets), asJSON)
+		c := *e
+		c.Message = short(scrubber(secrets)(c.Message)) // the server's own words: scrubbed whole, then cut
+		printErrs(stderr, []*errs.Error{&c}, scrubber(secrets), asJSON)
 		return 1
 	}
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
 	if asJSON {
 		list := []map[string]any{}
 		for _, t := range tools {
-			list = append(list, map[string]any{"name": t.Name, "description": scrubber(secrets)(t.Description), "inputSchema": t.InputSchema})
+			list = append(list, map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.InputSchema})
 		}
 		b, _ := json.Marshal(list)
-		fmt.Fprintln(stdout, string(b))
+		fmt.Fprintln(stdout, scrubber(secrets)(string(b))) // the whole text: a name or a schema may echo it too
 		return 0
 	}
 	for _, t := range tools {

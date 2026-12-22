@@ -70,6 +70,9 @@ func (r *Real) LLM(ctx context.Context, q LLMRequest) (string, error) {
 	if len(raw) > MaxBody {
 		return "", tooLarge("the LLM reply")
 	}
+	if len(raw) > MaxBody {
+		return "", tooLarge("the LLM reply")
+	}
 	var out struct {
 		StopReason string `json:"stop_reason"`
 		Content    []struct {
@@ -82,7 +85,7 @@ func (r *Real) LLM(ctx context.Context, q LLMRequest) (string, error) {
 	if resp.StatusCode/100 != 2 {
 		msg := out.Error.Message
 		if jerr != nil || msg == "" {
-			msg = trim(raw, 300)
+			msg = strings.ToValidUTF8(string(raw), "?") // the runtime scrubs it, then cuts it
 		}
 		e := errs.New("llm_error", fmt.Sprintf("the LLM answered %d: %s", resp.StatusCode, msg), llmFix(resp.StatusCode))
 		e.Status = resp.StatusCode
@@ -90,7 +93,7 @@ func (r *Real) LLM(ctx context.Context, q LLMRequest) (string, error) {
 		return "", e
 	}
 	if jerr != nil {
-		return "", errs.New("llm_error", "the LLM reply is not JSON: "+trim(raw, 300), "try again; if it keeps happening check ACTUM_ANTHROPIC_URL")
+		return "", errs.New("llm_error", "the LLM reply is not JSON: "+strings.ToValidUTF8(string(raw), "?"), "try again; if it keeps happening check ACTUM_ANTHROPIC_URL")
 	}
 	if out.StopReason == "max_tokens" {
 		return "", errs.New("llm_error", "the reply was cut off at max_tokens", "raise it with .max_tokens(n), or ask for a shorter answer")
@@ -120,12 +123,4 @@ func llmFix(status int) string {
 		return "check the model name in .model(name) or ACTUM_MODEL"
 	}
 	return "read the message above and fix the request"
-}
-
-func trim(b []byte, n int) string {
-	s := strings.ToValidUTF8(string(b), "?")
-	if r := []rune(s); len(r) > n {
-		s = string(r[:n]) + "...[trimmed]"
-	}
-	return s
 }

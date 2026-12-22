@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
 	"strings"
 
 	"github.com/toxice/actum/internal/check"
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/interp"
 	"github.com/toxice/actum/internal/program"
 )
 
@@ -90,19 +90,17 @@ func usageErr(stderr io.Writer, msg string) int {
 	return 2
 }
 
-// scrubber hides secret values, longest first so "abcdef" is not left as "***def". The run path uses the
-// runtime scrubber instead; this one serves commands that have no runtime.
+// scrubber hides secret values for the commands that have no runtime, as the runtime does.
 func scrubber(secrets []string) func(string) string {
-	ss := append([]string(nil), secrets...)
-	sort.Slice(ss, func(i, j int) bool { return len(ss[i]) > len(ss[j]) })
-	return func(s string) string {
-		for _, v := range ss {
-			if v != "" {
-				s = strings.ReplaceAll(s, v, "***")
-			}
-		}
+	return func(s string) string { return interp.Hide(s, secrets) }
+}
+
+// short cuts an already scrubbed message.
+func short(s string) string {
+	if len(s) <= 2048 {
 		return s
 	}
+	return strings.ToValidUTF8(s[:2048], "") + "...[trimmed]"
 }
 
 // asErr turns an error from a helper into an error record.

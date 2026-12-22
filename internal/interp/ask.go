@@ -55,12 +55,7 @@ func askStep(f *frame, s *ast.Step) (any, *errs.Error) {
 		return e
 	})
 	if err != nil {
-		if err.Code == "a2a_error" {
-			c := *err
-			c.Message = f.short(c.Message, snippetMax) // the agent's own words, which may be long
-			return nil, &c
-		}
-		return nil, err
+		return nil, f.shortened(err) // the agent's own words, which may be long
 	}
 	return out, nil
 }

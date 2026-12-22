@@ -97,7 +97,7 @@ func runStep(f *frame, s *ast.Step) (any, *errs.Error) {
 		}
 		return nil, f.denied("run "+cmd, "run", name)
 	}
-	req := host.RunRequest{Cmd: cmd, Cwd: f.perms.Base}
+	req := host.RunRequest{Cmd: cmd, Cwd: f.perms.Base, Hide: f.rt.Prog.SecretEnv()}
 	if byPath { // run the file that was checked, not one of the same relative name under cwd
 		req.Cmd = f.perms.Abs(cmd)
 	}

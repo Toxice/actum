@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/value"
@@ -162,9 +163,9 @@ func describe(v any) string {
 	case nil:
 		return "null"
 	case string:
-		r := []rune(x)
-		if len(r) > 40 {
-			x = string(r[:40]) + "..."
+		// a long string is not quoted at all: a cut could split a secret, which then no scrubber matches
+		if n := utf8.RuneCountInString(x); n > 40 {
+			return fmt.Sprintf("str of %d characters", n)
 		}
 		return "str " + strconv.Quote(x)
 	case int64:

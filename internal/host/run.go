@@ -5,6 +5,9 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"runtime"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/toxice/actum/internal/errs"
@@ -32,17 +35,30 @@ func (c *capBuf) Write(p []byte) (int, error) {
 	return len(p), nil // keep draining so the process is never blocked on a full pipe
 }
 
+// ChildEnv is the environment a child process gets: this process's, without the variables named in hide. A
+// secret reaches a child only when the program hands it over (design 5.6). Windows ignores case in names.
+func ChildEnv(hide []string) []string {
+	var out []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.ContainsFunc(hide, func(h string) bool {
+			return name == h || runtime.GOOS == "windows" && strings.EqualFold(name, h)
+		}) {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
 // Run starts the program directly (no shell). A non-zero exit is not an error here: it is in RunResult.
 func (r *Real) Run(ctx context.Context, q RunRequest) (*RunResult, error) {
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, q.Cmd, q.Args...)
 	cmd.Dir = q.Cwd
-	if len(q.Env) > 0 {
-		cmd.Env = os.Environ()
-		for k, v := range q.Env {
-			cmd.Env = append(cmd.Env, k+"="+v)
-		}
+	cmd.Env = ChildEnv(q.Hide)
+	for k, v := range q.Env {
+		cmd.Env = append(cmd.Env, k+"="+v)
 	}
 	if q.Stdin != nil {
 		cmd.Stdin = bytes.NewReader(q.Stdin)

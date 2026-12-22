@@ -20,7 +20,6 @@ import (
 
 const (
 	maxBody   = 10 << 20 // as for HTTP
-	maxQuoted = 64 << 10 // of an agent's text in an error; the runtime scrubs it, then cuts it shorter
 	firstPoll = 500 * time.Millisecond
 	maxPoll   = 5 * time.Second
 )
@@ -215,7 +214,7 @@ func (s *session) odd() *errs.Error {
 }
 
 func quote(s string) string {
-	return strings.ToValidUTF8(s[:min(len(s), maxQuoted)], "?")
+	return strings.ToValidUTF8(s, "?") // whole: the runtime scrubs it, then cuts it
 }
 
 // parts are what a finished task answers: its artifacts, else its closing message.

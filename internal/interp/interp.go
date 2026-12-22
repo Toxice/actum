@@ -296,22 +296,27 @@ func spellings(v string, out map[string]bool) {
 	}
 }
 
-// scrubText hides every spelling of every secret value in s, longest first so "abcdef" is not left as "***def".
+// scrubText hides every spelling of every secret value in s.
 func (rt *Runtime) scrubText(s string) string {
 	if rt.NoScrub {
 		return s
 	}
+	values := slices.Collect(maps.Values(rt.Secrets))
+	rt.scrubMu.Lock()
+	values = append(values, rt.extra...)
+	rt.scrubMu.Unlock()
+	return Hide(s, values)
+}
+
+// Hide replaces every spelling of every value in s with ***, longest first so "abcdef" is not left as
+// "***def". The runtime and the commands without one both use it.
+func Hide(s string, values []string) string {
 	forms := map[string]bool{}
-	for _, v := range rt.Secrets {
+	for _, v := range values {
 		if v != "" {
 			spellings(v, forms)
 		}
 	}
-	rt.scrubMu.Lock()
-	for _, v := range rt.extra {
-		spellings(v, forms)
-	}
-	rt.scrubMu.Unlock()
 	for _, f := range slices.SortedFunc(maps.Keys(forms), func(a, b string) int {
 		if len(a) != len(b) {
 			return len(b) - len(a)

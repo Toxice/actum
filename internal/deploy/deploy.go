@@ -12,17 +12,14 @@ import (
 	"strings"
 
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/host"
 	"github.com/toxice/actum/internal/program"
 )
 
 // Package variables so tests can replace the PATH lookup and the command, and never run a real railway.
 var lookPath = exec.LookPath
 
-var runCmd = func(dir string, stdout, stderr io.Writer, name string, args ...string) error {
-	c := exec.Command(name, args...)
-	c.Dir, c.Stdout, c.Stderr = dir, stdout, stderr
-	return c.Run()
-}
+var runCmd = func(c *exec.Cmd) error { return c.Run() }
 
 // entryPat is the set of characters allowed in the entry name, because the CMD line runs it inside sh -c.
 // The first character may not be "-", or sh would read the name as a flag.
@@ -163,14 +160,17 @@ func Instructions(p *program.Program) string {
 
 // Up runs `railway up` in dir with its output streamed. It refuses first when .env would be uploaded.
 // It reports found=false, and runs nothing, when railway is not on PATH.
-func Up(dir string, stdout, stderr io.Writer) (bool, error) {
+// hide names the variables railway does not get: the program's secrets (program.SecretEnv).
+func Up(dir string, stdout, stderr io.Writer, hide ...string) (bool, error) {
 	if err := checkEnvIgnored(dir); err != nil {
 		return false, err
 	}
 	if _, err := lookPath("railway"); err != nil {
 		return false, nil
 	}
-	if err := runCmd(dir, stdout, stderr, "railway", "up"); err != nil {
+	c := exec.Command("railway", "up")
+	c.Dir, c.Stdout, c.Stderr, c.Env = dir, stdout, stderr, host.ChildEnv(hide)
+	if err := runCmd(c); err != nil {
 		return true, errs.New("railway_failed", "railway up failed: "+err.Error(),
 			"read the output above, fix the cause, then run: railway up")
 	}

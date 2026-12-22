@@ -80,7 +80,7 @@ func llmStep(f *frame, s *ast.Step) (any, *errs.Error) {
 			raw = out
 			return e
 		}); err != nil {
-			return nil, err
+			return nil, f.shortened(err)
 		}
 		if !shaped {
 			return raw, nil
