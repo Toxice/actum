@@ -4,12 +4,12 @@ Actum is a small programming language that AI agents write and run. Its jobs are
 
 ## Status (2026-12-22, end of day)
 
-**Actum v2 is built (all 23 tasks) and reviewed twice. Branch `v2-build` is on GitHub since 2026-12-22, without a pull request (the user asked for none). `main` is still v1. The last CI run on the branch was RED (3 tests); all 3 are fixed locally and not pushed yet, see below.**
+**Actum v2 is built (all 23 tasks), reviewed twice and merged into `main` (`e2390df`, fast-forward, 2026-12-22, on the user's word, no pull request). CI run 51176911420 on that commit is green on Linux (with `-race`) and Windows.**
 
-- Pushed: up to `8c321ff`. Local only, not pushed: the `actum.exe` icon (`ad4ad64`, from a side chat; the user asked for a commit only), the three CI fixes and this handoff.
+- This handoff update is a local commit on `main`, not pushed. The branch `v2-build` still exists, locally and on GitHub.
 - Version 0.2.0. The whole CLI runs v2: check, test, run, types, serve (stdio and HTTP), Code Mode, schedules, webhooks, hooks, gRPC, A2A 1.0 and 0.3, deploy. v1's code is gone from the branch.
 
-### The 3 failures of CI run 51168976327: fixed locally, waiting for a push
+### The 3 failures of CI run 51168976327: fixed, green in CI
 
 Each was reproduced before its fix. No existing test was loosened. A fresh Opus reviewer found no bugs in the diff.
 
@@ -17,7 +17,7 @@ Each was reproduced before its fix. No existing test was loosened. A fresh Opus 
 2. **`TestLimits` (Linux with `-race`, 81 s, limit 30 s).** Not only the race detector: every nested action call copied the list of all its callers, so deep recursion used memory quadratically (about 1.4 GB for `range(2).map(t())`, now 0.1 to 0.5 GB). `call` in `internal/interp/chain.go` now records each action name once. The 30 s limit is unchanged; `TestDeepRecursionMemory` guards the fix.
 3. **`TestGRPCStatusAndLimits` (Windows).** A real bug: grpc can notice a passed deadline just before Go's timer ends our context, and the program then got a retryable `grpc_error` instead of `timeout` (about 300 of 9,600 calls in a stress test, 0 of 28,800 after the fix). `grpcError` in `internal/host/grpc.go` now waits for the due timer. `TestGRPCDeadlineBeforeTimer` guards it.
 
-Checked: the full suite on Windows; the full suite with `-race` on Linux (WSL, 4 cores), where `TestLimits` took 5.6 s; `scripts/build.sh` for all three targets, in a copy, so `dist/` here still holds v1. **Only a CI run can show that `TestLimits` fits in 30 s on GitHub's slower machine.**
+Checked: the full suite on Windows; the full suite with `-race` on Linux (WSL, 4 cores), where `TestLimits` took 5.6 s; `scripts/build.sh` for all three targets, in a copy, so `dist/` here still holds v1. In CI, the whole `internal/interp` package now takes 69 s with `-race` (128 s before).
 
 `-race` in WSL: Ubuntu has gcc but no Go. Cross-build the Go tools from the Windows Go sources (`GOOS=linux go build cmd/go cmd/compile cmd/link cmd/asm cmd/cgo cmd/vet ...`) and run with `-p 1`, `GOMAXPROCS=4` and `GOMEMLIMIT=1500MiB`. Without these limits WSL ran out of memory and crashed.
 
@@ -39,7 +39,7 @@ Checked: the full suite on Windows; the full suite with `-race` on Linux (WSL, 4
 
 ### Good to know
 
-- **v1 on `main` very likely has a Windows command injection** in `run` with `.bat`/`.cmd` programs such as npm (same code as v2 had; not tried there). Merging v2 closes it.
+- **v1 very likely has a Windows command injection** in `run` with `.bat`/`.cmd` programs such as npm (same code as v2 had; not tried there). The v2 merge closed it on `main`; old v1 binaries, such as those in `dist/`, still have it.
 - Decisions made while building, and small things left open: `docs/v2-rulings.md`.
 - Local, gitignored help in `.superpowers/`: `sdd/2026-12-22-actum-v2/progress.md` (the full ledger); `checks/a2a/run.sh` (A2A test: needs `python -m venv v` there and `pip install "a2a-sdk[http-server]" uvicorn`, then `bash run.sh <actum.exe>`); `checks/attacks/` (the reviewers' attacks as programs); `checks/reviews/` (Antigravity's reports).
 - `dist/` still holds v1 binaries: run `bash scripts/build.sh` before a deploy.
@@ -142,7 +142,7 @@ All enforced by the code and covered by tests:
 
 ## What is left (pick with the user)
 
-0. **v2 (current focus):** push the three CI fixes when the user agrees, check that CI is green, then the merge decision.
+0. **After the v2 merge:** rebuild `dist/` (`bash scripts/build.sh`), which still holds v1 binaries; delete the branch `v2-build` if the user agrees.
 1. **v1.1 cleanup:** triage the postponed small findings in `docs/v1-rulings.md` (section "Deferred minor findings") and isolate `ANTHROPIC_API_KEY` in `internal/interp/llm_mcp_test.go` (3 tests fail locally when `ANTHROPIC_API_KEY` is set in the process environment).
 2. **In-Claude-Code check** (the user runs it): `claude mcp add actum-notes -- <abs>/dist/actum.exe serve <abs>/examples/notes.act`. A stdio stand-in already passed.
 3. **Skill:** `skills/actum/SKILL.md` is not installed anywhere. It was tested by 2 agents but not compared against agents without it.
@@ -157,4 +157,4 @@ All enforced by the code and covered by tests:
 
 Prompt:
 
-"Continue Actum v2 on branch `v2-build` in `C:\Users\Mor\Documents\vscode projects\actum`. Read HANDOFF.md first. The 3 CI failures are fixed in local commits. If they are not pushed yet, ask me, then push and read the CI run (`gh run list --branch v2-build --limit 1`). If a test is red, reproduce it before you change code and never weaken a test. When CI is green, ask me before you merge into `main`. No pull request unless I ask."
+"Continue Actum in `C:\Users\Mor\Documents\vscode projects\actum`, on `main`. Read HANDOFF.md first. v2 is merged and CI is green. Show me the list under 'What is left' in plain words with your recommendation, and wait for my choice. Sonnet or Haiku write code, Opus reviews. Ask me before any push. No pull request unless I ask."
