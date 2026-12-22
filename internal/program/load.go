@@ -105,6 +105,7 @@ func (l *loader) display(abs string) string {
 const (
 	maxUsed     = 200
 	maxUsedSize = 1 << 20
+	maxFields   = 2000 // of one type written out in full
 )
 
 func isAct(p string) bool { return strings.EqualFold(filepath.Ext(p), ".act") }
@@ -269,11 +270,17 @@ func (l *loader) declare(f *ast.File, entry bool, decls *[]ast.TypeDecl) {
 // resolveTypes resolves every type declaration, in any order, by retrying until nothing more resolves.
 // A type that uses its own name (a recursive type) never resolves and is reported as an unknown name.
 func (l *loader) resolveTypes(pending []ast.TypeDecl) {
+	sizes := map[types.Type]int{}
 	for progress := true; progress && len(pending) > 0; {
 		progress = false
 		var rest []ast.TypeDecl
 		for _, d := range pending {
 			if t, err := types.FromAST(d.Type, l.p.Types); err == nil {
+				if types.Size(t, sizes) > maxFields {
+					l.add(errs.At(d.Pos, "validation_error", "type "+d.Name+" expands to more than 2000 fields",
+						"a type counts once each time it is used; make it smaller, or use list<T> or any for the repeated part"))
+					t = types.Any // so what uses the name is still checked
+				}
 				l.p.Types[d.Name] = t
 				progress = true
 			} else {

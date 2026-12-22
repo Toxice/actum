@@ -394,7 +394,7 @@ func (f *frame) bind(a *ast.Action, args *value.Object) (*value.Object, *errs.Er
 		v, given := args.Get(p.Name)
 		if !given {
 			if p.Default == nil {
-				if _, optional := p.Type.(*ast.OptionalType); optional {
+				if f.rt.Prog.IsOptional(p) {
 					continue // left out stays left out, so a body built from input does not send null
 				}
 				return nil, errs.New("validation_error", fmt.Sprintf("%s %s: missing argument %q", a.Kind, a.Name, p.Name), "pass "+p.Name+": value")

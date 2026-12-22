@@ -160,7 +160,7 @@ func (c *checker) unknownRef(r *ast.Ref, sc *scope) {
 	var fix string
 	switch a := c.p.Actions[r.Name]; {
 	case a != nil:
-		fix = "call it with its arguments: " + example(a)
+		fix = "call it with its arguments: " + c.example(a)
 	case c.p.APIs[r.Name] != nil:
 		fix = "an api name is only the first argument of GET, POST and the other HTTP steps, as in GET(" + r.Name + `, "/path")`
 	default:
@@ -182,10 +182,10 @@ func (c *checker) unknownRef(r *ast.Ref, sc *scope) {
 }
 
 // example shows how to call a, with its required arguments.
-func example(a *ast.Action) string {
+func (c *checker) example(a *ast.Action) string {
 	var args []string
 	for _, f := range a.Input {
-		if required(f) {
+		if c.required(f) {
 			args = append(args, f.Name+": value")
 		}
 	}
@@ -296,12 +296,14 @@ var inner = []string{"map", "filter", "find", "any", "all", "sort_by"}
 // conditions are the steps whose argument must be a bool, besides when's odd arguments.
 var conditions = []string{"filter", "find", "any", "all"}
 
+var httpVerbs = []string{"GET", "HEAD", "OPTIONS", "DELETE", "POST", "PUT", "PATCH"}
+
 // builtin checks a built-in step and gives the type of its result.
 func (c *checker) builtin(s *ast.Step, spec steps.Spec, e env, isHead bool) types.Type {
 	pos := positional(s)
 	min, max := spec.Min, spec.Max
 	args := s.Args
-	if slices.Contains([]string{"GET", "HEAD", "OPTIONS", "DELETE", "POST", "PUT", "PATCH"}, s.Name) {
+	if slices.Contains(httpVerbs, s.Name) {
 		max-- // the url form has no api name
 		if len(pos) > 0 {
 			if r, ok := pos[0].(*ast.Ref); ok && len(r.Path) == 0 {
@@ -366,6 +368,20 @@ func (c *checker) builtin(s *ast.Step, spec steps.Spec, e env, isHead bool) type
 			}
 			got = append(got, t)
 		}
+	}
+	i := 0
+	for _, a := range args {
+		if a.Name == "" && i < len(got) {
+			c.argument(s.Name, i, a.Value, got[i])
+			i++
+		} else if a.Name == "fix" && s.Name == "FAIL" && !c.lenient {
+			if x, ok := bare(a.Value).(*ast.Lit); ok {
+				c.add(x.P(), "type_error", "FAIL needs text for fix", `write fix: "..."`)
+			}
+		}
+	}
+	if len(args) != len(s.Args) && len(args) > 0 && slices.Contains(httpVerbs, s.Name) {
+		c.apiPath(args[0].Value)
 	}
 	arg := func(i int) types.Type {
 		if i < len(got) {
@@ -455,6 +471,15 @@ func (c *checker) builtin(s *ast.Step, spec steps.Spec, e env, isHead bool) type
 	case "join", "text", "trim", "lower", "upper", "replace", "RUN", "READ", "WRITE", "NOW", "UUID":
 		return types.Str
 	case "FAIL":
+		for i := 0; i < len(pos) && i < 2; i++ {
+			if str, ok := pos[i].(*ast.Str); ok {
+				if code, whole := literal(str); i == 0 && whole && !errs.Snake.MatchString(code) && !c.lenient {
+					c.add(str.Pos, "type_error", "the error code of FAIL must be snake_case, got "+strconv.Quote(code), `write FAIL("not_found", "message")`)
+				}
+			} else if i < len(got) && !fits(got[i], []string{"str"}) && !c.lenient {
+				c.add(pos[i].P(), "type_error", "FAIL needs text, got "+got[i].String(), `write FAIL("code", "message")`)
+			}
+		}
 		return types.Never
 	}
 	return types.Any // what comes from outside, or depends on a path
@@ -539,7 +564,7 @@ func (c *checker) call(s *ast.Step, a *ast.Action, e env) types.Type {
 	if a.Kind == "hook" {
 		params = hookInput
 	}
-	write := "write " + example(a)
+	write := "write " + c.example(a)
 	bad := func(pos errs.Pos, msg, fix string) {
 		if !c.anyArgs {
 			c.add(pos, "type_error", msg, fix)
@@ -562,7 +587,7 @@ func (c *checker) call(s *ast.Step, a *ast.Action, e env) types.Type {
 	}
 	if len(positional(s)) == 0 { // else the missing names are those positional arguments
 		for _, f := range a.Input {
-			if required(f) && !byName[f.Name] {
+			if c.required(f) && !byName[f.Name] {
 				bad(s.Pos, a.Name+": missing argument "+f.Name, write)
 			}
 		}
@@ -695,7 +720,10 @@ func (c *checker) option(o *ast.Step, spec steps.Spec, e env) types.Type {
 		}
 	case "header":
 		if len(pos) == 2 {
-			c.expr(pos[0], e)
+			if t := c.expr(pos[0], e); !fits(t, []string{"str"}) && !c.lenient {
+				c.add(pos[0].P(), "type_error", "header needs the name as a str, got "+t.String(), `write header("X-Name", value)`)
+			}
+			c.headerValue(pos[1])
 			c.sink(pos[1], e)
 			return types.Any
 		}
@@ -703,12 +731,15 @@ func (c *checker) option(o *ast.Step, spec steps.Spec, e env) types.Type {
 		if len(pos) == 1 {
 			if r, ok := pos[0].(*ast.Record); ok {
 				for _, v := range r.Values {
+					c.headerValue(v)
 					c.sink(v, e)
 				}
 				return types.Any
 			}
 		}
 	}
-	c.args(o, e)
+	for i, a := range o.Args {
+		c.argument(o.Name, i, a.Value, c.expr(a.Value, e))
+	}
 	return types.Any
 }

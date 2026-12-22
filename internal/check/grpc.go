@@ -1,14 +1,17 @@
 package check
 
 import (
+	"net"
 	"slices"
 	"strconv"
+	"strings"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/grpcschema"
+	"github.com/toxice/actum/internal/perms"
 	"github.com/toxice/actum/internal/types"
 )
 
@@ -44,6 +47,7 @@ func (c *checker) grpc(s *ast.Step, pos []ast.Expr, got []types.Type, e env) typ
 				c.add(str.Pos, err.Code, err.Message, err.Fix)
 				return types.Any
 			}
+			c.plaintext(str.Pos, t)
 		}
 	}
 	if !ok {
@@ -73,6 +77,21 @@ func (c *checker) grpc(s *ast.Step, pos []ast.Expr, got []types.Type, e env) typ
 		return &types.List{Elem: out}
 	}
 	return out
+}
+
+// plaintext refuses grpc:// to another machine unless the block's allow names that very host, as the run does.
+func (c *checker) plaintext(pos errs.Pos, t grpcschema.Target) {
+	if ip := net.ParseIP(t.Host); t.TLS || t.Host == "localhost" || ip != nil && ip.IsLoopback() || c.lenient || c.act == nil {
+		return
+	}
+	if slices.ContainsFunc(perms.FromAllows(c.act.Allows, "").Net, func(n string) bool { return strings.EqualFold(n, t.Host) }) {
+		return
+	}
+	fix := `use grpcs://, or if plain text is meant add: allow { net = ["` + t.Host + `"] }`
+	if c.act.Kind == "hook" { // a hook has no allow
+		fix = "use grpcs://"
+	}
+	c.add(pos, "permission_denied", "grpc:// sends everything in plain text, and "+t.Host+" is another machine", fix)
 }
 
 // bare is x without the chain around a literal.

@@ -148,6 +148,9 @@ func (c *checker) action(a *ast.Action) {
 	for _, in := range a.Input {
 		c.once(seen, in.Pos, in.Name)
 		c.typ(in.Type)
+		if in.Default != nil {
+			c.expect(in.Default, c.expr(in.Default, env{sc: newScope(nil), it: types.Any}), c.typeOf(in.Type), "the default of input "+in.Name)
+		}
 		if isAction && in.Desc == "" {
 			typ := "str"
 			if t, err := types.FromAST(in.Type, c.p.Types); err == nil {
@@ -260,7 +263,7 @@ func (c *checker) schedule(s *ast.Schedule) {
 			v := s.With.Values[i]
 			c.expect(v, c.expr(v, env{sc: newScope(nil), it: types.Any}), c.typeOf(in.Type), "the input "+in.Name+" of "+a.Name)
 		}
-		if required(in) && !given[in.Name] {
+		if c.required(in) && !given[in.Name] {
 			c.add(s.Pos, "validation_error", "schedule "+s.Name+" does not give the input "+in.Name+" of "+a.Name, "add "+in.Name+" to with = {...}")
 		}
 	}
@@ -278,15 +281,15 @@ func withKeys(s *ast.Schedule) []string {
 	return s.With.Keys
 }
 
-func required(f ast.Field) bool {
-	_, optional := f.Type.(*ast.OptionalType)
-	return f.Default == nil && !optional
+func (c *checker) required(f ast.Field) bool {
+	return f.Default == nil && !c.p.IsOptional(f)
 }
 
 // api checks the values of an api block: they exist before any action runs, so they cannot be computed.
 func (c *checker) api(a *ast.API) {
 	c.in, c.input = "config", nil
 	e := env{sc: newScope(nil), it: types.Any}
+	c.apiBase(a.Pos, a.Name, a.Base)
 	if a.Auth != nil {
 		const fix = "name a secret, as in auth = API_KEY, or auth = basic(USER, PASS) with secret names"
 		if r, ok := a.Auth.(*ast.Ref); ok && len(r.Path) == 0 {
