@@ -494,3 +494,26 @@ func TestGuardExample(t *testing.T) {
 		}
 	}
 }
+
+func TestTypesA2A(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/agent-card.json" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"name":"partner","description":"Reads\u001b[31m pages","version":"2.0","skills":[{"id":"sum","name":"Summarize","description":"Sums\nup","tags":["web"],"examples":["sum this"]}]}`)
+	}))
+	defer s.Close()
+	out, errOut, code := run(t, nil, "types", "--a2a", s.URL)
+	want := "partner 2.0  // Reads[31m pages\nsum: Sums up [web]\n"
+	if code != 0 || out != want {
+		t.Errorf("exit %d out %q err %q, want %q", code, out, errOut, want)
+	}
+	out, _, code = run(t, nil, "types", "--a2a", s.URL, "--json")
+	if code != 0 || !json.Valid([]byte(out)) || !strings.Contains(out, `"sum"`) {
+		t.Errorf("json: exit %d %q", code, out)
+	}
+	if _, errOut, code := run(t, nil, "types", "--a2a", s.URL+"0"); code != 1 || !strings.Contains(errOut, "a2a_error") {
+		t.Errorf("unreachable: exit %d %q", code, errOut)
+	}
+}

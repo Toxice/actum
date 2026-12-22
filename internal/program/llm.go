@@ -16,27 +16,11 @@ func (p *Program) LLMType(a *ast.Action, s *ast.Step) (types.Type, bool) {
 	if a.Body == ast.Expr(s) {
 		want = a.Output
 	}
-	ast.Walk(a.Body, func(x ast.Expr) {
-		c, ok := x.(*ast.Chain)
-		if !ok {
-			return
-		}
-		rest, found := c.Steps, c.Head == ast.Expr(s)
-		for i, step := range c.Steps {
-			if step == s {
-				rest, found = c.Steps[i+1:], true
-			}
-		}
-		if !found {
-			return
-		}
-		for len(rest) > 0 && (rest[0].Name == "as" || rest[0].Name == "tap") {
-			rest = rest[1:]
-		}
+	following(a, s, func(c *ast.Chain, rest []*ast.Step) {
 		switch {
 		case len(rest) > 0 && rest[0].Name == "check" && len(rest[0].Args) == 1:
 			want = rest[0].Args[0].Type
-		case len(rest) == 0 && a.Body == x:
+		case len(rest) == 0 && a.Body == ast.Expr(c):
 			want = a.Output
 		}
 	})
@@ -55,4 +39,36 @@ func (p *Program) LLMType(a *ast.Action, s *ast.Step) (types.Type, bool) {
 		return nil, false
 	}
 	return t, true
+}
+
+// Checked reports a .check(T) right after s, skipping .as and .tap: ASK then gives the agent's data, not its text.
+func (p *Program) Checked(a *ast.Action, s *ast.Step) bool {
+	found := false
+	if a != nil {
+		following(a, s, func(_ *ast.Chain, rest []*ast.Step) { found = len(rest) > 0 && rest[0].Name == "check" })
+	}
+	return found
+}
+
+// following calls f with each chain of a that holds s, and the steps after s but for .as and .tap.
+func following(a *ast.Action, s *ast.Step, f func(c *ast.Chain, rest []*ast.Step)) {
+	ast.Walk(a.Body, func(x ast.Expr) {
+		c, ok := x.(*ast.Chain)
+		if !ok {
+			return
+		}
+		rest, found := c.Steps, c.Head == ast.Expr(s)
+		for i, step := range c.Steps {
+			if step == s {
+				rest, found = c.Steps[i+1:], true
+			}
+		}
+		if !found {
+			return
+		}
+		for len(rest) > 0 && (rest[0].Name == "as" || rest[0].Name == "tap") {
+			rest = rest[1:]
+		}
+		f(c, rest)
+	})
 }

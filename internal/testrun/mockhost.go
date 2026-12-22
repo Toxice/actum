@@ -182,6 +182,32 @@ func (h *MockHost) MCP(_ context.Context, server, tool string, _ any) (any, erro
 	return value.Unmarshal(b)
 }
 
+// Ask answers a mocked agent, named by its host: a text is its text, any other value its data part.
+func (h *MockHost) Ask(_ context.Context, q host.AskRequest) (any, error) {
+	u, err := url.Parse(q.URL)
+	if err != nil {
+		return nil, errs.New("validation_error", "cannot read the agent's URL", "write the full URL")
+	}
+	m, ok := h.find("ASK", u.Host)
+	if !ok {
+		return nil, notMocked("ASK "+u.Host, "ASK "+strconv.Quote(u.Host)+` = "..."`)
+	}
+	if m.fail != nil {
+		return nil, m.fail
+	}
+	if s, isStr := m.val.(string); isStr && !q.Raw {
+		return s, nil
+	}
+	b, merr := value.Marshal(m.val) // a fresh copy per call
+	if merr != nil {
+		return nil, errs.New("type_error", "cannot use this mock value: "+merr.Error(), "mock plain data only")
+	}
+	if !q.Raw && !q.WantData {
+		return string(b), nil
+	}
+	return value.Unmarshal(b)
+}
+
 // fileKey makes two spellings of one path equal.
 func (h *MockHost) fileKey(p string) string {
 	p = filepath.FromSlash(strings.ReplaceAll(p, `\`, "/"))

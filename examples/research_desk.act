@@ -1,0 +1,31 @@
+server "research_desk" { description = "Asks a partner research agent for page summaries" }
+
+secret PARTNER_KEY
+
+action "summarize_url" {
+  description = "Ask the partner research agent to summarize a web page."
+  input { url: str "Page to summarize, starting with https://" }
+  output { summary: str "A three-sentence summary" }
+  do {
+    input.url
+      .when(not _.starts_with("https://"), FAIL("bad_url", "Only https pages can be summarized", fix: "pass a URL that starts with https://"))
+      .then(ASK("https://research.partner.example", "Summarize {input.url} in three sentences.").auth(PARTNER_KEY).timeout(2m))
+      .then({summary: _})
+  }
+}
+
+test "summarize_url returns the agent's text" {
+  mock secret PARTNER_KEY = "t"
+  mock ASK "research.partner.example" = "The page explains the new tariff rules."
+  expect summarize_url(url: "https://news.example/a").get("summary") == "The page explains the new tariff rules."
+}
+
+test "a refused task is reported" {
+  mock secret PARTNER_KEY = "t"
+  mock ASK "research.partner.example" fails "a2a_error"
+  expect summarize_url(url: "https://news.example/a") fails "a2a_error"
+}
+
+test "plain http is refused before any call" {
+  expect summarize_url(url: "http://news.example/a") fails "bad_url"
+}
