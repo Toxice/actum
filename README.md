@@ -56,7 +56,7 @@ That file is an MCP server with one tool. The tool:
 | Tests without network | `test` blocks with `mock`. |
 | Errors an agent can fix | Every error has a `code`, a `message`, a `fix` and a place. |
 
-`actum guide` prints the language for an agent in under 1,500 words. How well a small model writes v2 from that guide has not been measured yet; [evals/results.md](evals/results.md) records the v1 runs.
+`actum guide` prints the language for an agent in under 1,500 words. Given only that guide, a small model (Haiku) wrote 4 of 5 programs that passed `check` on the first try, and the fifth on the second: see [evals/results.md](evals/results.md).
 
 **When to use something else:** Actum is for tools around agents, not apps, UIs or heavy computation. It has no package manager, formatter or language server, and it serves MCP tools only (no resources or prompts). It calls other languages by running their command line (`RUN`).
 

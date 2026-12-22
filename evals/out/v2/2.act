@@ -1,0 +1,50 @@
+server "docconv" {
+  description = "Convert Markdown files in ./docs to HTML and count their words"
+}
+
+action "md_to_html" {
+  description = "Convert a Markdown file in ./docs to HTML with pandoc."
+  input { path: str "Markdown file path inside ./docs, e.g. notes.md" }
+  output = {html: str, length: int}
+  do {
+    input.path
+      .when(_.matches("\\.\\."), FAIL("bad_path", "The path may not contain two dots", fix: "Use a path inside ./docs"))
+      .then(RUN("pandoc", ["docs/{input.path}", "-t", "html"]).catch(FAIL("pandoc_missing", "pandoc failed. Install pandoc (https://pandoc.org/installing.html) and check that the file exists.", fix: "Install pandoc, then retry")))
+      .as(out)
+      .then({html: out, length: out.len()})
+  }
+}
+
+action "word_count" {
+  description = "Count the words in a file in ./docs."
+  input { path: str "File path inside ./docs, e.g. notes.md" }
+  output = {words: int}
+  allow { read = ["docs/*"] }
+  do {
+    input.path
+      .when(_.matches("\\.\\."), FAIL("bad_path", "The path may not contain two dots", fix: "Use a path inside ./docs"))
+      .then(READ("docs/{input.path}"))
+      .as(body)
+      .then(body.trim().split().filter(_ != "").len())
+      .then({words: _})
+  }
+}
+
+test "md_to_html returns the html and its length" {
+  mock RUN "pandoc" = "<h1>Hi</h1>"
+  expect md_to_html(path: "a.md") == {html: "<h1>Hi</h1>", length: 11}
+}
+
+test "md_to_html asks for pandoc when it fails" {
+  mock RUN "pandoc" fails "pandoc_error"
+  expect md_to_html(path: "a.md") fails "pandoc_missing"
+}
+
+test "md_to_html rejects paths with two dots" {
+  expect md_to_html(path: "../secret.md") fails "bad_path"
+}
+
+test "word_count counts the words" {
+  mock READ "docs/a.md" = "one two  three\nfour"
+  expect word_count(path: "a.md") == {words: 4}
+}

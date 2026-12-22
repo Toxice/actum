@@ -1,0 +1,117 @@
+server "price_watch" {
+  description = "Track one shop product price every 30 minutes"
+}
+
+setting WATCH_SKU
+
+api "shop" { base = "https://shop.example.net/api", timeout = 15s }
+
+type Entry = {price: float, seen_at: str}
+
+action "check_price" {
+  description = "Read the watched product price and store it with a timestamp."
+  output = Entry
+  do {
+    GET(shop, "/products/{WATCH_SKU}").retry(2)
+      .get("price").as(price)
+      .then(NOW()).as(seen_at)
+      .then({price: price, seen_at: seen_at}).as(entry)
+      .then(KV("price_log", []).append(entry).reverse().take(48).reverse().SAVE("price_log"))
+      .then(entry)
+  }
+}
+
+schedule "price_check_30m" { every = 30m, action = check_price }
+
+action "price_history" {
+  description = "Most recent stored prices, newest first."
+  input { limit: int = 10 "How many entries to return" }
+  output = list<Entry>
+  do {
+    KV("price_log", []).reverse().take(input.limit)
+  }
+}
+
+action "lowest_price" {
+  description = "Lowest stored price, or null when nothing is stored yet."
+  output = float?
+  do {
+    KV("price_log", [])
+      .when(_.len() == 0, null, else: _.map(_.price).min())
+  }
+}
+
+test "a check stores the price with its time" {
+  mock setting WATCH_SKU = "abc"
+  mock NOW = "2026-12-22T10:00:00Z"
+  mock GET "shop.example.net/api/products/*" = {price: 10}
+  call check_price()
+  expect price_history(limit: 10).len() == 1
+  expect price_history(limit: 10).first().get("seen_at") == "2026-12-22T10:00:00Z"
+}
+
+test "lowest price is null until a check runs" {
+  mock setting WATCH_SKU = "abc"
+  mock NOW = "2026-12-22T10:00:00Z"
+  mock GET "shop.example.net/api/products/*" = {price: 10}
+  expect lowest_price() == null
+  call check_price()
+  expect lowest_price() == 10
+}
+
+test "history is capped at 48 and defaults to 10 entries" {
+  mock setting WATCH_SKU = "abc"
+  mock NOW = "2026-12-22T10:00:00Z"
+  mock GET "shop.example.net/api/products/*" = {price: 10}
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  call check_price()
+  expect price_history().len() == 10
+  expect price_history(limit: 100).len() == 48
+}
