@@ -14,7 +14,7 @@ import (
 	"github.com/toxice/actum/internal/program"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 const usage = `usage: actum <command> [args]
   check file.act [--json]

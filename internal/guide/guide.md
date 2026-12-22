@@ -1,130 +1,204 @@
 # Actum guide
 
-Actum builds MCP tools for agents in `.act` files. Run `actum check f.act` after every edit and apply each error's `fix`. `actum guide --full` is the whole reference.
+Actum builds MCP tools for agents in `.act` files. After every edit run `actum check f.act`, apply each error's `fix`, then `actum test f.act`. `actum guide --full` is the whole reference.
 
 ## A file
 
-A file is a list of `{ }` blocks: `server`, `secret`, `setting`, `type`, `api`, `mcp`, `action`, `script`, `hook`, `schedule`, `webhook`, `test`, `use`. There are no variables, loops, `return`, lambdas or functions of your own.
+A file is a list of blocks: `server secret setting type api mcp action script hook schedule webhook test use`. There are no variables, loops, `if`, `return`, lambdas or functions of your own.
 
 ```actum
-server "todo" { description = "A small to-do list" }
-secret API_KEY                 // from the environment, then .env
-setting REGION = "eu"          // non-secret; no default = required at start
-type Task = {id: str, title: str, done: bool, due: str?}
-api "gh" { base = "https://api.github.com", auth = API_KEY, timeout = 15s }
+server "books" { description = "Find books and keep a reading list" }
 
-action "add_task" {
-  description = "Add a task and return it."
+secret CATALOG_KEY
+
+api "catalog" { base = "https://catalog.example.com/v1", auth = CATALOG_KEY, timeout = 15s }
+
+type Book = {id: str, title: str, year: int?}
+
+action "search_books" {
+  description = "Search the catalog, newest first."
   input {
-    title:    str                     "What needs doing"
-    priority: "low" | "high" = "low"  "Task priority"
+    text:  str     "Words to search for"
+    limit: int = 5 "How many results"
   }
-  output = Task
+  output = list<Book>
   do {
-    input.title.trim()
-      .when(_ == "", FAIL("empty_title", "A task needs a title", fix: "pass a title"))
-      .then({id: UUID(), title: _, done: false}).as(task)
-      .tap(KV("tasks", []).append(task).SAVE("tasks"))
+    GET(catalog, "/search").query({q: input.text}).retry(2)
+      .get("items").or([])
+      .sort_by(_.year).reverse().take(input.limit)
   }
 }
 
-test "an empty title is refused" {
-  expect add_task(title: "   ") fails "empty_title"
+action "save_book" {
+  description = "Add a book to the reading list."
+  input { id: str "Book id from search_books" }
+  output { count: int "Books on the list" }
+  do {
+    input.id
+      .when(_ == "", FAIL("no_id", "The id is empty", fix: "use an id from search_books"))
+      .then(GET(catalog, "/books/{input.id}")).as(book)
+      .then(KV("list", []).append(book).SAVE("list"))
+      .then({count: _.len()})
+  }
+}
+
+test "newest first" {
+  mock secret CATALOG_KEY = "t"
+  mock GET "catalog.example.com/v1/search" = {items: [{id: "a", title: "Old", year: 1990}, {id: "b", title: "New", year: 2020}]}
+  expect search_books(text: "go").map(_.title) == ["New", "Old"]
+}
+
+test "saved books are counted" {
+  mock secret CATALOG_KEY = "t"
+  mock GET "catalog.example.com/v1/books/*" = {id: "a", title: "Old"}
+  expect save_book(id: "a") == {count: 1}
+  expect save_book(id: "") fails "no_id"
 }
 ```
 
-- An action needs `description`, an `output`, and a description on every input. Optional: `timeout = 20s`, `allow { net = ["*.x.com"] }`.
-- `script "name"` is a reusable chain that is not a tool (the helper you would otherwise write as a function).
+- An action needs `description`, `output` (`output = Type` or `output { name: type "desc" }`), one `do` block, and a description on every input. A default makes an input optional. Optional: `timeout = 20s` (default 60s, or the step timeouts added up if longer), `allow { }`.
+- `script "name" { do { } }` is a reusable chain that is not a tool.
 - Names: actions and scripts `snake_case`, types `PascalCase`, secrets and settings `UPPER_CASE`.
-- `use "./other.act"` imports types, actions, scripts, secrets, settings, api and mcp.
-- Calls always name their arguments: `add_task(title: "x")`.
+- Calls to actions and scripts name every argument: `save_book(id: "a")`.
+- `use "./other.act"` imports another file's declarations (not its tests).
 
 ## Chains
 
-The body of an action is one chain: `head.step().step()`. The value flowing along it is `_`, and the last value is the output. `_` starts as `input`.
+A `do` body is one chain, `head.step().step()`. The value flowing along is `_` (at the start, `input`); the last value is the output.
 
-- `input.x` is the tool input. To reach an earlier value later, name it: `.as(task)`, then `task.id`.
-- A dot with `(...)` is the next step. A dot without is a field path, only on `_`, `input`, a name or a setting. After a step write `.get("a.b")`.
-- Arguments to a step are always explicit: `.then(read_file(path: _))`.
-- Inside a step's argument, `_` is the current value. Inside `map`, `filter`, `find`, `any`, `all`, `sort_by` it is the item.
-- Values never change: each step makes a new one.
+- A chain starts with a step, a name, a literal or `( )`. Operators (`+ - * / % == != < <= > >= and or not`) go inside `( )` or step arguments: `then(_ + 1)`.
+- A dot with `(...)` is the next step. A dot without is a field path, only on `_`, `input` or a name. After a step use `.get("a.b")`.
+- Name a value to reach it later: `.as(book)`, then `book.title`.
+- Step arguments are explicit: `.then(save_book(id: _))`. Inside them `_` is the current value; inside `map filter find any all sort_by` it is the item.
+- `when(cond, X, cond2, Y, else: Z)` is the only branch. Without `else`, `_` passes on.
+- `map(X)` runs items in parallel when X does something outside (`limit(n)`, default 8).
 
-Branching: `when(cond, X, cond2, Y, else: Z)`. Without `else`, `_` passes on. Conditions are `bool`; there is no truthiness. Merge two `when`s into one.
+## Steps
 
-Lists: `map(X)` runs in parallel when X does something outside (`.limit(n)`, default 8). `filter(cond)`, `find(cond)`.
+UPPERCASE steps do things; only they are mocked or need permission:
 
-## Effect steps (UPPERCASE: the only steps that reach outside)
-
+```text
+GET HEAD OPTIONS DELETE (url)    POST PUT PATCH (url, body)    url may be: api_name, "/path"
+TOOL("server/tool", args)        RUN(program, [args])          LLM(prompt)
+ASK(agent_url, message)          GRPC(url, body) (not built yet)
+READ(path)  WRITE(path, text)    KV(key, default)  SAVE(key)
+NOW()  UUID()  LOG(msg)          FAIL(code, message, fix: "...")
+DENY(reason) CONFIRM(reason) REWRITE({...}) NOTE(text)         hooks only
 ```
-GET HEAD OPTIONS DELETE (url)      POST PUT PATCH (url, body)     url may be: api_name, "/path"
-GRPC("grpcs://host:port/pkg.Service/Method", body)    ASK(agent_url, message)
-TOOL("server/tool", args)          RUN(program, [args])           LLM(prompt)
-READ(path)    WRITE(path, text)    KV(key, default)    SAVE(key)
-NOW()   UUID()   LOG(msg)   FAIL(code, message, fix: "...")
-DENY(reason)  CONFIRM(reason)  REWRITE({...})  NOTE(text)          (hooks only)
-```
 
-Options change the step before them:
+Options change the step just before them:
 
-```
+```text
 retry(n)  retry(n, safe)  timeout(d)  auth(SECRET)  auth(basic(U, P))  header(name, value)
 query({...})  raw()  catch("code", X)  catch(X)  limit(n)  system(s)  model(m)  max_tokens(n)
-cwd(dir)  stdin(x)  env({...})  proto("./x.proto")
+cwd(dir)  stdin(text)  env({...})  proto(file) (GRPC only)
 ```
 
-- HTTP: a record or list body goes as JSON, text as text; JSON answers are parsed; non-2xx raises `http_error`. `raw()` gives `{status, headers, body}`.
-- Plain `retry` only for `GET`, `HEAD`, `OPTIONS`, `LLM`. `retry(n, safe)` also repeats writes, sending one `Idempotency-Key`; use it only when repeating is harmless.
-- `catch` runs after retries. Inside it `_` is `{code, message, fix, where, retryable}`.
-- `KV(k)` then `SAVE(k)` is atomic. Fetch first, then `KV(...)...SAVE(...)`.
+Pure steps:
 
-## Pure steps (lowercase)
-
-```
-then(X)  tap(X)  as(name)  when(...)  check(T)
+```text
+then(X) tap(X) as(name) when(...) check(T)
 map filter find any all sort_by reverse first last last(n) take(n) len sum min max unique append(x) join(sep) range(n)
-get("items.0.name")  pick("a", "b")  omit("a")  merge({...})  keys()  values()
-or(default)  json()  text()  trim lower upper split(sep?) contains(s) starts_with(s) ends_with(s) matches(regex) replace(a, b)
+get("a.0.b") pick("a","b") omit("a") merge({...}) keys() values()
+or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s) ends_with(s) matches(regex) replace(a, b)
 ```
 
-- `null`: `[].first()` is `null`; a missing field is `null`; `task.id` when `task` is null raises `null_access` (use `.get("id")`); replace null with `.or(x)`, not `or`.
-- `+ - * / %`, `== != < <= > >=`, `and or not`. `+` joins text or lists, never text and a number: write `"n={n}"`.
-- Strings: `"hi {input.name}"`, `"""multi-line"""`. Inside `{}` only a name with no-argument steps: `{items.len()}`. Write `\{` for a literal brace.
+- HTTP sends a record or list as JSON, parses JSON answers, and raises `http_error` on non-2xx. `raw()` returns `{status, headers, body}` and does not raise.
+- Plain `retry(n)` is only for `GET HEAD OPTIONS LLM`. Anything that writes needs `retry(n, safe)`, only if repeating is harmless.
+- `catch` runs after retries. It follows HTTP, `TOOL RUN LLM ASK READ WRITE`, an action call, `then` or `map`. Inside it `_` is `{code, message, fix, where, retryable}`.
+- `KV(k)...SAVE(k)` in one action is atomic. Fetch first, then `KV`.
+- `TOOL` returns text unless the server sends structured content; use `.json()`. `LLM` needs `ANTHROPIC_API_KEY` and returns text, or a validated value when `check(T)` follows it, or it is the action's last step and `output` is not `str`.
 
-## Types
+## Values
 
-`str int float bool null any`, `list<T>`, `map<T>`, `{a: str, b: int?}`, `"a" | "b"`, `T?`. `.check(T)` validates. The output type also drops fields it does not declare.
+- `[].first()` and a missing field are `null`. `task.id` when `task` is null raises `null_access`; `task.get("id")` does not. `.or(x)` replaces null.
+- Conditions are `bool`.
+- `"hi {input.name}"`: braces hold only a name and no-argument steps (`{items.len()}`). `"""` spans lines. `+` joins text or lists, never text and a number.
+- Types: `str int float bool null any list<T> map<T> {a: str, b: int?} "a" | "b" T?`. The output type drops undeclared fields.
 
 ## Secrets and permissions
 
-A secret may appear only in `auth()`, `basic()`, `header()`'s value, `env({...})` and the `auth` of an `api` or `mcp` block. Anywhere else is `secret_leak`.
+`secret X` comes from the environment or `.env`. It may appear only in `auth()`, `basic()`, a `header()` value, `env({...})` and the `auth` of `api`/`mcp`; elsewhere it is `secret_leak`.
 
-Permissions come from the code: a literal host, program, path or server. Only a target built at run time needs `allow { net = [...], run = [...], read = [...], write = [...], mcp = [...] }`.
+Permissions come from literal hosts, programs, paths and servers in the code. A target built at run time needs `allow { net = ["*.x.com"], run = ["git"], read = [...], write = [...], mcp = [...] }` on the action, or it is `permission_denied`. `READ`/`WRITE` paths are relative to the file's folder. `RUN` arguments are not path-checked.
 
-## Tests
+## Server, triggers, settings
 
 ```actum
-test "preview" {
-  mock secret API_KEY = "t"
-  mock GET "api.github.com/repos/*" = {full_name: "me/app"}
-  mock UUID = ["a", "b"]
-  mock NOW = "2026-01-01T09:00:00Z"
-  call add_task(title: "x")
-  expect add_task(title: "y").get("title") == "y"
+server "ops" {
+  description = "Nightly site check"
+  codemode    = true // adds run_script: one chain over this server's actions
+}
+secret HOOK_TOKEN
+setting SITE = "example.com" // no default = required at start
+mcp "files" { stdio = "npx -y some-mcp-server" } // or http = "https://.../mcp"
+
+action "check_site" {
+  description = "Judge the home page."
+  output = {ok: bool, reason: str}
+  allow { net = ["example.com"] }
+  do { GET("https://{SITE}/").text().as(page).LLM("Is this page healthy? {page}") }
+}
+
+action "nightly" {
+  description = "Write an alert file when the page is unhealthy."
+  output = any
+  do { check_site().when(not _.ok, TOOL("files/write_file", {path: "alert.txt", content: _.reason})) }
+}
+
+schedule "daily" { at = "07:00 UTC", action = nightly } // or every = 30m, cron = "0 7 * * 1"; with = {...}
+webhook "/check" { token = HOOK_TOKEN, action = check_site } // POST /hooks/check
+```
+
+Schedules and webhooks run actions (not scripts), only under `serve --http`. `a2a { action = name, version = "1.0.0" }` inside `server` also lets other agents call one action. A Code Mode script is not atomic across actions.
+
+## Hooks (guard Claude Code)
+
+```actum
+hook "guard" {
+  on    = before_tool // before_tool | after_tool | stop
+  match = "Bash"      // regex over the whole tool name; not for stop
+  do {
+    input.args.command.or("")
+      .when(_.matches("rm -rf|push --force"), DENY("Blocked: {_}"), _.matches("DROP TABLE"), CONFIRM("Deletes data: {_}"))
+  }
+}
+
+test "guard" {
+  expect guard(tool: "Bash", args: {command: "rm -rf /"}).get("decision") == "deny"
+  expect guard(tool: "Bash", args: {command: "ls"}) == null
 }
 ```
 
-Lines are `mock`, `call X` and `expect cond` or `expect X fails "code"`. Mocks: `GET "host/path*"` (and the other verbs), `GRPC`, `ASK`, `TOOL "server/tool"`, `RUN "prog"`, `LLM`, `READ`, `WRITE`, `KV "key"`, `NOW`, `UUID`, `secret X`, `setting X`; write `= value` or `fails "code"`. Anything outside that is not mocked fails `not_mocked`.
+`input` is `{tool, args, result, session, cwd}`. `after_tool` allows `DENY NOTE`, `stop` only `DENY`. A `before_tool` hook that fails blocks the call, unless `fail = open`. `actum hooks print f.act` prints the settings to paste.
 
-## Errors
+## Tests
 
-Every error is `{code, message, fix, where, retryable}`.
+Lines are `mock`, `call X`, `expect cond` and `expect X fails "code"`. Mock `GET "host/path*"` (each verb), `TOOL "server/tool"`, `RUN "prog"`, `ASK "host"`, `LLM`, `READ "path"`, `WRITE "path"`, `KV "key"`, `NOW`, `UUID` (a list gives one per call), `secret X`, `setting X`, with `= value` or `fails "code"` (`WRITE` may have neither). Other outside calls fail `not_mocked`. The store starts empty in each test.
+
+## Common mistakes
+
+- `.first().title` → `.first().get("title")`.
+- `do { "n=" + input.n }` → `do { "n={input.n}" }`.
+- `when(..).when(..)` → one `when` with several pairs.
+- `POST(..).retry(2)` → `.retry(2, safe)`; action calls too.
+- `add("x")` → `add(title: "x")`.
+- `"token {KEY}"` → `.auth(KEY)` (Bearer) or `.header("X-Key", KEY)`; a secret cannot be part of a string.
+- Literal `{` in text or regex → `\{`; double each regex backslash: `"^\\d\{4}$"`.
+- `when(_.name, ..)` → `when(_.name != null, ..)`.
+- Two `header()` or two `catch()` on one step: refused. Use `headers` in `api`, or wrap in `then(..)` and catch again.
+- `map(GET(_)).retry(2)` → `map(GET(_).retry(2))`.
+- Free text inside a URL → `.query({q: input.q})`.
+- Outer value inside `map`: `.as(x)` first; `_` there is the item.
+- `a ?? b` or `a or "x"` → `a.or("x")`. No single quotes, no `;`.
+- `"{input.n + 1}"` → `.then(input.n + 1).as(m)`, then `"{m}"`.
+- A null field before a text step: `input.x.or("")`.
 
 ## CLI
 
-```
+```text
 actum check f.act [--json]
-actum run f.act name [key=value ...] [--args '{json}']
 actum test f.act [--json]
+actum run f.act name [key=value ...] [--args '{json}']
 actum serve f.act [--http ADDR]
-actum guide [--full]
 ```
