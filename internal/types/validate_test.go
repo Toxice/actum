@@ -188,8 +188,6 @@ func TestAssignable(t *testing.T) {
 		{rec(Field{Name: "a", T: Int}, Field{Name: "b", T: Str}), &Map{Elem: Int}, false},
 		{rec(Field{Name: "a", T: Int}), &Map{Elem: Any}, true},
 		{&Map{Elem: Int}, rec(Field{Name: "a", T: Int}), false},
-		{&Func{Params: []Type{Int}, Ret: Int}, &Func{Params: []Type{Int}, Ret: Float}, true},
-		{&Func{Params: []Type{Int}, Ret: Int}, &Func{Params: []Type{Int, Int}, Ret: Int}, false},
 	}
 	for _, c := range cases {
 		if got := Assignable(c.from, c.to); got != c.want {

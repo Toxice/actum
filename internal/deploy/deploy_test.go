@@ -8,8 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/v1/program"
+	"github.com/toxice/actum/internal/program"
 )
 
 const localBinDockerfile = "FROM alpine:3.21\n" +
@@ -116,6 +117,16 @@ func TestInstructionsListSecretsNotValues(t *testing.T) {
 	}
 	if strings.Index(out, "API_KEY") > strings.Index(out, "STRIPE_KEY") {
 		t.Fatalf("secret names must be sorted:\n%s", out)
+	}
+}
+
+// A setting with no default stops `serve` when it is unset, so it must be set on Railway too.
+func TestVariablesListRequiredSettings(t *testing.T) {
+	p := &program.Program{Secrets: map[string]bool{"API_KEY": true}, Settings: map[string]*ast.Setting{
+		"SKU": {Name: "SKU"}, "REGION": {Name: "REGION", HasDefault: true, Default: "eu"},
+	}}
+	if got := strings.Join(Variables(p), ","); got != "ACTUM_TOKEN,API_KEY,SKU" {
+		t.Fatalf("variables: %s", got)
 	}
 }
 

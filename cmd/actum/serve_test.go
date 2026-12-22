@@ -70,20 +70,25 @@ func TestTypesMCPJSONAgainstServe(t *testing.T) {
 
 func slash(p string) string { return strings.ReplaceAll(p, `\`, `/`) }
 
-const httpProg = `server hooks "Hooks"
+const httpProg = `server "hooks" { description = "Hooks" }
 
 secret HOOK_TOKEN
 
-action tick() -> int
-  "Tick."
-{ return 1 }
+action "tick" {
+  description = "Tick."
+  output = int
+  do { 1 }
+}
 
-action hi(who: str "Who") -> {msg: str}
-  "Say hi."
-{ return {msg: "hi " + who} }
+action "hi" {
+  description = "Say hi."
+  input { who: str "Who" }
+  output { msg: str }
+  do { {msg: "hi {input.who}"} }
+}
 
-every 1s do tick()
-webhook "/hi" do hi token HOOK_TOKEN
+schedule "tick" { every = 1s, action = tick }
+webhook "/hi" { token = HOOK_TOKEN, action = hi }
 `
 
 // TestStdioStopsOnMissingSetting: a server must not start half configured.

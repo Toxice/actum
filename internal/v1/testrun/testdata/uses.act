@@ -1,6 +1,0 @@
-server t "t"
-use "lib.act"
-
-test "own test" {
-  expect one() == 1
-}

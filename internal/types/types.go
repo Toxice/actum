@@ -108,12 +108,6 @@ func NewUnion(ts ...Type) Type {
 	return out
 }
 
-// Func is the type of a fn or lambda. It cannot be written in source.
-type Func struct {
-	Params []Type
-	Ret    Type
-}
-
 func (t *List) String() string { return "list<" + t.Elem.String() + ">" }
 func (t *Map) String() string  { return "map<" + t.Elem.String() + ">" }
 func (t *Optional) String() string {
@@ -139,13 +133,6 @@ func (t *Record) String() string {
 		}
 	}
 	return "{" + strings.Join(fs, ", ") + "}"
-}
-func (t *Func) String() string {
-	ps := make([]string, len(t.Params))
-	for i, p := range t.Params {
-		ps[i] = p.String()
-	}
-	return "fn(" + strings.Join(ps, ", ") + ") -> " + t.Ret.String()
 }
 
 // FromAST resolves a written type. named holds the user types declared so far (it may be nil).

@@ -1,4 +1,4 @@
-// Package serve runs an Actum program over HTTP: MCP at /mcp, webhooks, /healthz and the scheduler (spec 5.13 to 5.15).
+// Package serve runs an Actum program over HTTP: MCP at /mcp, webhooks, /healthz and the scheduler (design 5.6).
 package serve
 
 import (
@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/v1/interp"
-	"github.com/toxice/actum/internal/v1/mcpserve"
+	"github.com/toxice/actum/internal/interp"
+	"github.com/toxice/actum/internal/mcpserve"
 )
 
 const tokenEnv = "ACTUM_TOKEN"
@@ -48,6 +48,9 @@ func build(ctx context.Context, rt *interp.Runtime, addr, dataDir string) (http.
 	}
 	if token != "" {
 		rt.Secrets[tokenEnv] = token // so every response and log hides it
+	}
+	if e := rt.CheckSettings(); e != nil {
+		return nil, nil, e
 	}
 	for _, w := range rt.Prog.Webhooks {
 		if rt.Secrets[w.Token] == "" {

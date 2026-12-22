@@ -241,9 +241,7 @@ func (h *MockHost) WriteFile(p string, b []byte) error {
 	return nil
 }
 
-func (h *MockHost) ListDir(string) ([]string, error) { return nil, notMocked("READ", "READ") }
-func (h *MockHost) Exists(string) bool               { return false }
-func (h *MockHost) Store() host.Store                { return h.store }
+func (h *MockHost) Store() host.Store { return h.store }
 
 func (h *MockHost) Now() time.Time {
 	h.mu.Lock()
@@ -307,38 +305,4 @@ func (s *memStore) Set(k string, v any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.put(k, v)
-}
-
-func (s *memStore) Delete(k string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.m, k)
-	return nil
-}
-
-func (s *memStore) Keys(prefix string) ([]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []string
-	for k := range s.m {
-		if strings.HasPrefix(k, prefix) {
-			out = append(out, k)
-		}
-	}
-	slices.Sort(out)
-	return out, nil
-}
-
-func (s *memStore) Update(k string, f func(old any, ok bool) (any, error)) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	old, ok, err := s.get(k)
-	if err != nil {
-		return err
-	}
-	nv, err := f(old, ok)
-	if err != nil {
-		return err
-	}
-	return s.put(k, nv)
 }

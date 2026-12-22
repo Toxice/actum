@@ -1,5 +1,5 @@
 // Package value holds the runtime values of Actum. A value is one of: nil, bool, int64, float64, string,
-// []any, *Object, Secret, time.Duration, or a function value (added by the interpreter).
+// []any, *Object, Secret, or time.Duration.
 package value
 
 import (
@@ -13,13 +13,11 @@ import (
 )
 
 // Object is a record or map: string keys that keep their insertion order. It is safe for concurrent use
-// (par lambdas may share one); read it only through the methods, never through the fields.
+// (map items may share one); read it only through the methods, never through the fields.
 type Object struct {
-	mu     sync.RWMutex
-	Keys   []string
-	M      map[string]any
-	frozen bool   // read-only: part of a module constant
-	Kind   string // "" for a plain record; "run" for a run() result (it has .json()), "basic" for basic(user, pass)
+	mu   sync.RWMutex
+	Keys []string
+	M    map[string]any
 }
 
 func NewObject() *Object { return &Object{M: map[string]any{}} }
