@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -113,5 +114,21 @@ func TestDotEnvErrorHasFix(t *testing.T) {
 	var ee *errs.Error
 	if !errors.As(err, &ee) || ee.Fix == "" {
 		t.Errorf("err = %#v, want *errs.Error with a fix", err)
+	}
+}
+
+// A program that ends well but leaves a child holding its output has still returned that output.
+func TestRunChildHoldsTheOutput(t *testing.T) {
+	r := NewReal(t.TempDir(), nil)
+	defer time.Sleep(2 * time.Second) // the child outlives the call; let it end before the test binary is removed
+	for _, code := range []int{0, 3} {
+		res, err := r.Run(context.Background(), RunRequest{Cmd: os.Args[0], Args: []string{"-test.run=^TestHelperProcess$"},
+			Env: map[string]string{"ACTUM_HELPER": "orphan", "ACTUM_HELPER_CODE": strconv.Itoa(code)}})
+		if err != nil {
+			t.Fatalf("exit %d: %v", code, err)
+		}
+		if res.Code != code || string(res.Out) != "done\n" {
+			t.Errorf("exit %d: code %d, out %q", code, res.Code, res.Out)
+		}
 	}
 }
