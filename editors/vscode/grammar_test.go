@@ -33,6 +33,10 @@ type packageManifest struct {
 			Aliases       []string `json:"aliases"`
 			Extensions    []string `json:"extensions"`
 			Configuration string   `json:"configuration"`
+			Icon          struct {
+				Light string `json:"light"`
+				Dark  string `json:"dark"`
+			} `json:"icon"`
 		} `json:"languages"`
 		Grammars []struct {
 			Language  string `json:"language"`
@@ -154,6 +158,27 @@ func TestManifest(t *testing.T) {
 	}
 	if _, err := os.Stat(lang.Configuration); err != nil {
 		t.Errorf("language configuration %q missing: %v", lang.Configuration, err)
+	}
+	if lang.Icon.Light == "" || lang.Icon.Dark == "" {
+		t.Fatalf("language icon light and dark must be set, got %+v", lang.Icon)
+	}
+	for _, p := range []string{lang.Icon.Light, lang.Icon.Dark} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("language icon %q missing: %v", p, err)
+		}
+	}
+	wantIcon, err := os.ReadFile(filepath.Join("..", "..", "docs", "icon-small.svg"))
+	if err != nil {
+		t.Fatalf("read docs/icon-small.svg: %v", err)
+	}
+	for _, p := range []string{lang.Icon.Light, lang.Icon.Dark} {
+		gotIcon, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		if strings.ReplaceAll(string(gotIcon), "\r\n", "\n") != strings.ReplaceAll(string(wantIcon), "\r\n", "\n") {
+			t.Errorf("language icon %q differs from docs/icon-small.svg (after CRLF->LF)", p)
+		}
 	}
 
 	if len(m.Contributes.Grammars) != 1 {
