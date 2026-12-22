@@ -188,3 +188,31 @@ func TestKeyLocksForgetFreeKeys(t *testing.T) {
 		t.Errorf("free keys are kept: %v", l.m)
 	}
 }
+
+// After the PC sleeps the 5 s wait and the call's deadline are both overdue; the call timed out, whichever
+// timer wins. Both waits are tried: the queue inside this process and the entry of another one.
+func TestStoreLockExpiredCallIsTimeout(t *testing.T) {
+	limits(t, time.Minute, time.Nanosecond)
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	dir := t.TempDir()
+	writeLock(t, dir, "tasks", "other-process", time.Now())
+	var queue KeyLocks
+	keyWait = time.Second
+	unlock, err := queue.Lock(context.Background(), "tasks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	keyWait = time.Nanosecond
+	st := NewReal(dir, nil).Store()
+	for i := 0; i < 100; i++ {
+		for where, lock := range map[string]func(context.Context, string) (func(), error){"queue": queue.Lock, "file": st.Lock} {
+			_, err := lock(ctx, "tasks")
+			var e *errs.Error
+			if !errors.As(err, &e) || e.Code != "timeout" {
+				t.Fatalf("%s: %v", where, err)
+			}
+		}
+	}
+}

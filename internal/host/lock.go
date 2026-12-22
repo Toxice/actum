@@ -58,8 +58,20 @@ func (l *KeyLocks) Lock(ctx context.Context, key string) (func(), error) {
 		return nil, endedErr(ctx, key)
 	case <-t.C:
 		leave()
-		return nil, busyErr(key)
+		return nil, waitedOut(ctx, key)
 	}
+}
+
+// waitedOut is the error when the wait for a key ran out. After the PC sleeps the call's own deadline is overdue
+// too, maybe before its timer has fired, and then that is what happened.
+func waitedOut(ctx context.Context, key string) *errs.Error {
+	if d, ok := ctx.Deadline(); ok && !time.Now().Before(d) {
+		<-ctx.Done()
+	}
+	if ctx.Err() != nil {
+		return endedErr(ctx, key)
+	}
+	return busyErr(key)
 }
 
 func endedErr(ctx context.Context, key string) *errs.Error {
@@ -132,7 +144,7 @@ func (s *fileStore) Lock(ctx context.Context, key string) (func(), error) {
 		}
 		if time.Now().After(deadline) {
 			release()
-			return nil, busyErr(key)
+			return nil, waitedOut(ctx, key)
 		}
 		select {
 		case <-ctx.Done():
