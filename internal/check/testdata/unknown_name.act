@@ -1,0 +1,6 @@
+action "show" {
+  description = "Show a title."
+  input { title: str "T" }
+  output = str
+  do { titel }
+}

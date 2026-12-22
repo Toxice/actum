@@ -1,0 +1,5 @@
+action "save" {
+  description = "Save."
+  output = any
+  do { POST("https://x.com/a", {}).retry(3) }
+}
