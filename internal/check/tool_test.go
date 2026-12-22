@@ -16,7 +16,7 @@ func TestToolAndLLMChecks(t *testing.T) {
 		{`LLM("x").keys()`, "type_error"}, // without a schema the answer is text
 		{`LLM("x").check({a: str}).keys()`, ""},
 	} {
-		es := hard(checkSrc(t, top+`script "t" { input { x: str }, do { `+c.chain+` } }`))
+		es := hard(checkSrc(t, top+`script "t" { input { x: str }, allow { mcp = ["files"] }, do { `+c.chain+` } }`))
 		got := ""
 		if len(es) > 0 {
 			got = es[0].Code

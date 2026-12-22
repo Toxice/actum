@@ -23,53 +23,75 @@ var httpVerbs = []string{"GET", "HEAD", "OPTIONS", "DELETE", "POST", "PUT", "PAT
 // infer lists what a's own code needs (design 5.7). A target built at run time gives nothing: it needs allow.
 func (p *Program) infer(a *ast.Action) []grant {
 	var out []grant
-	add := func(kind, value string) {
-		if value != "" {
-			out = append(out, grant{kind: kind, value: value})
-		}
-	}
 	ast.Walk(a.Body, func(x ast.Expr) {
-		s, ok := x.(*ast.Step)
-		if !ok {
-			return
-		}
-		var first ast.Expr
-		if len(s.Args) > 0 {
-			first = s.Args[0].Value
-		}
-		switch s.Name {
-		case "GET", "HEAD", "OPTIONS", "DELETE", "POST", "PUT", "PATCH":
-			if r, ok := first.(*ast.Ref); ok && p.APIs[r.Name] != nil && len(r.Path) == 0 {
-				if u, err := url.Parse(p.APIs[r.Name].Base); err == nil {
-					add("net", strings.ToLower(u.Hostname()))
-				}
-				return
+		if s, ok := x.(*ast.Step); ok {
+			if g := p.grantOf(s); g.value != "" || g.kind == "store" || g.kind == "llm" {
+				out = append(out, g)
 			}
-			add("net", literalHost(first, "http", "https"))
-		case "ASK":
-			add("net", literalHost(first, "http", "https"))
-		case "GRPC":
-			add("net", literalHost(first, "grpc", "grpcs"))
-		case "RUN":
-			if t, whole := literalPrefix(first); whole {
-				add("run", t)
-			}
-		case "READ", "WRITE":
-			if v, file := literalPath(first); v != "" {
-				out = append(out, grant{kind: strings.ToLower(s.Name), value: v, file: file})
-			}
-		case "TOOL":
-			t, _ := literalPrefix(first)
-			if server, _, ok := strings.Cut(t, "/"); ok {
-				add("mcp", server)
-			}
-		case "KV", "SAVE":
-			out = append(out, grant{kind: "store"})
-		case "LLM":
-			out = append(out, grant{kind: "llm"})
 		}
 	})
 	return out
+}
+
+// grantOf is what one step needs. For a step with a target, value is empty when the code does not fix it.
+func (p *Program) grantOf(s *ast.Step) grant {
+	var first ast.Expr
+	if len(s.Args) > 0 {
+		first = s.Args[0].Value
+	}
+	switch s.Name {
+	case "GET", "HEAD", "OPTIONS", "DELETE", "POST", "PUT", "PATCH":
+		if api := p.apiRef(first); api != nil {
+			if u, err := url.Parse(api.Base); err == nil {
+				return grant{kind: "net", value: strings.ToLower(u.Hostname())}
+			}
+			return grant{}
+		}
+		return grant{kind: "net", value: literalHost(first, "http", "https")}
+	case "ASK":
+		return grant{kind: "net", value: literalHost(first, "http", "https")}
+	case "GRPC":
+		return grant{kind: "net", value: literalHost(first, "grpc", "grpcs")}
+	case "RUN":
+		if t, whole := literalPrefix(first); whole {
+			return grant{kind: "run", value: t}
+		}
+		return grant{kind: "run"}
+	case "READ", "WRITE":
+		v, file := literalPath(first)
+		return grant{kind: strings.ToLower(s.Name), value: v, file: file}
+	case "TOOL":
+		t, _ := literalPrefix(first)
+		if server, _, ok := strings.Cut(t, "/"); ok {
+			return grant{kind: "mcp", value: server}
+		}
+		return grant{kind: "mcp"}
+	case "KV", "SAVE":
+		return grant{kind: "store"}
+	case "LLM":
+		return grant{kind: "llm"}
+	}
+	return grant{}
+}
+
+func (p *Program) apiRef(x ast.Expr) *ast.API {
+	if r, ok := x.(*ast.Ref); ok && len(r.Path) == 0 {
+		return p.APIs[r.Name]
+	}
+	return nil
+}
+
+// Built gives the allow key a step needs when its target is built at run time, so that only allow, or another
+// step's literal, can permit it. Else "".
+func (p *Program) Built(s *ast.Step) string {
+	g := p.grantOf(s)
+	if g.value != "" || g.kind == "" || g.kind == "store" || g.kind == "llm" || len(s.Args) == 0 || p.apiRef(s.Args[0].Value) != nil {
+		return ""
+	}
+	if _, whole := literalPrefix(s.Args[0].Value); whole {
+		return ""
+	}
+	return g.kind
 }
 
 // literalPrefix is the text of a string before its first {...}; whole reports that the string has none.

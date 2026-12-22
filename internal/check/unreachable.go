@@ -1,0 +1,33 @@
+package check
+
+import (
+	"github.com/toxice/actum/internal/ast"
+)
+
+// allowExample is what stands in the allow line of each kind.
+var allowExample = map[string][2]string{
+	"net": {"api.example.com", "host it may call"}, "run": {"program", "program it may start"}, "mcp": {"server", "MCP server it may call"},
+	"read": {"./folder", "folder it may read"}, "write": {"./folder", "folder it may write"},
+}
+
+// unreachable reports a step whose target is built at run time in a block that has no permission of that kind:
+// no run of it can succeed.
+func (c *checker) unreachable(a *ast.Action) {
+	set := c.p.Permissions(a)
+	has := map[string]bool{
+		"net": len(set.Net) > 0, "run": len(set.Run) > 0, "mcp": len(set.MCP) > 0,
+		"read":  len(set.Read)+len(set.ReadFiles)+len(set.Write)+len(set.WriteFiles) > 0, // write also reads
+		"write": len(set.Write)+len(set.WriteFiles) > 0,
+	}
+	ast.Walk(a.Body, func(x ast.Expr) {
+		s, ok := x.(*ast.Step)
+		if !ok {
+			return
+		}
+		if kind := c.p.Built(s); kind != "" && !has[kind] {
+			e := allowExample[kind]
+			c.add(s.Pos, "permission_denied", a.Kind+" "+a.Name+" has no "+kind+" permission, and the target of "+s.Name+" is built at run time, so this step can never run",
+				"add: allow { "+kind+" = [\""+e[0]+"\"] } naming the "+e[1])
+		}
+	})
+}
