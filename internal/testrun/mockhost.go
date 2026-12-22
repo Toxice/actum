@@ -123,9 +123,6 @@ func (h *MockHost) HTTP(_ context.Context, r host.HTTPRequest) (*host.HTTPRespon
 	return &host.HTTPResponse{Status: 200, Body: b, ContentType: "application/json"}, nil
 }
 
-// The steps below are built in later tasks, which give them their mocks.
-func later(what string) error { return notMocked(what, what) }
-
 // Run answers a mocked program: text is its stdout, any other value is stdout as JSON. A mock names the
 // program the way allow does.
 func (h *MockHost) Run(_ context.Context, r host.RunRequest) (*host.RunResult, error) {
@@ -149,9 +146,40 @@ func (h *MockHost) Run(_ context.Context, r host.RunRequest) (*host.RunResult, e
 	return &host.RunResult{Out: []byte(out)}, nil
 }
 
-func (h *MockHost) LLM(context.Context, host.LLMRequest) (string, error) { return "", later("LLM") }
-func (h *MockHost) MCP(context.Context, string, string, any) (any, error) {
-	return nil, later("TOOL")
+// LLM answers with the mocked value: text as it is, anything else as JSON, which is what a shaped answer is.
+func (h *MockHost) LLM(_ context.Context, q host.LLMRequest) (string, error) {
+	m, ok := h.find("LLM", "")
+	if !ok {
+		return "", notMocked("LLM", "LLM = ...")
+	}
+	if m.fail != nil {
+		return "", m.fail
+	}
+	if s, isStr := m.val.(string); isStr && (q.Schema == nil || json.Valid([]byte(s))) {
+		return s, nil
+	}
+	b, err := value.Marshal(m.val)
+	if err != nil {
+		return "", errs.New("type_error", "cannot use this mock value: "+err.Error(), "mock plain data only")
+	}
+	return string(b), nil
+}
+
+// MCP answers a mocked tool: a text stands for the tool's text, any other value for its structured content.
+func (h *MockHost) MCP(_ context.Context, server, tool string, _ any) (any, error) {
+	name := server + "/" + tool
+	m, ok := h.find("TOOL", name)
+	if !ok {
+		return nil, notMocked("TOOL "+name, "TOOL "+strconv.Quote(name)+" = ...")
+	}
+	if m.fail != nil {
+		return nil, m.fail
+	}
+	b, err := value.Marshal(m.val) // a fresh copy per call
+	if err != nil {
+		return nil, errs.New("type_error", "cannot use this mock value: "+err.Error(), "mock plain data only")
+	}
+	return value.Unmarshal(b)
 }
 
 // fileKey makes two spellings of one path equal.
@@ -213,7 +241,7 @@ func (h *MockHost) WriteFile(p string, b []byte) error {
 	return nil
 }
 
-func (h *MockHost) ListDir(string) ([]string, error) { return nil, later("READ") }
+func (h *MockHost) ListDir(string) ([]string, error) { return nil, notMocked("READ", "READ") }
 func (h *MockHost) Exists(string) bool               { return false }
 func (h *MockHost) Store() host.Store                { return h.store }
 

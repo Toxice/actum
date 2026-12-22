@@ -158,7 +158,7 @@ func (c *checker) action(a *ast.Action) {
 		c.add(a.Pos, "bad_block", a.Kind+" "+a.Name+" has no do block", "add do { ... } with one chain of steps")
 		return
 	}
-	c.in, c.input = a.Kind, c.inputType(a)
+	c.act, c.in, c.input = a, a.Kind, c.inputType(a)
 	got := c.expr(a.Body, env{sc: newScope(nil), it: c.input})
 	c.locks(a)
 	if a.Output != nil {
@@ -277,6 +277,7 @@ func (c *checker) api(a *ast.API) {
 
 // test checks the lines of a test: mock values, and the chains of call and expect.
 func (c *checker) test(t *ast.Test) {
+	c.act = nil
 	c.in, c.input = "test", nil
 	defer func() { c.anyArgs, c.lenient = false, false }()
 	for _, l := range t.Lines {

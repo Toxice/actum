@@ -7,6 +7,7 @@ import (
 
 const typesHdr = `secret KEY
 setting SKU = "s"
+mcp "gh" { stdio = "x" }
 setting MAX = 3
 type Item = {name: str, price: float}
 type Task = {id: str}

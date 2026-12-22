@@ -1,0 +1,20 @@
+server "proxy" { description = "Front for another MCP server" }
+
+mcp "files" { stdio = "npx -y @modelcontextprotocol/server-filesystem ./data" }
+
+action "read_note" {
+  description = "Read a note through the filesystem MCP server."
+  input { path: str "File path inside the shared folder" }
+  output = str
+  do { TOOL("files/read_file", {path: input.path}).retry(2, safe) }
+}
+
+test "read_note returns the remote content" {
+  mock TOOL "files/read_file" = "hello"
+  expect read_note(path: "a.txt") == "hello"
+}
+
+test "read_note surfaces a remote error" {
+  mock TOOL "files/read_file" fails "mcp_error"
+  expect read_note(path: "missing.txt") fails "mcp_error"
+}

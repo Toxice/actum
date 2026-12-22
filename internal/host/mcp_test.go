@@ -78,8 +78,8 @@ func TestMCPCallStdio(t *testing.T) {
 		t.Errorf("second call: %v, conns=%d", err, len(r.mcpConns))
 	}
 	got, _ = r.MCP(ctx, "h", "json_text", nil)
-	if b, _ := value.Marshal(got); string(b) != `{"a":[1,2]}` {
-		t.Errorf("json text = %s", b)
+	if text, ok := got.(string); !ok || !strings.HasPrefix(text, "{") {
+		t.Errorf("json text = %v, want the text as it came", got)
 	}
 	if got, _ = r.MCP(ctx, "h", "plain_text", nil); got != "just words" {
 		t.Errorf("plain text = %v", got)

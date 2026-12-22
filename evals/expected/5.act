@@ -1,0 +1,37 @@
+server "repo_assistant" {
+  description = "Repo assistant over a workspace filesystem"
+  codemode    = true
+}
+
+mcp "files" { stdio = "npx -y @modelcontextprotocol/server-filesystem ./workspace" }
+
+action "list_files" {
+  description = "List the entries of a workspace directory."
+  input { dir: str "Directory inside the workspace" }
+  output = list<str>
+  do { TOOL("files/list_directory", {path: input.dir}).split("\n") }
+}
+
+action "read_file" {
+  description = "Read a text file from the workspace."
+  input { path: str "File path inside the workspace" }
+  output = str
+  do { TOOL("files/read_file", {path: input.path}) }
+}
+
+action "summarize_files" {
+  description = "Return each path with its line count. Reads at most 4 files at once."
+  input { paths: list<str> "Workspace file paths" }
+  output = list<{path: str, lines: int}>
+  do { input.paths.map({path: _, lines: read_file(path: _).split("\n").len()}).limit(4) }
+}
+
+test "list_files returns the directory entries" {
+  mock TOOL "files/list_directory" = "[FILE] a.md\n[FILE] b.md"
+  expect list_files(dir: "docs") == ["[FILE] a.md", "[FILE] b.md"]
+}
+
+test "summarize_files counts lines per file" {
+  mock TOOL "files/read_file" = "one\ntwo\nthree"
+  expect summarize_files(paths: ["a.md", "b.md"]).get("1") == {path: "b.md", lines: 3}
+}

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
 	"github.com/toxice/actum/internal/program"
@@ -22,10 +23,11 @@ type checker struct {
 	out  []*errs.Error
 	seen map[string]bool
 
-	in      string     // the block being checked: "action", "script", "hook", "test" or "config"
-	input   types.Type // the input record of that block; nil when it has none
-	lenient bool       // inside expect ... fails: wrong values are what is tested
-	anyArgs bool       // inside expect ... fails "validation_error": wrong arguments are what is tested
+	act     *ast.Action // the block with the body being checked; nil in a test
+	in      string      // the block being checked: "action", "script", "hook", "test" or "config"
+	input   types.Type  // the input record of that block; nil when it has none
+	lenient bool        // inside expect ... fails: wrong values are what is tested
+	anyArgs bool        // inside expect ... fails "validation_error": wrong arguments are what is tested
 }
 
 // Check returns every finding for p, sorted by file, line and column. Warnings have Warning set.

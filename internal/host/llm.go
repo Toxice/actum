@@ -93,7 +93,7 @@ func (r *Real) LLM(ctx context.Context, q LLMRequest) (string, error) {
 		return "", errs.New("llm_error", "the LLM reply is not JSON: "+trim(raw, 300), "try again; if it keeps happening check ACTUM_ANTHROPIC_URL")
 	}
 	if out.StopReason == "max_tokens" {
-		return "", errs.New("llm_error", "the reply was cut off at max_tokens", "raise max_tokens:, or ask for a shorter answer")
+		return "", errs.New("llm_error", "the reply was cut off at max_tokens", "raise it with .max_tokens(n), or ask for a shorter answer")
 	}
 	var text strings.Builder
 	for _, c := range out.Content {
@@ -105,7 +105,7 @@ func (r *Real) LLM(ctx context.Context, q LLMRequest) (string, error) {
 		}
 	}
 	if q.Schema != nil {
-		return "", errs.New("llm_error", "the model did not answer in the requested shape", "ask again, make as: simpler, or raise max_tokens:")
+		return "", errs.New("llm_error", "the model did not answer in the requested shape", "ask again, make the type simpler, or raise .max_tokens(n)")
 	}
 	return text.String(), nil
 }
@@ -115,9 +115,9 @@ func llmFix(status int) string {
 	case status == 401 || status == 403:
 		return "check that ANTHROPIC_API_KEY is a valid key"
 	case status == 429 || status == 529:
-		return "the service is busy; add `retry 3` to the action, or try again later"
+		return "the service is busy; add .retry(3) to the step, or try again later"
 	case status == 404:
-		return "check the model name in model: or ACTUM_MODEL"
+		return "check the model name in .model(name) or ACTUM_MODEL"
 	}
 	return "read the message above and fix the request"
 }

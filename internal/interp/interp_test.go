@@ -563,7 +563,7 @@ func TestEvalTestExpression(t *testing.T) {
 }
 
 func TestUnbuiltEffect(t *testing.T) {
-	runRows(t, "", []row{{`TOOL("a/b", {})`, `!internal_error`}})
+	runRows(t, "", []row{{`ASK("https://x.com", "hi")`, `!internal_error`}})
 }
 
 func TestPanicBecomesInternalError(t *testing.T) {
