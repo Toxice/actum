@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"path"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +17,7 @@ import (
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/actum/internal/perms"
 	"github.com/toxice/actum/internal/value"
 )
 
@@ -32,22 +36,28 @@ type MockHost struct {
 	mu    sync.Mutex
 	mocks []mock
 	store *memStore
+	dir   string            // relative paths of READ and WRITE mocks start here
+	files map[string]string // what WRITE wrote
 	now   time.Time
 	uuids []string
 	next  int
 }
 
-func newMockHost() *MockHost {
-	return &MockHost{store: &memStore{m: map[string]json.RawMessage{}, fail: map[string]*errs.Error{}}}
+func newMockHost(dir string) *MockHost {
+	return &MockHost{dir: dir, files: map[string]string{}, store: &memStore{m: map[string]json.RawMessage{}, fail: map[string]*errs.Error{}}}
 }
 
 // find records the call and returns the first mock of the target whose pattern matches.
 func (h *MockHost) find(target, name string) (mock, bool) {
+	return h.findBy(target, name, func(pattern string) bool { return glob(pattern, name) })
+}
+
+func (h *MockHost) findBy(target, name string, match func(pattern string) bool) (mock, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.Calls = append(h.Calls, strings.TrimSpace(target+" "+name))
 	for _, m := range h.mocks {
-		if m.target == target && glob(m.pattern, name) {
+		if m.target == target && match(m.pattern) {
 			return m, true
 		}
 	}
@@ -116,20 +126,96 @@ func (h *MockHost) HTTP(_ context.Context, r host.HTTPRequest) (*host.HTTPRespon
 // The steps below are built in later tasks, which give them their mocks.
 func later(what string) error { return notMocked(what, what) }
 
-func (h *MockHost) Run(context.Context, host.RunRequest) (*host.RunResult, error) {
-	return nil, later("RUN")
+// Run answers a mocked program: text is its stdout, any other value is stdout as JSON. A mock names the
+// program the way allow does.
+func (h *MockHost) Run(_ context.Context, r host.RunRequest) (*host.RunResult, error) {
+	prog := func(p string) string { return perms.ProgName(path.Base(strings.ReplaceAll(p, `\`, "/"))) }
+	name := prog(r.Cmd)
+	m, ok := h.findBy("RUN", name, func(pattern string) bool { return glob(prog(pattern), name) })
+	if !ok {
+		return nil, notMocked("RUN "+name, "RUN "+strconv.Quote(name)+` = "..."`)
+	}
+	if m.fail != nil {
+		return nil, m.fail
+	}
+	out, isStr := m.val.(string)
+	if !isStr {
+		b, err := value.Marshal(m.val)
+		if err != nil {
+			return nil, errs.New("type_error", "cannot use this mock value as output: "+err.Error(), "mock plain data only")
+		}
+		out = string(b)
+	}
+	return &host.RunResult{Out: []byte(out)}, nil
 }
+
 func (h *MockHost) LLM(context.Context, host.LLMRequest) (string, error) { return "", later("LLM") }
 func (h *MockHost) MCP(context.Context, string, string, any) (any, error) {
 	return nil, later("TOOL")
 }
-func (h *MockHost) ReadFile(string) ([]byte, error) { return nil, later("READ") }
-func (h *MockHost) WriteFile(string, []byte) error  { return later("WRITE") }
-func (h *MockHost) ListDir(string) ([]string, error) {
-	return nil, later("READ")
+
+// fileKey makes two spellings of one path equal.
+func (h *MockHost) fileKey(p string) string {
+	p = filepath.FromSlash(strings.ReplaceAll(p, `\`, "/"))
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(h.dir, p)
+	}
+	p = filepath.Clean(p)
+	if runtime.GOOS == "windows" {
+		p = strings.ToLower(p)
+	}
+	return p
 }
-func (h *MockHost) Exists(string) bool { return false }
-func (h *MockHost) Store() host.Store  { return h.store }
+
+// file finds the mock of a READ or WRITE of p, and gives the name to show for p.
+func (h *MockHost) file(target, p string) (mock, string, bool) {
+	key := h.fileKey(p)
+	name := p
+	if rel, err := filepath.Rel(h.dir, p); err == nil {
+		name = filepath.ToSlash(rel)
+	}
+	m, ok := h.findBy(target, name, func(pattern string) bool { return glob(h.fileKey(pattern), key) })
+	return m, name, ok
+}
+
+// ReadFile gives what the test wrote earlier, else the mock. A test never reads the real disk.
+func (h *MockHost) ReadFile(p string) ([]byte, error) {
+	m, name, ok := h.file("READ", p)
+	h.mu.Lock()
+	text, written := h.files[h.fileKey(p)]
+	h.mu.Unlock()
+	switch {
+	case ok && m.fail != nil:
+		return nil, m.fail
+	case written:
+		return []byte(text), nil
+	case !ok:
+		return nil, notMocked("READ "+name, "READ "+strconv.Quote(name)+` = "..."`)
+	}
+	s, isStr := m.val.(string)
+	if !isStr {
+		return nil, errs.New("type_error", "a READ mock must be text", `write mock READ "path" = "text"`)
+	}
+	return []byte(s), nil
+}
+
+func (h *MockHost) WriteFile(p string, b []byte) error {
+	m, name, ok := h.file("WRITE", p)
+	switch {
+	case !ok:
+		return notMocked("WRITE "+name, "WRITE "+strconv.Quote(name))
+	case m.fail != nil:
+		return m.fail
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.files[h.fileKey(p)] = string(b)
+	return nil
+}
+
+func (h *MockHost) ListDir(string) ([]string, error) { return nil, later("READ") }
+func (h *MockHost) Exists(string) bool               { return false }
+func (h *MockHost) Store() host.Store                { return h.store }
 
 func (h *MockHost) Now() time.Time {
 	h.mu.Lock()
