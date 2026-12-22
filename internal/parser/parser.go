@@ -16,7 +16,8 @@ type parser struct {
 	file  string
 	toks  []lexer.Token
 	i     int
-	depth int // how deeply expressions and types nest right now
+	depth int      // how deeply expressions and types nest right now
+	lines []string // the source, for test-line text; nil for a lone chain
 }
 
 // maxNesting stops source such as [[[[...]]]] from overflowing the Go stack, which cannot be recovered.

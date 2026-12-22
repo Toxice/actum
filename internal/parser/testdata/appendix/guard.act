@@ -1,0 +1,47 @@
+hook "block_danger" {
+  description = "Stop destructive shell commands before they run."
+  on    = before_tool
+  match = "Bash"
+  do {
+    input.args.command.when(
+      _.matches("rm -rf /|git push --force"), DENY("Blocked: {_}"),
+      _.matches("DROP TABLE|TRUNCATE"),       CONFIRM("This command deletes data: {_}")
+    )
+  }
+}
+
+hook "safer_installs" {
+  description = "Add --ignore-scripts to npm installs, and show the user the changed command."
+  on    = before_tool
+  match = "Bash"
+  do {
+    input.args.command
+      .when(_.starts_with("npm install") and not _.contains("--ignore-scripts"), REWRITE({command: "{_} --ignore-scripts"}))
+  }
+}
+
+hook "log_web" {
+  description = "Keep a log of the last 500 web requests the agent made."
+  on    = after_tool
+  match = "WebFetch|WebSearch"
+  fail  = open
+  do { KV("web_log", []).append({at: NOW(), tool: input.tool}).last(500).SAVE("web_log") }
+}
+
+test "rm -rf / is denied and DROP TABLE asks" {
+  expect block_danger(tool: "Bash", args: {command: "rm -rf /"}).get("decision") == "deny"
+  expect block_danger(tool: "Bash", args: {command: "psql -c 'DROP TABLE users'"}).get("decision") == "ask"
+  expect block_danger(tool: "Bash", args: {command: "ls"}) == null
+}
+
+test "log_web keeps the last 500 entries" {
+  mock NOW = "2026-01-01T09:00:00Z"
+  mock KV "web_log" = range(500).map({at: "old", tool: "WebFetch"})
+  call log_web(tool: "WebSearch", args: {query: "actum"})
+  expect KV("web_log", []).len() == 500
+  expect KV("web_log", []).last().get("tool") == "WebSearch"
+}
+
+test "npm install gets --ignore-scripts" {
+  expect safer_installs(tool: "Bash", args: {command: "npm install left-pad"}).get("args.command") == "npm install left-pad --ignore-scripts"
+}

@@ -1,0 +1,29 @@
+server "orders" { description = "Order intake" }
+
+secret ORDERS_TOKEN
+
+action "save_order" {
+  description = "Store an order and return how many orders are stored."
+  input {
+    id:    str   "Order id"
+    total: float "Order total"
+  }
+  output { count: int "Orders stored" }
+  do {
+    input
+      .when(_.total < 0, FAIL("bad_total", "The total of order {input.id} is negative", fix: "send a total of 0 or more"))
+      .then(KV("orders", []).append(input).SAVE("orders"))
+      .then({count: _.len()})
+  }
+}
+
+webhook "/orders" { token = ORDERS_TOKEN, action = save_order }
+
+test "save_order counts orders" {
+  expect save_order(id: "o1", total: 12.5).get("count") == 1
+  expect save_order(id: "o2", total: 3).get("count") == 2
+}
+
+test "save_order rejects a negative total" {
+  expect save_order(id: "o3", total: -1) fails "bad_total"
+}

@@ -1,0 +1,53 @@
+server "helpdesk" {
+  description = "Helpdesk tools for the Deskly support API"
+}
+
+secret DESKLY_KEY
+secret FORM_TOKEN
+
+action "create_ticket" {
+  description = "Create a Deskly support ticket. Returns the new ticket's id and status."
+  input {
+    subject:  str "Ticket subject"
+    body:     str "Ticket text"
+    priority: "low" | "normal" | "urgent" = "normal" "How urgent the ticket is"
+  }
+  output {
+    id:     str "Deskly ticket id"
+    status: str "Ticket status"
+  }
+  do { POST("https://api.deskly.io/v2/tickets", input).auth(DESKLY_KEY).retry(3, safe) }
+}
+
+action "get_ticket" {
+  description = "Get a Deskly ticket by id. Returns its id, subject and status."
+  input {
+    id: str "Ticket id"
+  }
+  output {
+    id:      str "Deskly ticket id"
+    subject: str "Ticket subject"
+    status:  str "Ticket status"
+  }
+  do { GET("https://api.deskly.io/v2/tickets/{input.id}").auth(DESKLY_KEY) }
+}
+
+webhook "/form" { token = FORM_TOKEN, action = create_ticket }
+
+test "create_ticket returns the new ticket id" {
+  mock secret DESKLY_KEY = "t"
+  mock POST "api.deskly.io/v2/tickets" = {id: "42", status: "open"}
+  expect create_ticket(subject: "Printer down", body: "Floor 2", priority: "urgent").get("id") == "42"
+}
+
+test "create_ticket reports an API failure" {
+  mock secret DESKLY_KEY = "t"
+  mock POST "api.deskly.io/v2/tickets" fails "http_error"
+  expect create_ticket(subject: "a", body: "b") fails "http_error"
+}
+
+test "get_ticket returns the ticket status" {
+  mock secret DESKLY_KEY = "t"
+  mock GET "api.deskly.io/v2/tickets/42" = {id: "42", subject: "Printer down", status: "open"}
+  expect get_ticket(id: "42").get("status") == "open"
+}

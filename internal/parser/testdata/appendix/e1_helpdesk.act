@@ -1,0 +1,36 @@
+server "helpdesk" { description = "Helpdesk tools" }
+
+secret DESKLY_KEY
+secret FORM_TOKEN
+
+action "create_ticket" {
+  description = "Create a support ticket. Returns the new ticket's id and status."
+  input {
+    subject:  str "Ticket subject"
+    body:     str "Ticket body"
+    priority: "low" | "normal" | "urgent" = "normal" "How urgent the ticket is"
+  }
+  output { id: str "Ticket id", status: str "Ticket status" }
+  do { POST("https://api.deskly.io/v2/tickets", input).auth(DESKLY_KEY).retry(3, safe) }
+}
+
+action "get_ticket" {
+  description = "Get one support ticket by id."
+  input { id: str "Ticket id" }
+  output { id: str "Ticket id", status: str "Ticket status" }
+  do { GET("https://api.deskly.io/v2/tickets/{input.id}").auth(DESKLY_KEY) }
+}
+
+webhook "/form" { token = FORM_TOKEN, action = create_ticket }
+
+test "create_ticket returns id and status" {
+  mock secret DESKLY_KEY = "t"
+  mock POST "api.deskly.io/*" = {id: "42", status: "open", extra: 1}
+  expect create_ticket(subject: "Login broken", body: "Cannot log in") == {id: "42", status: "open"}
+}
+
+test "get_ticket returns the ticket" {
+  mock secret DESKLY_KEY = "t"
+  mock GET "api.deskly.io/*" = {id: "42", status: "open"}
+  expect get_ticket(id: "42").get("status") == "open"
+}

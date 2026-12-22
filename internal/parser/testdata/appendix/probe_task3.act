@@ -1,0 +1,58 @@
+server "price_watcher" {
+  description = "Price watcher tools for one shop product"
+}
+
+setting WATCH_SKU = ""
+
+action "check_price" {
+  description = "Fetch the watched product's price and append it to the stored history with a timestamp."
+  output = list<{price: float, at: str}>
+  do {
+    GET("https://shop.example.net/api/products/{WATCH_SKU}").retry(2)
+      .get("price").as(price)
+      .then(NOW()).as(at)
+      .then(KV("price_history", []))
+      .append({price: price, at: at})
+      .reverse().take(48).reverse()
+      .SAVE("price_history")
+  }
+}
+
+schedule "watch_price" { every = 30m, action = check_price }
+
+action "price_history" {
+  description = "Return the most recent stored prices, newest first."
+  input {
+    limit: int = 10 "How many entries to return"
+  }
+  output = list<{price: float, at: str}>
+  do {
+    KV("price_history", []).reverse().take(input.limit)
+  }
+}
+
+action "lowest_price" {
+  description = "Return the lowest stored price, or null when no price is stored yet."
+  output = float?
+  do {
+    KV("price_history", []).sort_by(_.price).first().get("price")
+  }
+}
+
+test "check_price appends the fetched price with its timestamp" {
+  mock setting WATCH_SKU = "SKU-1"
+  mock GET "shop.example.net/api/products/SKU-1" = {price: 19.9}
+  mock NOW = "2026-12-21T10:00:00Z"
+  mock KV "price_history" = []
+  expect check_price().first().get("price") == 19.9
+}
+
+test "price_history returns the newest entries first" {
+  mock KV "price_history" = [{price: 1.0, at: "t1"}, {price: 2.0, at: "t2"}]
+  expect price_history().first().get("price") == 2.0
+}
+
+test "lowest_price is null when nothing is stored" {
+  mock KV "price_history" = []
+  expect lowest_price() == null
+}
