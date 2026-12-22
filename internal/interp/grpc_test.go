@@ -27,7 +27,7 @@ action "t" {
 
 func TestGRPCStep(t *testing.T) {
 	s := grpctest.Start(t, grpctest.Options{})
-	rt := realRT(t, grpcAct(s.Addr, `.auth(TOKEN).header("X-Trace", "a").header("x-trace", "b")`), map[string]string{"TOKEN": "sekret"})
+	rt := realRT(t, grpcAct(s.Addr, `.auth(TOKEN).header("X-Trace", "b")`), map[string]string{"TOKEN": "sekret"})
 	v, err := rt.Call(context.Background(), "t", nil)
 	if got := result(t, v, err); got != `{"id":"inv_1","amount_cents":9007199254740993,"status":"OPEN","customer":"c9"}` {
 		t.Fatal(got)

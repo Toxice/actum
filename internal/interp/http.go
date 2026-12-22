@@ -112,6 +112,26 @@ func setHeader(m map[string]string, name, v string) {
 	m[name] = v
 }
 
+// header reads one header() option. seen holds the step's names so far, in lower case: a name built at run
+// time cannot be checked, so a second one is refused here instead of silently winning (design 5.2a).
+func (f *frame) header(o *ast.Step, seen map[string]bool) (name, text string, secret bool, err *errs.Error) {
+	if name, err = arg[string](f, o, 0, "the header name as a str"); err != nil {
+		return
+	}
+	if seen[strings.ToLower(name)] {
+		err = errs.New("bad_option", "header "+strconv.Quote(f.short(name, 80))+" is given twice on one step", "give each header once; names ignore case")
+		return
+	}
+	seen[strings.ToLower(name)] = true
+	v, err := f.secretValue(o.Args[1].Value)
+	if err != nil {
+		return
+	}
+	_, secret = v.(value.Secret)
+	text, err = plain("header "+name, v)
+	return
+}
+
 // build reads the arguments and options of an HTTP step. A step's own option wins over the api block's.
 func (f *frame) build(s *ast.Step) (*request, *errs.Error) {
 	q := &request{method: s.Name, headers: map[string]string{}, secret: []string{"Authorization"}}
@@ -166,23 +186,16 @@ func (f *frame) build(s *ast.Step) (*request, *errs.Error) {
 		return nil, errs.New("validation_error", "cannot use "+strconv.Quote(f.short(target, 80))+" as an http or https URL", "write the full URL, for example https://api.example.com/items")
 	}
 	q.url = u
+	seen := map[string]bool{}
 	for _, o := range s.Opts {
 		switch o.Name {
 		case "header":
-			name, err := arg[string](f, o, 0, "the header name as a str")
-			if err != nil {
-				return nil, err
-			}
-			v, err := f.secretValue(o.Args[1].Value)
-			if err != nil {
-				return nil, err
-			}
-			text, err := plain("header "+name, v)
+			name, text, secret, err := f.header(o, seen)
 			if err != nil {
 				return nil, err
 			}
 			setHeader(q.headers, name, text)
-			if _, secret := v.(value.Secret); secret {
+			if secret {
 				q.secret = append(q.secret, name)
 			}
 		case "query":

@@ -575,7 +575,7 @@ func (c *checker) call(s *ast.Step, a *ast.Action, e env) types.Type {
 
 var effectsWithRetry = "an effect step such as GET or an action call"
 
-// options checks the options hung on s: each one once, and only where it works.
+// options checks the options hung on s: each one once (see optionKey), and only where it works.
 func (c *checker) options(s *ast.Step, e env, out types.Type) types.Type {
 	if len(s.Opts) == 0 {
 		return out
@@ -592,8 +592,9 @@ func (c *checker) options(s *ast.Step, e env, out types.Type) types.Type {
 	seen := map[string]bool{}
 	for _, o := range s.Opts {
 		os, _ := steps.Lookup(o.Name)
+		key := optionKey(o)
 		switch {
-		case seen[o.Name]:
+		case seen[key]:
 			c.add(o.Pos, "bad_option", o.Name+" is given twice on "+s.Name, "give "+o.Name+" once")
 		case !slices.Contains(allowed, o.Name):
 			c.add(o.Pos, "bad_option", s.Name+" takes no "+o.Name, optionFix(s.Name, o.Name))
@@ -610,7 +611,7 @@ func (c *checker) options(s *ast.Step, e env, out types.Type) types.Type {
 				c.add(o.Pos, "bad_option", "a plain retry could repeat the writes of "+s.Name, "write retry("+n+", safe) if repeating it is harmless, or remove it")
 			}
 		}
-		seen[o.Name] = true
+		seen[key] = key != ""
 		switch t := c.option(o, os, e); {
 		case o.Name == "catch":
 			out = types.NewUnion(out, t)
@@ -619,6 +620,26 @@ func (c *checker) options(s *ast.Step, e env, out types.Type) types.Type {
 		}
 	}
 	return out
+}
+
+// optionKey is what may stand only once on a step: the option, but for header each name and for catch each
+// code (design 5.2a). It is "" when the text does not say which, as for a header name built at run time.
+func optionKey(o *ast.Step) string {
+	pos := positional(o)
+	if o.Name != "header" && (o.Name != "catch" || len(pos) != 2) {
+		return o.Name // catch(X) without a code too
+	}
+	if len(pos) == 2 {
+		if str, ok := pos[0].(*ast.Str); ok {
+			if text, whole := literal(str); whole {
+				if o.Name == "header" {
+					text = strings.ToLower(text)
+				}
+				return o.Name + " " + text
+			}
+		}
+	}
+	return ""
 }
 
 func optionFix(step, option string) string {

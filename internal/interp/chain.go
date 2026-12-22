@@ -183,29 +183,38 @@ func (f *frame) step(s *ast.Step) (any, *errs.Error) {
 		return v, nil
 	}
 	err = place(err, s.Pos)
+	if !f.catchable(err) {
+		return nil, err
+	}
+	var handler ast.Expr // a catch with the error's code wins over the one without, wherever they are written
 	for _, o := range s.Opts {
-		if o.Name != "catch" || len(o.Args) == 0 || !f.catchable(err) {
+		if o.Name != "catch" || len(o.Args) == 0 {
 			continue
 		}
-		if len(o.Args) == 2 {
-			code, cerr := f.eval(o.Args[0].Value)
-			if cerr != nil {
-				return nil, cerr
-			}
-			if code != err.Code {
-				continue
-			}
+		if len(o.Args) == 1 {
+			handler = o.Args[0].Value
+			continue
 		}
-		for key := range f.holds.m { // what the failed step took will never reach its SAVE
-			if !slices.Contains(before, key) {
-				f.holds.drop(key)
-			}
+		code, cerr := f.eval(o.Args[0].Value)
+		if cerr != nil {
+			return nil, cerr
 		}
-		g := *f
-		g.it = errRecord(f.rt.scrub(err))
-		return g.eval(o.Args[len(o.Args)-1].Value)
+		if code == err.Code {
+			handler = o.Args[1].Value
+			break
+		}
 	}
-	return nil, err
+	if handler == nil {
+		return nil, err
+	}
+	for key := range f.holds.m { // what the failed step took will never reach its SAVE
+		if !slices.Contains(before, key) {
+			f.holds.drop(key)
+		}
+	}
+	g := *f
+	g.it = errRecord(f.rt.scrub(err))
+	return g.eval(handler) // an error in here is not caught by the other catches of this step
 }
 
 // catchable is false for the current call's own deadline and own item limit. A nested action's timeout

@@ -185,7 +185,7 @@ Lines are `mock`, `call X`, `expect cond` and `expect X fails "code"`. Mock `GET
 - `"token {KEY}"` → `.auth(KEY)` (Bearer) or `.header("X-Key", KEY)`.
 - Literal `{` in text or regex → `\{`; double each regex backslash: `"^\\d\{4}$"`.
 - `when(_.name, ..)` → `when(_.name != null, ..)`.
-- Two `header()` or two `catch()` on one step: refused. Use `headers` in `api`, or wrap in `then(..)` and catch again.
+- Only `header` (new name each) and `catch("code", X)` (new code each, plus one `catch(X)`) repeat on a step.
 - `map(GET(_)).retry(2)` → `map(GET(_).retry(2))`.
 - Free text in a URL → `.query({q: input.q})`.
 - Outer value inside `map`: `.as(x)` first.
