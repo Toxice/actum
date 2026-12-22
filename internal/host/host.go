@@ -4,6 +4,8 @@ package host
 import (
 	"context"
 	"time"
+
+	"github.com/toxice/actum/internal/a2a"
 )
 
 // MaxBody is the read limit for HTTP bodies, run output and READ; beyond it the call raises too_large.
@@ -37,6 +39,9 @@ type RunResult struct {
 	Out, Err []byte
 }
 
+// AskRequest is one ASK of another agent over A2A.
+type AskRequest = a2a.Request
+
 // Store is the key-value store. Values are Actum values (JSON-able).
 type Store interface {
 	Get(k string) (any, bool, error)
@@ -53,6 +58,7 @@ type Host interface {
 	Run(ctx context.Context, r RunRequest) (*RunResult, error)
 	LLM(ctx context.Context, r LLMRequest) (string, error)
 	MCP(ctx context.Context, server, tool string, args any) (any, error)
+	Ask(ctx context.Context, r AskRequest) (any, error)
 	ReadFile(path string) ([]byte, error)
 	WriteFile(path string, b []byte) error
 	Store() Store

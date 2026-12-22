@@ -21,6 +21,7 @@ const usage = `usage: actum <command> [args]
   run file.act name [--args '{json}'] [key=value ...] [--json]
   test file.act [--json]
   types file.act [--mcp name] [--json]
+  types --a2a url [--json]
   serve file.act [--json] [--http ADDR]
   deploy file.act [--json]
   hook file.act name            (reads the harness's event on stdin)

@@ -22,6 +22,7 @@ const (
 	runCall    callKind = "runCall"
 	llmCall    callKind = "llmCall"
 	actionCall callKind = "actionCall"
+	askCall    callKind = "askCall"
 )
 
 const (

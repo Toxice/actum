@@ -11,7 +11,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
+	"github.com/toxice/actum/internal/a2a"
 	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
@@ -21,10 +23,14 @@ import (
 func cmdTypes(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("types", flag.ContinueOnError)
 	mcpName := fs.String("mcp", "", "list the tools of this declared mcp server instead")
+	agentURL := fs.String("a2a", "", "list the skills on the agent card at this URL instead")
 	asJSON := fs.Bool("json", false, "print JSON schemas instead of text; errors as JSON too")
 	pos, code := parseArgs(fs, args, stderr)
 	if code >= 0 {
 		return code
+	}
+	if *agentURL != "" {
+		return typesA2A(*agentURL, *asJSON, stdout, stderr)
 	}
 	if len(pos) != 1 {
 		return usageErr(stderr, "types needs one file")
@@ -43,6 +49,39 @@ func cmdTypes(args []string, stdout, stderr io.Writer) int {
 	}
 	for _, a := range p.Tools() {
 		fmt.Fprintln(stdout, p.Signature(a))
+	}
+	return 0
+}
+
+// typesA2A prints a remote agent's skills. The card is another party's text, so control characters are dropped.
+func typesA2A(url string, asJSON bool, stdout, stderr io.Writer) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	card, err := a2a.FetchCard(ctx, a2a.NoRedirect, url)
+	if err != nil {
+		printErrs(stderr, []*errs.Error{asErr(err)}, nil, asJSON)
+		return 1
+	}
+	if asJSON {
+		b, _ := json.Marshal(card.Skills) // Marshal escapes control characters
+		fmt.Fprintln(stdout, string(b))
+		return 0
+	}
+	line := func(s string) string {
+		return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) && !unicode.IsSpace(r) {
+				return -1
+			}
+			return r
+		}, s)), " ")
+	}
+	fmt.Fprintln(stdout, line(card.Name)+" "+line(card.Version)+"  // "+line(card.Description))
+	for _, s := range card.Skills {
+		out := line(s.ID) + ": " + line(s.Description)
+		if len(s.Tags) > 0 {
+			out += " [" + line(strings.Join(s.Tags, ", ")) + "]"
+		}
+		fmt.Fprintln(stdout, out)
 	}
 	return 0
 }
