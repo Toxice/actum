@@ -69,7 +69,7 @@ test "an empty title is refused" {
 - **`map` and errors:** items start in order, up to the `limit`. If any item fails, no new items start, the items already running finish, and the error of the lowest-index failed item is raised. Results stay in item order, but the **side effects** of parallel items happen in any order; `.limit(1)` makes a `map` run one item at a time, for when the order of stores or writes matters **[grill: found converting the appendix]**. Mocks that return lists (`mock UUID = [...]`) are consumed in item order, not in time order.
 - **`retry` and `catch` placement:** `retry` is allowed only directly after an effect step or after that step's other options (`LLM(p).system(s).retry(2)` is fine) (`.map(POST(...).retry(2, safe))`, never `.map(...).retry(...)`, which would repeat writes that already succeeded). `catch` is allowed after an effect step, after `then(...)` and after `map(...)`.
 - **`retry(n)`** means n retries after the first try (v1's meaning).
-- **Options are a set on their step [grill 2]:** their order does not matter. `timeout` covers each try; `catch` applies after all retries have failed. The same option twice on one step is a check error.
+- **Options are a set on their step [grill 2]:** their order does not matter. `timeout` covers each try; `catch` applies after all retries have failed. The same option twice on one step is a check error, except two **[user, 2026-12-22]**: `header(name, value)` may repeat with different names (the same name twice, in any case, is a check error), and `catch("code", X)` may repeat with different codes. `catch(X)` without a code may stand once, next to coded ones, and takes what they do not. An error raised inside a catch's own `X` is not caught by the other catches of that step.
 
 ### 5.2b Null rules [grill]
 
@@ -240,7 +240,7 @@ Only a target built at run time needs `allow { net = ["*.deskly.io"], run = ["gi
 
 ### 5.10 Errors and tests
 
-- Error codes: v1's list plus `a2a_error`, `grpc_error`, `hook_denied`, `missing_setting`, and user codes from `FAIL`. New check warnings: `shadowed_value`, `dynamic_key_lock`, `lock_held_across_effect`, `grpc_schema_missing`. Error JSON is unchanged: `code, message, fix, where, retryable`.
+- Error codes: v1's list plus `a2a_error`, `grpc_error`, `hook_denied`, `missing_setting`, and user codes from `FAIL`. New check warnings: `shadowed_value`, `dynamic_key_lock`, `lock_held_across_effect`, `lock_released_early` (a `KV` in a called block or a `map` item, saved outside it), `grpc_schema_missing`. Error JSON is unchanged: `code, message, fix, where, retryable`.
 - `.catch(code, X)` catches that code from the step before; `.catch(X)` catches every code. Inside X, `_` is the error record. `.catch(null)` means "use null". To cover several steps, wrap them in `then(...)` and catch after it.
 - Tests are blocks of lines:
 
@@ -267,7 +267,7 @@ test "create_ticket reports a Deskly failure" {
 
 ### 5.12 A2A (both directions)
 
-Based on the A2A protocol v1.0.0 (a2a-protocol.org, checked 2026-12-21).
+Based on the A2A protocol v1.0.0 (a2a-protocol.org, checked 2026-12-21). Version 0.3 is supported next to it, both when calling and when serving, over JSON-RPC and (calling only) HTTP+JSON, because agents such as Gemini CLI speak only 0.3 **[user, 2026-12-22]**. Actum prefers 1.x when a card offers both. No syntax differs, and an error or output looks the same for both versions.
 
 - **Calling:** `ASK("https://agent.example.com", "Summarize {input.url}")`.
   - The runtime fetches `/.well-known/agent-card.json`, picks the first entry of `supportedInterfaces` whose `protocolBinding` it speaks (JSON-RPC or HTTP+JSON), and sends `SendMessage`.
