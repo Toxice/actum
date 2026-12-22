@@ -23,7 +23,7 @@ type LLMRequest struct {
 
 const defaultAnthropicURL = "https://api.anthropic.com"
 
-// LLM calls the Messages API. A non-2xx reply is an llm_error with Status set; 429 and 529 are Retryable.
+// LLM calls the Messages API. A non-2xx reply is an llm_error with Status set; 408, 429 and every 5xx are Retryable.
 func (r *Real) LLM(ctx context.Context, q LLMRequest) (string, error) {
 	body := map[string]any{"model": q.Model, "max_tokens": q.MaxTokens, "messages": []any{map[string]any{"role": "user", "content": q.Prompt}}}
 	if q.System != "" {
@@ -89,7 +89,7 @@ func (r *Real) LLM(ctx context.Context, q LLMRequest) (string, error) {
 		}
 		e := errs.New("llm_error", fmt.Sprintf("the LLM answered %d: %s", resp.StatusCode, msg), llmFix(resp.StatusCode))
 		e.Status = resp.StatusCode
-		e.Retryable = resp.StatusCode == 429 || resp.StatusCode == 529
+		e.Retryable = busy(resp.StatusCode)
 		return "", e
 	}
 	if jerr != nil {
@@ -113,11 +113,14 @@ func (r *Real) LLM(ctx context.Context, q LLMRequest) (string, error) {
 	return text.String(), nil
 }
 
+// busy is a status that may pass by itself; 529 is Anthropic's "overloaded".
+func busy(status int) bool { return status == 408 || status == 429 || status >= 500 }
+
 func llmFix(status int) string {
 	switch {
 	case status == 401 || status == 403:
 		return "check that ANTHROPIC_API_KEY is a valid key"
-	case status == 429 || status == 529:
+	case busy(status):
 		return "the service is busy; add .retry(3) to the step, or try again later"
 	case status == 404:
 		return "check the model name in .model(name) or ACTUM_MODEL"

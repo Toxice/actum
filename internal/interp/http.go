@@ -294,12 +294,16 @@ func httpStep(f *frame, s *ast.Step) (any, *errs.Error) {
 		for k := range q.headers {
 			hasKey = hasKey || strings.EqualFold(k, "Idempotency-Key")
 		}
-		if f.policy(s).Safe && !hasKey {
+		if r, ok := f.opt(s, "retry"); ok && r.Safe && !hasKey {
 			q.headers["Idempotency-Key"] = rand.Text() // once per logical call, so every retry reuses it
 		}
 	}
 	var out any
-	err = f.try(s, q.limit, kind, func(ctx context.Context, _ int) error { // one try is the whole redirect chain
+	o, err := f.sending(s, q.limit)
+	if err != nil {
+		return nil, err
+	}
+	err = f.send(s, o, kind, func(ctx context.Context, _ int) error { // one try is the whole redirect chain
 		v, e, after := f.exchange(ctx, h, q)
 		out = v
 		if e != nil && after > 0 {

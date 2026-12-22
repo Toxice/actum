@@ -151,6 +151,7 @@ Not supported: streaming, push notifications, cancelling, and follow-up messages
 - A key's lock belongs to the action or `map` item that read it. `check` warns `lock_released_early` when the key is saved outside it; keys built at run time are not checked.
 - The store is guarded by an operating-system lock on `store.lock`; the file stays and holds nothing once its process ends. Keep `ACTUM_DATA_DIR` on a local disk. A file system without locks makes every store call fail. A network share may lock only within one machine, or drop a lock when the connection drops, and then processes can overwrite each other. Do not run an older actum on the same data folder.
 - A call whose time ran out or that was cancelled is not caught by `.catch`. On shutdown `serve --http` starts no new schedule; running schedules, webhooks and A2A calls get 5 seconds, then are cancelled.
+- `.retry` retries `LLM` on 408, 429 and every 5xx. A step reads its option arguments once, however many tries it takes.
 
 ## Examples
 
