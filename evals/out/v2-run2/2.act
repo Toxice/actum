@@ -1,0 +1,52 @@
+server "docconv" { description = "Convert Markdown in ./docs to HTML and count words" }
+
+action "md_to_html" {
+  description = "Convert a Markdown file in ./docs to HTML with pandoc."
+  input {
+    path: str "Markdown file in ./docs, e.g. docs/notes.md"
+  }
+  output { html: str "The HTML text", length: int "Length in characters" }
+  do {
+    input.path
+      .when(_.contains("..") or not (_.starts_with("docs/") or _.starts_with("./docs/")), FAIL("bad_path", "Path must be a file inside ./docs", fix: "Pass a path like docs/notes.md"))
+      .then(RUN("pandoc", [input.path, "-t", "html"]).catch(FAIL("pandoc_missing", "pandoc failed to run. Install pandoc from pandoc.org and try again.", fix: "Install pandoc, then call md_to_html again")))
+      .as(html)
+      .then({html: html, length: html.len()})
+  }
+}
+
+action "word_count" {
+  description = "Count the words in a Markdown file in ./docs."
+  input {
+    path: str "Markdown file in ./docs, e.g. docs/notes.md"
+  }
+  output = int
+  do {
+    input.path
+      .when(_.contains("..") or not (_.starts_with("docs/") or _.starts_with("./docs/")), FAIL("bad_path", "Path must be a file inside ./docs", fix: "Pass a path like docs/notes.md"))
+      .then(READ(input.path))
+      .split()
+      .filter(_ != "")
+      .len()
+  }
+}
+
+test "md_to_html returns html and length" {
+  mock RUN "pandoc" = "<p>Hi</p>"
+  expect md_to_html(path: "docs/a.md") == {html: "<p>Hi</p>", length: 9}
+}
+
+test "missing pandoc gives an install hint" {
+  mock RUN "pandoc" fails "not_found"
+  expect md_to_html(path: "docs/a.md") fails "pandoc_missing"
+}
+
+test "paths outside docs are refused" {
+  expect md_to_html(path: "../secret.md") fails "bad_path"
+  expect word_count(path: "/etc/passwd") fails "bad_path"
+}
+
+test "word_count counts words" {
+  mock READ "docs/a.md" = "one two three four"
+  expect word_count(path: "docs/a.md") == 4
+}
