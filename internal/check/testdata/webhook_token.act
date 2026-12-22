@@ -1,0 +1,7 @@
+action "ping" {
+  description = "Ping."
+  output = str
+  do { "pong" }
+}
+
+webhook "/ping" { action = ping }

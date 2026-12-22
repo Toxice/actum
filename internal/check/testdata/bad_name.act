@@ -1,0 +1,5 @@
+action "DoThing" {
+  description = "Does a thing."
+  output = int
+  do { 1 }
+}

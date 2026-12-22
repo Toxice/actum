@@ -1,0 +1,4 @@
+action "nodesc" {
+  output = int
+  do { 1 }
+}
