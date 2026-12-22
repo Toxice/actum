@@ -260,7 +260,7 @@ func messageArgs(rt *interp.Runtime, a *ast.Action, parts []a2a.Part) (*value.Ob
 			continue
 		}
 		fields = append(fields, in.Name+": "+t.String())
-		_, optional := in.Type.(*ast.OptionalType)
+		optional := rt.Prog.IsOptional(in)
 		if o, ok := t.(*types.Optional); ok {
 			t = o.Inner
 		}
@@ -275,7 +275,7 @@ func messageArgs(rt *interp.Runtime, a *ast.Action, parts []a2a.Part) (*value.Ob
 		}
 	}
 	if len(str) != 1 || required > 1 || required == 1 && !slices.ContainsFunc(a.Input, func(in ast.Field) bool {
-		_, optional := in.Type.(*ast.OptionalType)
+		optional := rt.Prog.IsOptional(in)
 		return in.Name == str[0] && in.Default == nil && !optional
 	}) {
 		return nil, &rpcError{rpcParams, "text cannot be mapped to " + a.Name + "; send a data part with " + strings.Join(fields, ", ")}

@@ -22,7 +22,7 @@ func inputSchema(p *program.Program, a *ast.Action) map[string]any {
 		if in.Desc != "" {
 			s["description"] = in.Desc
 		}
-		_, optional := in.Type.(*ast.OptionalType)
+		optional := p.IsOptional(in)
 		if in.Default != nil {
 			s["default"] = literal(in.Default)
 		} else if !optional {
