@@ -1,7 +1,7 @@
 package serve
 
-// The A2A server of design 5.12: the card, and JSON-RPC at POST /a2a. It runs the a2a block's action and
-// nothing else. It is here, not in package a2a, because the interpreter's host imports that package.
+// The A2A server of design 5.12: the card, and JSON-RPC at POST /a2a in versions 1.0 and 0.3. It runs the
+// a2a block's action and nothing else. It is here, not in package a2a, because the interpreter's host imports that package.
 
 import (
 	"crypto/rand"
@@ -30,6 +30,7 @@ const (
 	rpcMethod      = -32601
 	rpcParams      = -32602
 	rpcNoTask      = -32001
+	rpcNoPush      = -32003
 	rpcUnsupported = -32004
 	rpcContent     = -32005
 	rpcVersion     = -32009
@@ -138,35 +139,51 @@ func a2aEndpoint(c *calls) http.Handler {
 			return
 		}
 		id = req.ID
-		if v := r.Header.Get("A2A-Version"); v != "" && !strings.HasPrefix(v, "1.") {
-			refuse(rpcVersion, "this agent speaks A2A 1.0")
+		// the method's name says which version this is, and the answer is in it; 0.3 methods hold a slash
+		old := strings.Contains(req.Method, "/")
+		switch v := r.Header.Get("A2A-Version"); {
+		case v == "":
+		case old && v != "0.3" && !strings.HasPrefix(v, "0.3."):
+			refuse(rpcRequest, "this method is A2A 0.3; send A2A-Version: 0.3 or none") // 0.3 has no code for a wrong version
+			return
+		case !old && !strings.HasPrefix(v, "1."):
+			refuse(rpcVersion, "this method is A2A 1.0; send A2A-Version: 1.0 or none")
 			return
 		}
 		switch req.Method {
-		case "SendMessage":
-			var p struct{ Message *a2a.Message }
-			if json.Unmarshal(req.Params, &p) != nil || p.Message == nil {
+		case "SendMessage", "message/send":
+			var p struct{ Message json.RawMessage }
+			var m *a2a.Message
+			err := json.Unmarshal(req.Params, &p)
+			if old {
+				p.Message = a2a.MessageFrom03(p.Message)
+			}
+			if err != nil || json.Unmarshal(p.Message, &m) != nil || m == nil {
 				refuse(rpcParams, "params needs a message with parts")
 				return
 			}
-			if p.Message.TaskID != "" {
+			if m.TaskID != "" {
 				refuse(rpcUnsupported, "a task here is finished when it is returned; send a new message without taskId")
 				return
 			}
-			args, bad := messageArgs(rt, action, p.Message.Parts)
+			args, bad := messageArgs(rt, action, m.Parts)
 			if bad != nil {
 				refuse(bad.Code, bad.Message)
 				return
 			}
-			task := runTask(c, r, action.Name, args, p.Message.ContextID)
+			task := runTask(c, r, action.Name, args, m.ContextID)
 			b, err := json.Marshal(task)
 			if err != nil {
 				refuse(-32603, "cannot encode the task")
 				return
 			}
 			kept.put(task.ID, b)
+			if old {
+				answer(http.StatusOK, "result", a2a.TaskToV03(task))
+				return
+			}
 			answer(http.StatusOK, "result", map[string]json.RawMessage{"task": b})
-		case "GetTask":
+		case "GetTask", "tasks/get":
 			var p struct{ ID string }
 			if json.Unmarshal(req.Params, &p) != nil || p.ID == "" {
 				refuse(rpcParams, "params needs the task id")
@@ -177,11 +194,24 @@ func a2aEndpoint(c *calls) http.Handler {
 				refuse(rpcNoTask, "there is no task with this id")
 				return
 			}
-			answer(http.StatusOK, "result", json.RawMessage(b))
-		case "CancelTask":
+			var task a2a.Task
+			switch {
+			case !old:
+				answer(http.StatusOK, "result", json.RawMessage(b))
+			case json.Unmarshal(b, &task) != nil:
+				refuse(-32603, "cannot read the task")
+			default:
+				answer(http.StatusOK, "result", a2a.TaskToV03(task))
+			}
+		case "CancelTask", "tasks/cancel":
 			refuse(rpcUnsupported, "a task here is finished when it is returned, so there is nothing to cancel")
+		case "SendStreamingMessage", "SubscribeToTask", "message/stream", "tasks/resubscribe":
+			refuse(rpcUnsupported, "this agent does not stream")
+		case "CreateTaskPushNotificationConfig", "GetTaskPushNotificationConfig", "ListTaskPushNotificationConfigs", "DeleteTaskPushNotificationConfig",
+			"tasks/pushNotificationConfig/set", "tasks/pushNotificationConfig/get", "tasks/pushNotificationConfig/list", "tasks/pushNotificationConfig/delete":
+			refuse(rpcNoPush, "this agent sends no push notifications")
 		default:
-			refuse(rpcMethod, "unknown method; this agent has SendMessage and GetTask")
+			refuse(rpcMethod, "unknown method; this agent has SendMessage and GetTask, or message/send and tasks/get")
 		}
 	})
 }
@@ -193,7 +223,7 @@ func messageArgs(rt *interp.Runtime, a *ast.Action, parts []a2a.Part) (*value.Ob
 	var data []json.RawMessage
 	for _, p := range parts {
 		switch {
-		case p.Raw != "" || p.URL != "":
+		case p.Raw != "" || p.URL != "" || p.File != nil:
 			return nil, &rpcError{rpcContent, "this agent takes text or data parts only"}
 		case len(p.Data) > 0:
 			data = append(data, p.Data)
