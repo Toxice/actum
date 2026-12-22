@@ -86,7 +86,9 @@ func typesGRPC(url, auth string, refresh bool, pos []string, asJSON bool, stdout
 			return fail(errs.New("write_failed", err.Error(), "check that the folder is writable"))
 		}
 	}
-	printMethods(strings.TrimSuffix(url, "/"), files, asJSON, stdout)
+	var out strings.Builder
+	printMethods(strings.TrimSuffix(url, "/"), files, asJSON, &out)
+	fmt.Fprint(stdout, scrubber(secrets)(out.String()))
 	return 0
 }
 

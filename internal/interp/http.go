@@ -372,6 +372,13 @@ func (f *frame) exchange(ctx context.Context, h host.Host, q *request) (any, *er
 	return v, e, 0
 }
 
+// shortened is err with a message of bounded length: scrubbed whole first, then cut.
+func (f *frame) shortened(err *errs.Error) *errs.Error {
+	c := *err
+	c.Message = f.short(c.Message, snippetMax)
+	return &c
+}
+
 // short is s for a message: secrets are hidden before the cut, which could otherwise split one.
 func (f *frame) short(s string, max int) string {
 	s = f.rt.scrubText(s)

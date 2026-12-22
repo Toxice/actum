@@ -229,3 +229,12 @@ func TestRedirectsAndCardErrors(t *testing.T) {
 		t.Errorf("%v after %d requests", err, hits)
 	}
 }
+
+// The runtime scrubs an agent's words and then cuts them, so the client passes them on whole.
+func TestLongStateTextIsNotCut(t *testing.T) {
+	long := strings.Repeat("x", 70_000) + "THE END"
+	a := newAgent(t, &agent{replies: []string{`{"task":{"id":"1","status":{"state":"TASK_STATE_FAILED","message":{"parts":[{"text":"` + long + `"}]}}}}`}})
+	if _, err := ask(a, Request{}); err == nil || !strings.Contains(err.Message, "THE END") {
+		t.Errorf("err = %v bytes", len(err.Message))
+	}
+}

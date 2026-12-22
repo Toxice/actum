@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -183,7 +184,7 @@ func TestUpRefusesUnignoredEnv(t *testing.T) {
 			setup(dir)
 			swapRailway(t,
 				func(name string) (string, error) { return name, nil },
-				func(string, io.Writer, io.Writer, string, ...string) error {
+				func(*exec.Cmd) error {
 					t.Fatal("railway up must not run while .env is unignored")
 					return nil
 				})
@@ -203,7 +204,7 @@ func TestUpProceedsWhenGitignoreListsEnv(t *testing.T) {
 	ran := false
 	swapRailway(t,
 		func(name string) (string, error) { return name, nil },
-		func(string, io.Writer, io.Writer, string, ...string) error { ran = true; return nil })
+		func(*exec.Cmd) error { ran = true; return nil })
 	found, err := Up(dir, io.Discard, io.Discard)
 	if err != nil || !found || !ran {
 		t.Fatalf("found=%v ran=%v err=%v", found, ran, err)
@@ -211,7 +212,7 @@ func TestUpProceedsWhenGitignoreListsEnv(t *testing.T) {
 }
 
 // swapRailway replaces the PATH lookup and the command runner, and restores them when the test ends.
-func swapRailway(t *testing.T, look func(string) (string, error), run func(string, io.Writer, io.Writer, string, ...string) error) {
+func swapRailway(t *testing.T, look func(string) (string, error), run func(*exec.Cmd) error) {
 	t.Helper()
 	oldLook, oldRun := lookPath, runCmd
 	lookPath, runCmd = look, run
@@ -221,7 +222,7 @@ func swapRailway(t *testing.T, look func(string) (string, error), run func(strin
 func TestUpSkipsWhenRailwayMissing(t *testing.T) {
 	swapRailway(t,
 		func(string) (string, error) { return "", errors.New("not found") },
-		func(string, io.Writer, io.Writer, string, ...string) error {
+		func(*exec.Cmd) error {
 			t.Fatal("railway must not run when it is not on PATH")
 			return nil
 		})
@@ -233,27 +234,28 @@ func TestUpSkipsWhenRailwayMissing(t *testing.T) {
 
 func TestUpRunsRailwayUpInDir(t *testing.T) {
 	dir := t.TempDir()
-	var gotDir, gotName string
-	var gotArgs []string
+	var got *exec.Cmd
+	t.Setenv("APP_KEY", "made-up")
+	t.Setenv("PLAIN_VAR", "kept")
 	swapRailway(t,
 		func(name string) (string, error) { return name, nil },
-		func(d string, _, _ io.Writer, name string, args ...string) error {
-			gotDir, gotName, gotArgs = d, name, args
-			return nil
-		})
-	found, err := Up(dir, io.Discard, io.Discard)
+		func(c *exec.Cmd) error { got = c; return nil })
+	found, err := Up(dir, io.Discard, io.Discard, "APP_KEY")
 	if err != nil || !found {
 		t.Fatalf("found=%v err=%v", found, err)
 	}
-	if gotDir != dir || gotName != "railway" || len(gotArgs) != 1 || gotArgs[0] != "up" {
-		t.Fatalf("ran %q %v in %q", gotName, gotArgs, gotDir)
+	if got.Dir != dir || len(got.Args) != 2 || got.Args[0] != "railway" || got.Args[1] != "up" {
+		t.Fatalf("ran %v in %q", got.Args, got.Dir)
+	}
+	if env := strings.Join(got.Env, "\n"); strings.Contains(env, "APP_KEY=") || !strings.Contains(env, "PLAIN_VAR=kept") {
+		t.Fatal("the child must not get the program's secrets")
 	}
 }
 
 func TestUpReportsFailure(t *testing.T) {
 	swapRailway(t,
 		func(name string) (string, error) { return name, nil },
-		func(string, io.Writer, io.Writer, string, ...string) error { return errors.New("exit status 1") })
+		func(*exec.Cmd) error { return errors.New("exit status 1") })
 	_, err := Up(t.TempDir(), io.Discard, io.Discard)
 	var e *errs.Error
 	if !errors.As(err, &e) || e.Code != "railway_failed" || e.Fix == "" {

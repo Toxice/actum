@@ -31,6 +31,7 @@ type RunRequest struct {
 	Args  []string
 	Stdin []byte
 	Env   map[string]string // added to the process environment
+	Hide  []string          // variables of the process environment the child does not get
 	Cwd   string
 }
 

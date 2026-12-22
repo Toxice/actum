@@ -56,7 +56,7 @@ func cmdDeploy(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprint(stdout, deploy.Instructions(p))
 	}
-	found, err := deploy.Up(p.Dir, upOut, stderr)
+	found, err := deploy.Up(p.Dir, upOut, stderr, p.SecretEnv()...)
 	if err != nil {
 		printErrs(stderr, []*errs.Error{asErr(err)}, nil, *asJSON)
 		return 1
