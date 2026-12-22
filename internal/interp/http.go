@@ -1,0 +1,432 @@
+package interp
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"fmt"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/toxice/actum/internal/ast"
+	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/actum/internal/value"
+)
+
+const (
+	snippetMax  = 2048
+	maxRedirect = 5
+)
+
+func init() {
+	for _, verb := range []string{"GET", "HEAD", "OPTIONS", "DELETE", "POST", "PUT", "PATCH"} {
+		effects[verb] = httpStep
+	}
+}
+
+// request is one HTTP step after its arguments and options are read.
+type request struct {
+	method  string
+	url     *url.URL
+	headers map[string]string
+	secret  []string // headers that must not follow a redirect to another host
+	body    []byte
+	raw     bool
+	limit   time.Duration // the api block's timeout
+}
+
+// secretValue evaluates x, which may name a secret directly: only auth, header and env read it.
+func (f *frame) secretValue(x ast.Expr) (any, *errs.Error) {
+	r, ok := x.(*ast.Ref)
+	if !ok || len(r.Path) > 0 || !f.rt.Prog.Secrets[r.Name] {
+		return f.eval(x)
+	}
+	v, ok := f.rt.Secrets[r.Name]
+	if !ok {
+		return nil, place(errs.New("missing_secret", "the secret "+r.Name+" is not set", "set "+r.Name+" in the environment or in .env next to "+f.rt.entryName()), r.Pos)
+	}
+	return value.NewSecret(r.Name, v), nil
+}
+
+// plain is a header or env value as text; a secret is revealed only here, on its way to the host.
+func plain(what string, v any) (string, *errs.Error) {
+	switch x := v.(type) {
+	case value.Secret:
+		return x.Reveal(), nil
+	case string:
+		return x, nil
+	case int64, float64, bool:
+		return toStr(x), nil
+	}
+	return "", errs.New("type_error", what+" must be a str or a secret, got "+typeOf(v), "pass text")
+}
+
+// authorization is the Authorization header for auth(SECRET) or auth(basic(U, P)).
+func (f *frame) authorization(x ast.Expr) (string, *errs.Error) {
+	if c, ok := x.(*ast.Chain); ok && len(c.Steps) == 0 {
+		x = c.Head
+	}
+	if s, ok := x.(*ast.Step); ok && s.Name == "basic" && len(s.Args) == 2 {
+		var part [2]string
+		hidden := false
+		for i, a := range s.Args {
+			v, err := f.secretValue(a.Value)
+			if err != nil {
+				return "", err
+			}
+			_, secret := v.(value.Secret)
+			hidden = hidden || secret
+			if part[i], err = plain("basic()", v); err != nil {
+				return "", err
+			}
+		}
+		token := base64.StdEncoding.EncodeToString([]byte(part[0] + ":" + part[1]))
+		if hidden {
+			f.rt.addScrub(token) // a server may echo it
+		}
+		return "Basic " + token, nil
+	}
+	v, err := f.secretValue(x)
+	if err != nil {
+		return "", err
+	}
+	s, ok := v.(value.Secret)
+	if !ok {
+		return "", errs.New("type_error", "auth needs a secret or basic(USER, PASS), got "+typeOf(v), "declare `secret NAME` and write auth(NAME)")
+	}
+	return "Bearer " + s.Reveal(), nil
+}
+
+// setHeader replaces a header whatever its case.
+func setHeader(m map[string]string, name, v string) {
+	for k := range m {
+		if strings.EqualFold(k, name) {
+			delete(m, k)
+		}
+	}
+	m[name] = v
+}
+
+// build reads the arguments and options of an HTTP step. A step's own option wins over the api block's.
+func (f *frame) build(s *ast.Step) (*request, *errs.Error) {
+	q := &request{method: s.Name, headers: map[string]string{}, secret: []string{"Authorization"}}
+	args := s.Args
+	var api *ast.API
+	if r, ok := args[0].Value.(*ast.Ref); ok && len(r.Path) == 0 && len(args) > 1 {
+		if api = f.rt.Prog.APIs[r.Name]; api != nil {
+			args = args[1:]
+		}
+	}
+	first, err := f.eval(args[0].Value)
+	if err != nil {
+		return nil, err
+	}
+	target, ok := first.(string)
+	if !ok {
+		return nil, errs.New("type_error", s.Name+" needs the url as a str, got "+typeOf(first), "pass a str")
+	}
+	if api != nil {
+		// the path may not move the call to another host
+		if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") || strings.Contains(target, "://") {
+			return nil, errs.New("permission_denied", "the path of api "+api.Name+" must start with one / and hold no scheme, got "+strconv.Quote(f.short(target, 80)),
+				`write a path such as "/items"; send a URL as a value with .query({...})`)
+		}
+		target = strings.TrimRight(api.Base, "/") + target
+		q.limit = api.Timeout
+		if api.Headers != nil {
+			for i, x := range api.Headers.Values {
+				v, err := f.eval(x)
+				if err != nil {
+					return nil, err
+				}
+				text, err := plain("header "+api.Headers.Keys[i], v)
+				if err != nil {
+					return nil, err
+				}
+				setHeader(q.headers, api.Headers.Keys[i], text)
+			}
+		}
+		if api.Auth != nil {
+			if _, own := f.opt(s, "auth"); !own {
+				a, err := f.authorization(api.Auth)
+				if err != nil {
+					return nil, err
+				}
+				setHeader(q.headers, "Authorization", a)
+			}
+		}
+	}
+	u, perr := url.Parse(target)
+	if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return nil, errs.New("validation_error", "cannot use "+strconv.Quote(f.short(target, 80))+" as an http or https URL", "write the full URL, for example https://api.example.com/items")
+	}
+	q.url = u
+	for _, o := range s.Opts {
+		switch o.Name {
+		case "header":
+			name, err := arg[string](f, o, 0, "the header name as a str")
+			if err != nil {
+				return nil, err
+			}
+			v, err := f.secretValue(o.Args[1].Value)
+			if err != nil {
+				return nil, err
+			}
+			text, err := plain("header "+name, v)
+			if err != nil {
+				return nil, err
+			}
+			setHeader(q.headers, name, text)
+			if _, secret := v.(value.Secret); secret {
+				q.secret = append(q.secret, name)
+			}
+		case "query":
+			m, err := arg[*value.Object](f, o, 0, "a record")
+			if err != nil {
+				return nil, err
+			}
+			params := u.Query()
+			ks, vs := m.Entries()
+			for i, k := range ks {
+				if vs[i] != nil {
+					text, err := plain("query "+k, vs[i])
+					if err != nil {
+						return nil, err
+					}
+					params.Set(k, text)
+				}
+			}
+			u.RawQuery = params.Encode()
+		case "raw":
+			q.raw = true
+		}
+	}
+	if o, ok := f.opt(s, "auth"); ok { // after header(), whatever order they were written in
+		a, err := f.authorization(o.Args[0].Value)
+		if err != nil {
+			return nil, err
+		}
+		setHeader(q.headers, "Authorization", a)
+	}
+	if len(args) > 1 {
+		if q.body, err = f.body(args[1].Value, q.headers); err != nil {
+			return nil, err
+		}
+	}
+	return q, nil
+}
+
+// body turns a value into the request body, and sets Content-Type unless a header already does.
+func (f *frame) body(x ast.Expr, headers map[string]string) ([]byte, *errs.Error) {
+	v, err := f.eval(x)
+	if err != nil || v == nil {
+		return nil, err
+	}
+	ct := "application/json"
+	var b []byte
+	switch v := v.(type) {
+	case string:
+		b, ct = []byte(v), "text/plain; charset=utf-8"
+	case *value.Object, []any:
+		var merr error
+		if b, merr = value.Marshal(v); merr != nil {
+			return nil, value.AsErr(merr, errs.New("type_error", "the body cannot be turned into JSON: "+merr.Error(), "send plain values only"))
+		}
+	default:
+		return nil, errs.New("type_error", "the body must be a record, list or str, got "+typeOf(v), "wrap the value in a record")
+	}
+	for k := range headers {
+		if strings.EqualFold(k, "content-type") {
+			return b, nil
+		}
+	}
+	headers["Content-Type"] = ct
+	return b, nil
+}
+
+// allowed refuses a host the action has no permission for; it is asked before every request and redirect.
+func (f *frame) allowed(u *url.URL) *errs.Error {
+	if f.perms.Host(u.Hostname()) {
+		return nil
+	}
+	who := "this script"
+	if f.act != nil {
+		who = f.act.Kind + " " + f.act.Name
+	}
+	return errs.New("permission_denied", who+" may not call "+u.Hostname(), `add: allow { net = ["`+u.Hostname()+`"] }`)
+}
+
+func httpStep(f *frame, s *ast.Step) (any, *errs.Error) {
+	q, err := f.build(s)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.allowed(q.url); err != nil {
+		return nil, err
+	}
+	h, err := f.host()
+	if err != nil {
+		return nil, err
+	}
+	kind := httpRead
+	switch s.Name {
+	case "POST", "PUT", "PATCH", "DELETE":
+		kind = httpWrite
+		hasKey := false
+		for k := range q.headers {
+			hasKey = hasKey || strings.EqualFold(k, "Idempotency-Key")
+		}
+		if f.policy(s).Safe && !hasKey {
+			q.headers["Idempotency-Key"] = rand.Text() // once per logical call, so every retry reuses it
+		}
+	}
+	var out any
+	err = f.try(s, q.limit, kind, func(ctx context.Context, _ int) error { // one try is the whole redirect chain
+		v, e, after := f.exchange(ctx, h, q)
+		out = v
+		if e != nil && after > 0 {
+			return &afterErr{e, after}
+		}
+		if e != nil {
+			return e
+		}
+		return nil
+	})
+	if err != nil && err.Status != 0 && out != nil { // raw: out of retries on a transient status, so give back the last response
+		return out, nil
+	}
+	return out, err
+}
+
+// exchange sends the request and follows its redirects. It returns how long the server asked us to wait, if it did.
+func (f *frame) exchange(ctx context.Context, h host.Host, q *request) (any, *errs.Error, time.Duration) {
+	method, u, headers, body := q.method, q.url, q.headers, q.body
+	var resp *host.HTTPResponse
+	for hop := 0; ; hop++ {
+		r, e := h.HTTP(ctx, host.HTTPRequest{Method: method, URL: u.String(), Headers: headers, Body: body})
+		if e != nil {
+			return nil, f.hostErr(e), 0
+		}
+		resp = r
+		loc := r.Headers["location"]
+		if r.Status < 300 || r.Status > 399 || r.Status == 304 || loc == "" {
+			break
+		}
+		if hop == maxRedirect {
+			return nil, errs.New("http_error", fmt.Sprintf("%s %s was redirected more than %d times", method, u.Hostname(), maxRedirect), "check the URL; it may redirect in a loop"), 0
+		}
+		next, perr := u.Parse(loc)
+		if perr != nil || (next.Scheme != "http" && next.Scheme != "https") {
+			break
+		}
+		if err := f.allowed(next); err != nil { // a redirect may not leave the allowed hosts
+			return nil, err, 0
+		}
+		if next.Hostname() != u.Hostname() || (u.Scheme == "https" && next.Scheme == "http") {
+			headers = without(headers, q.secret...)
+		}
+		if r.Status != 307 && r.Status != 308 && method != "GET" && method != "HEAD" {
+			method, body = "GET", nil
+			headers = without(headers, "Content-Type")
+		}
+		u = next
+	}
+	transientStatus := resp.Status == 408 || resp.Status == 425 || resp.Status == 429 || resp.Status >= 500
+	if q.raw && !transientStatus {
+		v, e := f.response(resp)
+		return v, e, 0
+	}
+	if resp.Status < 200 || resp.Status > 299 || q.raw {
+		e := errs.New("http_error", fmt.Sprintf("%s %s returned %d: %s", method, u.Hostname(), resp.Status, f.short(string(resp.Body), snippetMax)), httpFix(resp.Status))
+		e.Status = resp.Status
+		e.Retryable = transientStatus
+		var after time.Duration
+		if s, err := strconv.Atoi(strings.TrimSpace(resp.Headers["retry-after"])); err == nil && s > 0 {
+			after = time.Duration(s) * time.Second
+		}
+		if q.raw { // the caller gets the response itself once the retries are used up
+			v, _ := f.response(resp)
+			return v, e, after
+		}
+		return nil, e, after
+	}
+	v, e := f.parsed(resp)
+	return v, e, 0
+}
+
+// short is s for a message: secrets are hidden before the cut, which could otherwise split one.
+func (f *frame) short(s string, max int) string {
+	s = f.rt.scrubText(s)
+	if len(s) <= max {
+		return strings.ToValidUTF8(s, "?")
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return strings.ToValidUTF8(s[:cut], "?") + "...[trimmed]"
+}
+
+func without(m map[string]string, keys ...string) map[string]string {
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		if !slices.ContainsFunc(keys, func(key string) bool { return strings.EqualFold(k, key) }) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func httpFix(status int) string {
+	switch {
+	case status == 401 || status == 403:
+		return "check that the key or token is set and valid, and that it may use this endpoint"
+	case status == 404:
+		return "check the URL and the ids in it"
+	case status == 429 || status >= 500:
+		return "the service is busy or failing; wait and try again, or add .retry(n) to the step"
+	}
+	return "read the response text in the message, then check the URL, the body and the headers"
+}
+
+// parsed gives a record, list or scalar for a JSON response, else the text.
+func (f *frame) parsed(r *host.HTTPResponse) (any, *errs.Error) {
+	if !strings.Contains(strings.ToLower(r.ContentType), "json") {
+		return strings.ToValidUTF8(string(r.Body), "?"), nil
+	}
+	if len(strings.TrimSpace(string(r.Body))) == 0 {
+		return nil, nil
+	}
+	v, err := value.Unmarshal(r.Body)
+	if err != nil {
+		return nil, errs.New("validation_error", "the response says it is JSON but is not: "+err.Error()+" (starts: "+f.short(string(r.Body), 80)+")", "check that the URL is the API endpoint and not a web page")
+	}
+	return v, nil
+}
+
+// response is what raw() returns.
+func (f *frame) response(r *host.HTTPResponse) (any, *errs.Error) {
+	body, err := f.parsed(r)
+	if err != nil {
+		return nil, err
+	}
+	headers := value.NewObject()
+	keys := make([]string, 0, len(r.Headers))
+	for k := range r.Headers {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		headers.Set(k, r.Headers[k])
+	}
+	o := value.NewObject()
+	o.Set("status", int64(r.Status))
+	o.Set("headers", headers)
+	o.Set("body", body)
+	return o, nil
+}

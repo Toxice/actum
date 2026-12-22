@@ -268,7 +268,21 @@ func (f *frame) callStep(a *ast.Action, s *ast.Step) (any, *errs.Error) {
 		}
 		args.Set(arg.Name, v)
 	}
-	return f.call(a, args)
+	var out any
+	err := f.attempt(s, actionCall, func(ctx context.Context, _ int) error {
+		g := *f
+		g.ctx = ctx
+		v, err := g.call(a, args)
+		out = v
+		if err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // call runs a in its own frame, with its own permissions and time limit, then checks its output.
