@@ -13,6 +13,7 @@ import (
 // Set is what one action (or script) may do. Read and Write hold absolute, cleaned folders.
 type Set struct {
 	Net, Run, Read, Write, MCP []string
+	ReadFiles, WriteFiles      []string // single files, absolute and cleaned
 	LLM, Store                 bool
 	Base                       string // folder relative paths resolve against: the folder of the .act file
 }
@@ -110,9 +111,25 @@ func progName(b string) string {
 
 // CanRead reports whether p is inside a readable or writable folder. `..` escapes are refused because the
 // path is cleaned before it is compared.
-func (s Set) CanRead(p string) bool { return inside(s.Abs(p), s.Read) || inside(s.Abs(p), s.Write) }
+func (s Set) CanRead(p string) bool {
+	a := s.Abs(p)
+	return inside(a, s.Read) || inside(a, s.Write) || is(a, s.ReadFiles) || is(a, s.WriteFiles)
+}
 
-func (s Set) CanWrite(p string) bool { return inside(s.Abs(p), s.Write) }
+func (s Set) CanWrite(p string) bool {
+	a := s.Abs(p)
+	return inside(a, s.Write) || is(a, s.WriteFiles)
+}
+
+// is reports that p is one of the files. Rel ignores case on Windows.
+func is(p string, files []string) bool {
+	for _, f := range files {
+		if rel, err := filepath.Rel(f, p); err == nil && rel == "." {
+			return true
+		}
+	}
+	return false
+}
 
 func inside(p string, dirs []string) bool {
 	for _, d := range dirs {
