@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
@@ -42,8 +43,16 @@ type GRPCRequest struct {
 // streamItemMin is what one streamed message counts at least, so endless empty messages still reach MaxBody.
 const streamItemMin = 100
 
+// maxGRPCConns bounds the connections a host keeps: an address can be built at run time.
+const maxGRPCConns = 64
+
 type grpcConn struct {
 	cc *grpc.ClientConn
+
+	// guarded by Real.grpcMu
+	uses   int    // calls using it now
+	last   uint64 // when it was last taken or given back; the smallest is the oldest
+	worked bool   // it has reached its server at least once
 
 	mu sync.Mutex
 	// reflected descriptors by service; shortcut: kept until the process ends, so a redeployed server with a
@@ -51,24 +60,62 @@ type grpcConn struct {
 	files map[string]*protoregistry.Files // keyed by service, and by service and .proto file
 }
 
-// conn gives the one connection to addr. NewClient does not connect until the first call.
-func (r *Real) conn(addr string, secure bool) (*grpcConn, error) {
+// conn gives the one connection to addr, and the func that gives it back. NewClient does not connect until
+// the first call.
+func (r *Real) conn(addr string, secure bool) (*grpcConn, func(), error) {
 	key := strconv.FormatBool(secure) + " " + addr
 	r.grpcMu.Lock()
 	defer r.grpcMu.Unlock()
-	if c := r.grpcConns[key]; c != nil {
-		return c, nil
+	c := r.grpcConns[key]
+	if c == nil {
+		cc, err := Dial(addr, secure)
+		if err != nil {
+			return nil, nil, err
+		}
+		if r.grpcConns == nil {
+			r.grpcConns = map[string]*grpcConn{}
+		}
+		r.trimGRPC(maxGRPCConns - 1)
+		c = &grpcConn{cc: cc, files: map[string]*protoregistry.Files{}}
+		r.grpcConns[key] = c
 	}
-	cc, err := Dial(addr, secure)
-	if err != nil {
-		return nil, err
+	c.uses++
+	r.grpcSeq++
+	c.last = r.grpcSeq
+	return c, func() { r.release(key, c) }, nil
+}
+
+// release gives a connection back. One that never reached its server is not kept.
+func (r *Real) release(key string, c *grpcConn) {
+	r.grpcMu.Lock()
+	defer r.grpcMu.Unlock()
+	c.uses--
+	r.grpcSeq++
+	c.last = r.grpcSeq
+	c.worked = c.worked || c.cc.GetState() == connectivity.Ready
+	if c.uses == 0 && !c.worked && r.grpcConns[key] == c {
+		delete(r.grpcConns, key)
+		c.cc.Close()
 	}
-	if r.grpcConns == nil {
-		r.grpcConns = map[string]*grpcConn{}
+	r.trimGRPC(maxGRPCConns)
+}
+
+// trimGRPC closes idle connections, the oldest first, until at most keep are left. Those in use stay, so
+// more than maxGRPCConns calls at once have more for as long as they run. Call it under grpcMu.
+func (r *Real) trimGRPC(keep int) {
+	for len(r.grpcConns) > keep {
+		oldest := ""
+		for k, c := range r.grpcConns {
+			if c.uses == 0 && (oldest == "" || c.last < r.grpcConns[oldest].last) {
+				oldest = k
+			}
+		}
+		if oldest == "" {
+			return
+		}
+		r.grpcConns[oldest].cc.Close()
+		delete(r.grpcConns, oldest)
 	}
-	c := &grpcConn{cc: cc, files: map[string]*protoregistry.Files{}}
-	r.grpcConns[key] = c
-	return c, nil
 }
 
 // Dial makes a connection with the limits of every Actum call. The address is dialled as written: no DNS
@@ -130,36 +177,20 @@ func withMeta(ctx context.Context, meta map[string]string) context.Context {
 
 func (r *Real) GRPC(ctx context.Context, q GRPCRequest) (any, error) {
 	what := q.Service + "/" + q.Method
-	c, err := r.conn(q.Addr, q.TLS)
+	c, done, err := r.conn(q.Addr, q.TLS)
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	ctx, cancel := context.WithCancel(withMeta(ctx, q.Meta)) // ending the call frees its stream
 	defer cancel()
 	files, method, err := c.find(ctx, q)
 	if err != nil {
 		return nil, grpcError(ctx, "the schema of "+what, err)
 	}
-	if method.IsStreamingClient() {
-		return nil, errs.New("grpc_error", what+" uses client streaming, which Actum cannot call", "call a unary or server-streaming method")
-	}
-	types := dynamicpb.NewTypes(files)
-	in := dynamicpb.NewMessage(method.Input())
-	if q.Body != nil {
-		b, err := value.Marshal(q.Body)
-		if errors.Is(err, value.ErrTooLarge) {
-			return nil, tooLarge("the request of " + what)
-		}
-		if err == nil {
-			err = protojson.UnmarshalOptions{Resolver: types}.Unmarshal(b, in)
-		}
-		if err != nil {
-			return nil, errs.New("validation_error", "the body does not fit "+string(method.Input().FullName())+": "+strings.TrimPrefix(err.Error(), "proto:"),
-				"give only the fields of the request message, with values of their types")
-		}
-	}
-	if proto.Size(in) > MaxBody {
-		return nil, tooLarge("the request of " + what)
+	types, in, err := requestMessage(files, method, q)
+	if err != nil {
+		return nil, err
 	}
 
 	// decode is one response as a value, and how long its JSON is
@@ -209,6 +240,52 @@ func (r *Real) GRPC(ctx context.Context, q GRPCRequest) (any, error) {
 		}
 		list = append(list, v)
 	}
+}
+
+// requestMessage is q's body as the request of method, or why it cannot be sent. A mocked call asks the same
+// (CheckGRPC), so a test cannot pass on a request that the real call refuses.
+func requestMessage(files *protoregistry.Files, method protoreflect.MethodDescriptor, q GRPCRequest) (*dynamicpb.Types, *dynamicpb.Message, error) {
+	what := q.Service + "/" + q.Method
+	if method.IsStreamingClient() {
+		return nil, nil, errs.New("grpc_error", what+" uses client streaming, which Actum cannot call", "call a unary or server-streaming method")
+	}
+	types := dynamicpb.NewTypes(files)
+	in := dynamicpb.NewMessage(method.Input())
+	if q.Body != nil {
+		b, err := value.Marshal(q.Body)
+		if errors.Is(err, value.ErrTooLarge) {
+			return nil, nil, tooLarge("the request of " + what)
+		}
+		if err == nil {
+			err = protojson.UnmarshalOptions{Resolver: types}.Unmarshal(b, in)
+		}
+		if err != nil {
+			return nil, nil, errs.New("validation_error", "the body does not fit "+string(method.Input().FullName())+": "+strings.TrimPrefix(err.Error(), "proto:"),
+				"give only the fields of the request message, with values of their types")
+		}
+	}
+	if proto.Size(in) > MaxBody {
+		return nil, nil, tooLarge("the request of " + what)
+	}
+	return types, in, nil
+}
+
+// CheckGRPC checks q against its .proto file or the cache, without a connection. With neither there is
+// nothing to check.
+func CheckGRPC(q GRPCRequest) error {
+	files, serr := grpcschema.Source(q.Dir, q.Proto, q.CacheDir, q.Addr, q.Service)
+	if serr != nil {
+		return serr
+	}
+	if files == nil {
+		return nil
+	}
+	m, serr := grpcschema.Method(files, q.Service, q.Method, "check the method name in the address")
+	if serr != nil {
+		return serr
+	}
+	_, _, err := requestMessage(files, m, q)
+	return err
 }
 
 // find gives the method's descriptor and the files it came from: the .proto file, else the cache, else

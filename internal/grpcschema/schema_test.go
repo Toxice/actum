@@ -173,3 +173,26 @@ func TestMessageTypeEnds(t *testing.T) {
 		t.Fatalf("the type is %d bytes of text", n)
 	}
 }
+
+// Past the field budget a type is any, never a record that lacks some of its fields.
+func TestMessageTypeHasNoShortRecords(t *testing.T) {
+	var src strings.Builder
+	src.WriteString(`syntax = "proto3"; package p; message M12 { string x = 1; }` + "\n")
+	for i := 11; i >= 0; i-- {
+		n, m := strconv.Itoa(i), strconv.Itoa(i+1)
+		src.WriteString("message M" + n + " { M" + m + " a = 1; M" + m + " b = 2; }\n")
+	}
+	src.WriteString("message Resp { M0 first = 1; M0 second = 2; string request_id = 3; }\nservice S { rpc Get(Resp) returns (Resp); }")
+	dir := files(t, map[string]string{"x.proto": src.String()})
+	md, _, perr := grpcschema.Find(dir, "x.proto", dir, "h:1", "p.S", "Get")
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	got := grpcschema.MessageType(md.Output()).String()
+	if !strings.Contains(got, "request_id: str") || !strings.Contains(got, "second: ") {
+		t.Errorf("a field of the response is missing: ...%s", got[max(0, len(got)-200):])
+	}
+	if a, b := strings.Count(got, "{a: "), strings.Count(got, ", b: "); a != b {
+		t.Errorf("%d records with a, %d of them with b", a, b)
+	}
+}
