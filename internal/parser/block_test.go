@@ -248,6 +248,8 @@ func TestParseBlockErrors(t *testing.T) {
 		{`mcp "m" { auth = K }`, "bad_block", "one of"},
 		{`api "a" { timeout = 1s }`, "bad_block", "base"},
 		{`hook "h" { fail = maybe, do { 1 } }`, "bad_block", "open"},
+		{`hook "h" { timeout = 1s }`, "bad_block", "description, on, match, fail, do"},
+		{`hook "h" { allow { net = ["x.com"] } }`, "bad_block", "description, on, match, fail, do"},
 		{`action "a" { allow { fs = ["x"] } }`, "bad_block", "net"},
 		{`servr "x" { }`, "parse_error", "server"},
 		{`test "t" { mock SAVE "k" }`, "parse_error", "KV"},
