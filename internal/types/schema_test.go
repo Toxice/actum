@@ -7,7 +7,7 @@ import (
 
 	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/parser"
+	"github.com/toxice/actum/internal/v1/parser"
 )
 
 func js(t *testing.T, ty Type) string {

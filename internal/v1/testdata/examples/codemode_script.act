@@ -1,0 +1,16 @@
+use "./notes.act"
+use "./daily_digest.act"
+
+// A script has no allow clauses: it reaches the store and the network only through the actions it calls.
+let titles = ["alpha", "beta", "gamma"]
+let previews = par(titles, (t) => preview_note(t, "from a script"))
+let counts = par(previews, (p) => record_day(p.line).count)
+log("recorded {counts.len()} entries", {last: counts.last()})
+
+test "preview_note and record_day work through par" {
+  let previews = par(["a", "b"], (t) => preview_note(t, "x"))
+  expect previews[1].line == "b: x"
+  let counts = par(previews, (p) => record_day(p.line).count)
+  expect counts.len() == 2
+  expect read_digest().len() == 2
+}

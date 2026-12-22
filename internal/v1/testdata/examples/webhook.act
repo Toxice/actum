@@ -1,0 +1,31 @@
+server orders "Order intake"
+
+secret ORDERS_TOKEN
+
+action save_order(id: str "Order id", total: float "Order total") -> {count: int}
+  "Store an order and return how many orders are stored."
+  allow store
+{
+  if total < 0 {
+    fail("bad_total", "The total of order {id} is negative", fix: "Send a total of 0 or more")
+  }
+  let orders = store.update("orders", (old) => old + [{id, total}], [])
+  return {count: orders.len()}
+}
+
+webhook "/orders" do save_order token ORDERS_TOKEN
+
+test "save_order counts orders" {
+  expect save_order("o1", 12.5).count == 1
+  expect save_order("o2", 3).count == 2
+}
+
+test "save_order rejects a negative total" {
+  let code = ""
+  try {
+    save_order("o3", -1)
+  } catch e {
+    code = e.code
+  }
+  expect code == "bad_total"
+}

@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/actum/internal/v1/program"
 )
 
 // Package variables so tests can replace the PATH lookup and the command, and never run a real railway.

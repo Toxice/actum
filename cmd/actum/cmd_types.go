@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/mcpserve"
+	"github.com/toxice/actum/internal/v1/ast"
+	"github.com/toxice/actum/internal/v1/mcpserve"
 )
 
 func cmdTypes(args []string, stdout, stderr io.Writer) int {

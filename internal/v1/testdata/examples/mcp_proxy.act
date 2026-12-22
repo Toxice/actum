@@ -1,0 +1,30 @@
+server proxy "Front for another MCP server"
+
+// "./data" resolves against the directory actum is launched from, and npx must be able to run the filesystem MCP server.
+// A real server may not return {content} as structured content; only the mocks in the tests below do.
+mcp files = stdio "npx -y @modelcontextprotocol/server-filesystem ./data"
+
+action read_note(path: str "File path inside the shared folder") -> str
+  "Read a note through the filesystem MCP server."
+  allow mcp "files"
+  retry 2 safe
+{
+  let r = files.read_file({path})
+  return r.content
+}
+
+test "read_note returns the remote content" {
+  mock mcp files.read_file -> {content: "hello"}
+  expect read_note("a.txt") == "hello"
+}
+
+test "read_note surfaces a remote error" {
+  mock mcp files.read_file fail("mcp_error", "no such file")
+  let code = ""
+  try {
+    read_note("missing.txt")
+  } catch e {
+    code = e.code
+  }
+  expect code == "mcp_error"
+}

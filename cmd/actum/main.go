@@ -9,9 +9,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/toxice/actum/internal/check"
 	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/actum/internal/v1/check"
+	"github.com/toxice/actum/internal/v1/program"
 )
 
 const version = "0.1.0"

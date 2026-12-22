@@ -1,0 +1,114 @@
+// Package serve runs an Actum program over HTTP: MCP at /mcp, webhooks, /healthz and the scheduler (spec 5.13 to 5.15).
+package serve
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/v1/interp"
+	"github.com/toxice/actum/internal/v1/mcpserve"
+)
+
+const tokenEnv = "ACTUM_TOKEN"
+
+// isLocal reports whether addr listens on this machine only. An empty host (":8080") counts as local, as the spec says.
+func isLocal(addr string) (bool, *errs.Error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false, errs.New("bad_address", fmt.Sprintf("cannot read the address %q: %v", addr, err), "write it as host:port, for example :8080 or 127.0.0.1:8080")
+	}
+	if ip := net.ParseIP(host); host == "" || strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback() {
+		return true, nil
+	}
+	return false, nil
+}
+
+// listenAddr is where to bind. An empty host means this machine only, so ":8080" listens on 127.0.0.1, not on every interface.
+func listenAddr(addr string) string {
+	if host, port, err := net.SplitHostPort(addr); err == nil && host == "" {
+		return net.JoinHostPort("127.0.0.1", port)
+	}
+	return addr
+}
+
+// build checks the start-up conditions and returns the HTTP handler and the scheduler (not yet started).
+func build(ctx context.Context, rt *interp.Runtime, addr, dataDir string) (http.Handler, *scheduler, *errs.Error) {
+	local, e := isLocal(addr)
+	if e != nil {
+		return nil, nil, e
+	}
+	token, _ := rt.Host.Getenv(tokenEnv)
+	if token == "" && !local {
+		return nil, nil, errs.New("missing_secret", tokenEnv+" is not set, and "+addr+" is not a local address", "set "+tokenEnv+" in the environment or in .env, or listen on localhost: --http 127.0.0.1:8080")
+	}
+	if token != "" {
+		rt.Secrets[tokenEnv] = token // so every response and log hides it
+	}
+	for _, w := range rt.Prog.Webhooks {
+		if rt.Secrets[w.Token] == "" {
+			return nil, nil, errs.At(w.Pos, "missing_secret", "the token secret "+w.Token+" of webhook "+w.Path+" has no value", "set "+w.Token+" in the environment or in .env")
+		}
+	}
+	sc := newScheduler(rt, dataDir)
+	if e := sc.add(ctx, rt.Prog.Schedules); e != nil {
+		return nil, nil, e
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", requireToken(rt, token, mcpserve.HTTPHandler(mcpserve.Build(rt))))
+	mux.Handle("/hooks/", hooks(rt, rt.Prog.Webhooks))
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"ok":true}`)
+	})
+	return mux, sc, nil
+}
+
+// requireToken demands the bearer token when one is set; an empty token lets everyone in (localhost only).
+func requireToken(rt *interp.Runtime, token string, next http.Handler) http.Handler {
+	if token == "" {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !tokenOK(bearer(r, false), token) {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			writeErr(rt, w, http.StatusUnauthorized, errs.New("unauthorized", "missing or wrong token", "send Authorization: Bearer $"+tokenEnv))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// Run serves rt's program on addr until ctx ends, then shuts down and waits for running schedules. It returns nil on a clean stop.
+func Run(ctx context.Context, rt *interp.Runtime, addr string, dataDir string) error {
+	h, sc, e := build(ctx, rt, addr, dataDir)
+	if e != nil {
+		return e
+	}
+	ln, err := net.Listen("tcp", listenAddr(addr))
+	if err != nil {
+		return errs.New("listen_failed", rt.ScrubText(err.Error()), "pick another port with --http, or stop the program that uses this one")
+	}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	sc.start()
+	sc.logJSON(map[string]any{"event": "listening", "addr": ln.Addr().String(), "schedules": len(rt.Prog.Schedules), "webhooks": len(rt.Prog.Webhooks)})
+	failed := make(chan error, 1)
+	go func() { failed <- srv.Serve(ln) }()
+	select {
+	case err := <-failed:
+		sc.stop()
+		return errs.New("serve_failed", rt.ScrubText(err.Error()), "restart the server")
+	case <-ctx.Done():
+	}
+	shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shut); err != nil { // a client holding an MCP stream open can outlast the timeout
+		srv.Close()
+	}
+	sc.stop()
+	return nil
+}
