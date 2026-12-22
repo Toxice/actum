@@ -49,3 +49,42 @@ func TestToolInputCannotStopABlock(t *testing.T) {
 		t.Errorf("stop hook on PreToolUse: exit %d", exit)
 	}
 }
+
+// Neither a cut-off event nor a stray stop_hook_active turns a guard off.
+func TestGuardIsNotSwitchedOffByTheEvent(t *testing.T) {
+	rt := newRT(t, block("block_all", pre, `DENY("blocked")`)+block("after", "on = after_tool", `DENY("no")`))
+	for _, name := range []string{"PreToolUse", ""} {
+		in := `{"stop_hook_active":true,"tool_name":"Bash","tool_input":{}}`
+		if name != "" {
+			in = `{"hook_event_name":"` + name + `",` + in[1:]
+		}
+		if out, exit, line := Run(rt, "block_all", []byte(in)); exit != 0 || !strings.Contains(string(out), `"deny"`) {
+			t.Errorf("event %q: exit %d out %s %s", name, exit, out, line)
+		}
+		if Active([]byte(in)) {
+			t.Errorf("event %q: Active", name)
+		}
+	}
+	big := []byte(`{"hook_event_name":"PreToolUse","tool_name":"mcp__s__t","tool_input":{"stop_hook_active":true,"pad":"` + strings.Repeat("a", MaxInput) + `"}}`)
+	for _, in := range [][]byte{big[:MaxInput+1], []byte(`{"tool_input":{"stop_hook_active":true`), []byte(`{"stop_hook_active":true, broken`)} {
+		if _, exit, _ := Run(rt, "block_all", in); exit != 2 || FailCode(in) != 2 {
+			t.Errorf("%.60s: exit %d, FailCode %d", in, exit, FailCode(in))
+		}
+	}
+	// a broken event for an after_tool hook is not a Stop either
+	if out, exit, _ := Run(rt, "after", []byte(`{"stop_hook_active":true,"tool_name":"Bash"}`)); exit != 0 || !strings.Contains(string(out), `"block"`) {
+		t.Errorf("after_tool with a nameless event: exit %d out %s", exit, out)
+	}
+}
+
+// Once the hook is known, its declared event decides the exit code too.
+func TestFailCodeFollowsTheDeclaredHook(t *testing.T) {
+	rt := newRT(t, block("guard", pre, `DENY("x")`)+block("finish", stop, `DENY("x")`))
+	nameless := []byte(`{"stop_hook_active":false}`)
+	if got := FailCodeFor(rt.Prog.Actions["guard"], nameless); got != 2 {
+		t.Errorf("guard: %d", got)
+	}
+	if got := FailCodeFor(rt.Prog.Actions["finish"], []byte(`{"broken`)); got != 1 {
+		t.Errorf("stop hook: %d", got)
+	}
+}

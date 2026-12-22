@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/interp"
 	"github.com/toxice/actum/internal/program"
 	"github.com/toxice/actum/internal/value"
@@ -26,50 +27,85 @@ const grace = 5 * time.Second
 
 var events = map[string]string{"before_tool": "PreToolUse", "after_tool": "PostToolUse", "stop": "Stop"}
 
-var stopRe = regexp.MustCompile(`"hook_event_name"\s*:\s*"(Subagent)?Stop"|"stop_hook_active"`)
-
-// top is the event's own fields, for valid JSON. What the model wrote sits deeper, in tool_input, and must not
-// decide what kind of event this is.
-func top(stdin []byte) (fields map[string]json.RawMessage, name string, valid bool) {
-	err := json.Unmarshal(stdin, &fields)
-	if err != nil && !json.Valid(stdin) && !strings.Contains(err.Error(), "exceeded max depth") {
-		return nil, "", false
+// top reads the event's own fields, the top level of the object, as far as the input goes. What the model wrote
+// sits deeper, in tool_input, and must not decide what kind of event this is. whole is false for input that is
+// cut off or broken; active and hasActive are stop_hook_active.
+func top(stdin []byte) (name string, active, hasActive, whole bool) {
+	dec := json.NewDecoder(bytes.NewReader(stdin))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return
 	}
-	_ = json.Unmarshal(fields["hook_event_name"], &name)
-	return fields, name, true
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return
+		}
+		var value json.Token
+		for depth := 0; ; { // the whole value, without building it, however deep it is
+			t, err := dec.Token()
+			if err != nil {
+				return
+			}
+			if depth == 0 {
+				value = t
+			}
+			switch t {
+			case json.Delim('{'), json.Delim('['):
+				depth++
+			case json.Delim('}'), json.Delim(']'):
+				depth--
+			}
+			if depth == 0 {
+				break
+			}
+		}
+		switch key {
+		case "hook_event_name":
+			name, _ = value.(string)
+		case "stop_hook_active":
+			hasActive = true
+			active = value == true
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return
+	}
+	_, err := dec.Token()
+	whole = err == io.EOF
+	return
 }
 
-// IsStop reports a Stop event. Nothing may block one, or the agent could never finish, so it reads even
-// broken input.
+func stopName(name string) bool { return name == "Stop" || name == "SubagentStop" }
+
+// IsStop reports a Stop event. Nothing may block one, or the agent could never finish. A broken or cut-off
+// event is one only when its own top level already says so.
 func IsStop(stdin []byte) bool {
-	fields, name, valid := top(stdin)
-	if !valid {
-		return stopRe.Match(stdin)
-	}
-	_, active := fields["stop_hook_active"]
-	return name == "Stop" || name == "SubagentStop" || name == "" && active
+	name, _, hasActive, whole := top(stdin)
+	return stopName(name) || name == "" && hasActive && whole
 }
 
-// preToolUse reports an event that a failure should block.
-func preToolUse(stdin []byte) bool {
-	_, name, valid := top(stdin)
-	if !valid {
-		return bytes.Contains(stdin, []byte(`"PreToolUse"`))
-	}
-	return name == "PreToolUse"
-}
-
-// Active reports that the harness is already continuing because of a stop hook.
+// Active reports a Stop event whose harness is already continuing because of a stop hook.
 func Active(stdin []byte) bool {
-	var in struct {
-		Active bool `json:"stop_hook_active"`
-	}
-	return json.Unmarshal(stdin, &in) == nil && in.Active
+	name, active, _, whole := top(stdin)
+	return stopName(name) && active && whole
 }
 
 // FailCode is the exit code of a hook that could not answer: 2 blocks in Claude Code, 1 only shows the error.
 func FailCode(stdin []byte) int {
 	if IsStop(stdin) {
+		return 1
+	}
+	return 2
+}
+
+// FailCodeFor is FailCode once the hook is known: one declared on = stop is treated as a Stop, and a guard
+// is not unless the event names itself Stop.
+func FailCodeFor(a *ast.Action, stdin []byte) int {
+	name, _, _, _ := top(stdin)
+	switch {
+	case a == nil || a.Kind != "hook":
+		return FailCode(stdin)
+	case a.On == "stop" && name != "PreToolUse" || stopName(name):
 		return 1
 	}
 	return 2
@@ -81,12 +117,14 @@ func Run(rt *interp.Runtime, name string, stdin []byte) (stdout []byte, exit int
 	if Active(stdin) {
 		return nil, 0, ""
 	}
+	// the declared event counts too: a stop hook is treated as one, and a guard never is
+	name0, active, _, whole := top(stdin)
+	if a := rt.Prog.Actions[name]; a != nil && a.Kind == "hook" && a.On == "stop" && name0 == "" && active && whole {
+		return nil, 0, ""
+	}
 	fail := func(msg string) ([]byte, int, string) {
 		a := rt.Prog.Actions[name]
-		code := FailCode(stdin)
-		if a != nil && a.Kind == "hook" && a.On == "stop" && !preToolUse(stdin) {
-			code = 1
-		}
+		code := FailCodeFor(a, stdin)
 		return nil, code, rt.ScrubText(msg)
 	}
 	defer func() {
