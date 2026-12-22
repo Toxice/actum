@@ -16,6 +16,8 @@ import (
 
 const tokenEnv = "ACTUM_TOKEN"
 
+var shutdownLimit = 5 * time.Second // a var so a test can shorten it
+
 // isLocal reports whether addr listens on this machine only. An empty host (":8080") counts as local, as the spec says.
 func isLocal(addr string) (bool, *errs.Error) {
 	host, _, err := net.SplitHostPort(addr)
@@ -58,6 +60,7 @@ func build(ctx context.Context, rt *interp.Runtime, addr, dataDir string) (http.
 		}
 	}
 	sc := newScheduler(rt, dataDir)
+	sc.calls = newCalls(rt)
 	if e := sc.add(ctx, rt.Prog.Schedules); e != nil {
 		return nil, nil, e
 	}
@@ -68,14 +71,14 @@ func build(ctx context.Context, rt *interp.Runtime, addr, dataDir string) (http.
 		guard = func(h http.Handler) http.Handler { return requireLoopbackHost(rt, h) }
 	}
 	mux.Handle("/mcp", guard(mcpserve.HTTPHandler(mcpserve.Build(rt), token != "")))
-	mux.Handle("/hooks/", hooks(rt, rt.Prog.Webhooks))
+	mux.Handle("/hooks/", hooks(sc.calls, rt.Prog.Webhooks))
 	if s := rt.Prog.Server; s != nil && s.A2A != nil && rt.Prog.Actions[s.A2A.Action] != nil {
 		var card http.Handler = agentCard(rt, token != "") // public when there is a token: clients read it first
 		if token == "" {
 			card = requireLoopbackHost(rt, card)
 		}
 		mux.Handle("GET /.well-known/agent-card.json", card)
-		mux.Handle("/a2a", guard(a2aEndpoint(rt)))
+		mux.Handle("/a2a", guard(a2aEndpoint(sc.calls)))
 	}
 	var health http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -140,10 +143,11 @@ func Run(ctx context.Context, rt *interp.Runtime, addr string, dataDir string) e
 		return errs.New("serve_failed", rt.ScrubText(err.Error()), "restart the server")
 	case <-ctx.Done():
 	}
-	shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shut, cancel := context.WithTimeout(context.Background(), shutdownLimit)
 	defer cancel()
 	if err := srv.Shutdown(shut); err != nil { // a client holding an MCP stream open can outlast the timeout
 		srv.Close()
+		sc.calls.stop()
 	}
 	sc.stop()
 	return nil

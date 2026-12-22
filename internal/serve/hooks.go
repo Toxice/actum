@@ -67,7 +67,8 @@ func statusOf(e *errs.Error) int {
 }
 
 // hooks serves POST /hooks/<path> for each webhook block (design 5.6).
-func hooks(rt *interp.Runtime, all []*ast.Webhook) http.Handler {
+func hooks(c *calls, all []*ast.Webhook) http.Handler {
+	rt := c.rt
 	byPath := map[string]*ast.Webhook{}
 	for _, w := range all {
 		byPath[strings.Trim(w.Path, "/")] = w
@@ -97,7 +98,7 @@ func hooks(rt *interp.Runtime, all []*ast.Webhook) http.Handler {
 			return
 		}
 		args = onlyParams(rt.Prog.Actions[w.Action], args)
-		v, e := rt.Call(r.Context(), w.Action, args)
+		v, e := c.run(r, w.Action, args)
 		if e != nil {
 			writeErr(rt, rw, statusOf(e), e)
 			return

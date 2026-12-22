@@ -88,7 +88,8 @@ func agentCard(rt *interp.Runtime, needsToken bool) http.HandlerFunc {
 	}
 }
 
-func a2aEndpoint(rt *interp.Runtime) http.Handler {
+func a2aEndpoint(c *calls) http.Handler {
+	rt := c.rt
 	action := rt.Prog.Actions[rt.Prog.Server.A2A.Action]
 	kept := &tasks{byID: map[string][]byte{}}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -157,7 +158,7 @@ func a2aEndpoint(rt *interp.Runtime) http.Handler {
 				refuse(bad.Code, bad.Message)
 				return
 			}
-			task := runTask(rt, r, action.Name, args, p.Message.ContextID)
+			task := runTask(c, r, action.Name, args, p.Message.ContextID)
 			b, err := json.Marshal(task)
 			if err != nil {
 				refuse(-32603, "cannot encode the task")
@@ -248,12 +249,13 @@ func messageArgs(rt *interp.Runtime, a *ast.Action, parts []a2a.Part) (*value.Ob
 
 // runTask runs the action and gives the finished task. Secrets are hidden in the result before it is put
 // into a string, where a second escaping would carry them past the scrubber.
-func runTask(rt *interp.Runtime, r *http.Request, action string, args *value.Object, contextID string) a2a.Task {
+func runTask(c *calls, r *http.Request, action string, args *value.Object, contextID string) a2a.Task {
+	rt := c.rt
 	if contextID == "" || len(contextID) > 200 {
 		contextID = rand.Text()
 	}
 	task := a2a.Task{ID: rand.Text(), ContextID: contextID, Status: a2a.Status{State: "TASK_STATE_COMPLETED", Timestamp: time.Now().UTC().Format(time.RFC3339)}}
-	v, e := rt.Call(r.Context(), action, args)
+	v, e := c.run(r, action, args)
 	var b []byte
 	if e == nil {
 		var err error
