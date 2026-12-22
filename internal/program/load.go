@@ -2,6 +2,8 @@
 package program
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -99,10 +101,42 @@ func (l *loader) display(abs string) string {
 	return filepath.ToSlash(abs)
 }
 
+// Limits of what use may pull in.
+const (
+	maxUsed     = 200
+	maxUsedSize = 1 << 20
+)
+
+func isAct(p string) bool { return strings.EqualFold(filepath.Ext(p), ".act") }
+
+// readUsed reads a used file: a regular file of at most 1 MB.
+func readUsed(abs string) ([]byte, error) {
+	st, err := os.Stat(abs) // before Open, which would wait on a pipe
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, errors.New("it is not a regular file")
+	}
+	f, err := os.Open(abs)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxUsedSize+1))
+	if err == nil && len(b) > maxUsedSize {
+		err = errors.New("it is larger than 1 MB")
+	}
+	return b, err
+}
+
 // load reads one file, then the files it uses, then adds its own symbols. stack holds the files being loaded, for cycle detection.
 func (l *loader) load(abs string, stack []string, usedAt errs.Pos, decls *[]ast.TypeDecl) {
 	name := l.display(abs)
 	src, err := os.ReadFile(abs)
+	if usedAt.Line > 0 {
+		src, err = readUsed(abs)
+	}
 	if err != nil {
 		e := errs.New("not_found", "cannot read "+name+": "+err.Error(), "check that the file exists and the path is right")
 		if usedAt.Line > 0 {
@@ -127,7 +161,20 @@ func (l *loader) load(abs string, stack []string, usedAt errs.Pos, decls *[]ast.
 			l.add(errs.At(u.Pos, "parse_error", "use cycle: "+strings.Join(cycle, " -> "), "remove one of the use lines so the files no longer use each other in a circle"))
 			continue
 		}
+		// only Actum source is read, by its own name and by what a link leads to: an error quotes what it read
+		real, err := filepath.EvalSymlinks(dep)
+		if err != nil {
+			real = dep // missing: the read reports it
+		}
+		if !isAct(dep) || !isAct(real) {
+			l.add(errs.At(u.Pos, "validation_error", "use takes only .act files, not "+depName, `write use "./file.act"`))
+			continue
+		}
 		if !l.seen[key(dep)] {
+			if len(l.seen) > maxUsed { // seen holds the entry file too
+				l.add(errs.At(u.Pos, "too_large", "a program may use at most 200 files", "put related blocks in one file"))
+				break
+			}
 			l.load(dep, stack, u.Pos, decls)
 		}
 	}

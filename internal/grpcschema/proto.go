@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/bufbuild/protocompile"
 	"github.com/bufbuild/protocompile/protoutil"
+	"github.com/bufbuild/protocompile/reporter"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
@@ -53,6 +55,18 @@ func depth(b []byte) int {
 	return most
 }
 
+// position keeps only where a .proto is wrong. The compiler's words quote the file, which is not Actum source.
+func position(err error) error {
+	var at reporter.ErrorWithPos
+	switch {
+	case errors.As(err, &at):
+		return fmt.Errorf("%s: a syntax, type or import error there", at.GetPosition())
+	case errors.Is(err, fs.ErrNotExist):
+		return errors.New("a file it needs does not exist")
+	}
+	return errors.New("the compiler cannot read it")
+}
+
 // LoadProto compiles the .proto file at name under dir. Imports are read from its folder, never outside it
 // (os.Root also stops a link that leads out); google/protobuf/*.proto are bundled.
 func LoadProto(dir, name string) (files *protoregistry.Files, out *errs.Error) {
@@ -76,7 +90,17 @@ func LoadProto(dir, name string) (files *protoregistry.Files, out *errs.Error) {
 
 	var mu sync.Mutex
 	count := 0
+	var refused error // why open said no, in words of our own
+	refuse := func(why string) (io.ReadCloser, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		refused = errors.New(why)
+		return nil, refused
+	}
 	open := func(imp string) (io.ReadCloser, error) {
+		if path.Ext(imp) != ".proto" {
+			return refuse("an import does not end in .proto")
+		}
 		if !filepath.IsLocal(filepath.FromSlash(imp)) {
 			return nil, fs.ErrNotExist
 		}
@@ -95,11 +119,11 @@ func LoadProto(dir, name string) (files *protoregistry.Files, out *errs.Error) {
 		mu.Unlock()
 		switch {
 		case len(b) > maxProtoFile:
-			return nil, errors.New(imp + " is larger than 1 MB")
+			return refuse("an imported file is larger than 1 MB")
 		case n > maxProtoFiles:
-			return nil, errors.New("more than 200 files are imported")
+			return refuse("more than 200 files are imported")
 		case depth(b) > maxNesting:
-			return nil, errors.New(imp + " nests too deeply")
+			return refuse("an imported file nests too deeply")
 		}
 		return io.NopCloser(bytes.NewReader(b)), nil
 	}
@@ -108,7 +132,12 @@ func LoadProto(dir, name string) (files *protoregistry.Files, out *errs.Error) {
 	defer cancel()
 	compiled, err := c.Compile(ctx, base)
 	if err != nil {
-		return fail(err)
+		mu.Lock()
+		defer mu.Unlock()
+		if refused != nil {
+			return fail(refused)
+		}
+		return fail(position(err))
 	}
 	// rebuilt from the plain descriptors, the same form reflection and the cache give
 	set := &descriptorpb.FileDescriptorSet{}
@@ -128,7 +157,7 @@ func LoadProto(dir, name string) (files *protoregistry.Files, out *errs.Error) {
 		add(f)
 	}
 	if files, err = Resolve(set); err != nil {
-		return fail(err)
+		return fail(errors.New("its types do not fit together"))
 	}
 	return files, nil
 }
