@@ -10,14 +10,17 @@ Actum is a small programming language that AI agents write and run. Its jobs are
 - **Milestones 1 and 2 done and reviewed (Tasks 1-15):** the whole CLI runs v2: check, test, run, types, serve (stdio and HTTP), Code Mode, schedules, webhooks, deploy. `internal/v1` is deleted except the lexer and old examples that the VS Code grammar test reads (Task 21 removes them).
 - **Hooks (Task 16) and A2A (Tasks 19-20) done and reviewed.** Not tried inside live Claude Code or against another vendor's agent.
 - **Grammar, guide, skill, README (Tasks 21-22) done and reviewed.** Version 0.2.0. Decisions: `docs/v2-rulings.md` (complete up to Task 22; later ones are in the ledger).
-- **Eval (Task 23, first half) done:** Haiku, guide only: 4 of 5 programs pass `check` on the first try, 5 of 5 on the second. Meets the bar, but v1 had 5 of 5 on the first try, so design section 8 item 5 says: decide on the chain syntax with the user before going on. The one failure was `.as(text)`: `text` is a step name and the guide does not warn. Details: `evals/results.md`.
-- **STOPPED HERE for the user's decisions:**
-  1. Keep the chain syntax? Recommended: yes, and fix three guide gaps (step names cannot be used in `.as()`; `retry(n)` means n more tries on temporary failures; a folder in `allow` is written `"./docs"`), then run the 5 tasks again and record both runs.
-  2. gRPC: may we add `github.com/bufbuild/protocompile` to read `.proto` files, and keep field names as written there (`amount_cents`)? Recommended: yes to both.
-  3. May `.header(...)` and `.catch("code", ...)` repeat on one step? The design refuses any option twice. Recommended: yes, for those two only.
-  4. `examples/codemode_script.act` is 19 lines, over the 10% growth limit (17). `TestLineCount` pins it. Recommended: accept.
-- **Left to build:** gRPC (Tasks 17-18), whole-branch review (Task 23 Step 4), the user's own check inside Claude Code. `GRPC` passes `check` today but fails when it runs.
-- Not checked: hooks inside live Claude Code, A2A against another vendor's agent, `-race` (CI runs it, and the branch is not pushed). `dist/` still holds v1 binaries: run `bash scripts/build.sh` before a deploy.
+- **gRPC (Tasks 17-18) done and reviewed.** Licences allow the new libraries; their texts are in `THIRD_PARTY_LICENSES.md`. Tested live over TLS.
+- **Eval (Task 23) done twice** with Haiku, guide only. `check` on the first try: 4 of 5, then 5 of 5. Own tests green on the first try: 5 of 5, then 3 of 5. The user keeps the chain syntax. See `evals/results.md`.
+- **User changes of 2026-12-22, built:** `header()` and `catch("code", X)` may repeat on one step; A2A 0.3 next to 1.0. Both are in the design doc.
+- **Live tests:** hooks in Claude Code 2.1.355 (deny, note, stop, broken file) work. A2A 1.0 and 0.3 work both ways with the official a2a-sdk 1.4.1. Gemini CLI could not be tried (Google refuses this login); Antigravity has no A2A.
+- **First review (fresh Opus):** 7 findings, all fixed, attacks repeated.
+- **Second review (Antigravity, Gemini):** 32 findings, 31 real, 1 rejected (R1). Batch one (S1-S10, L1-L10) is fixed. Batch two (R2-R6, Q1-Q6) was started after it: the ledger and `git log` say which are done. The reports are in the session scratchpad and may be gone; the short list is below.
+  - R2 stale `store.lock` removal can race; R3 a cancelled call can be "caught" and succeed; R4 int and float compare wrongly above 2^53; R5 the count in `retry(expr)` is evaluated up to three times; R6 a program that leaves a background child is reported as "cannot start".
+  - Q1 shutdown cuts a running schedule at once and may start new ones; Q2 one slow MCP connect makes other callers ignore their time limits; Q3 `mock GRPC` does not validate the request; Q4 `LLM` does not retry on 500-504; Q5 gRPC connections are never dropped; Q6 a type past the field budget loses fields instead of becoming `any`.
+- **Left to do:** batch two; repeat the attacks on the final build; run the A2A script again; build with `bash scripts/build.sh` (`dist/` still holds v1). Then the user decides about merging and pushing.
+- **v1 on `main` (pushed, private) still has the Windows command injection** in `run` with `.bat`/`.cmd` programs such as npm. Merging v2 closes it.
+- Not checked: CONFIRM and REWRITE hooks live (they need a person), `-race` (CI runs it; the branch is not pushed), macOS, Linux beyond `go vet`.
 - Progress ledger: `.superpowers/sdd/2026-12-22-actum-v2/progress.md` (gitignored). Sonnet writes the code, Opus reviews.
 
 **v2 design APPROVED by the user 2026-12-21:**
@@ -79,7 +82,7 @@ Facts:
 | `internal/hook`, `a2a` | Claude Code hook JSON; A2A client and card (the A2A server is in `internal/serve/a2a.go`) |
 | `internal/deploy` | Dockerfile and Railway setup |
 | `internal/guide` | `guide.md` (agent guide) and `full.md` (a copy of v2 design §5) |
-| `examples/` | 12 checked and tested programs; the 5 eval solutions are in `evals/expected/` |
+| `examples/` | 13 checked and tested programs; the 5 eval solutions are in `evals/expected/` |
 | `editors/vscode/` | VS Code syntax highlighting & language configuration extension for `.act` files, with Go grammar tests |
 | `evals/` | Agent-writability test: tasks, the 5 programs, results |
 | `acceptance_test.go` | End-to-end tests that drive the built binary |
@@ -106,7 +109,7 @@ Facts:
 All enforced by the code and covered by tests:
 - Secrets go only to `auth()`, `basic()`, a `header()` value, `env({...})` and the `auth` of an `api` or `mcp` block. Nowhere else.
 - `retry(n)` means n more tries, for GET, HEAD, OPTIONS and LLM only. Everything else needs `retry(n, safe)`; HTTP writes then share one `Idempotency-Key`. `ASK` never retries.
-- An option may appear once per step. `.as()` cannot take the name of a step, option, action or api.
+- An option may appear once per step, except `header()` with different names and `catch("code", X)` with different codes. `.as()` cannot take the name of a step, option, action or api.
 - Conditions must be bool.
 - `KV(k)` locks the key only when a `SAVE` of it can follow in the same action or its callees. A wait ends after 5 s.
 - A Code Mode script sees only actions and lowercase steps: no effects, scripts, hooks, secrets or settings. 30 s, 1 MB of source, 1 MB result.
@@ -118,7 +121,7 @@ All enforced by the code and covered by tests:
 
 ## What is left (pick with the user)
 
-0. **v2 (current focus):** the four decisions above, then gRPC, then the whole-branch review.
+0. **v2 (current focus):** finish batch two of the second review, then the merge decision.
 1. **v1.1 cleanup:** triage the postponed small findings in `docs/v1-rulings.md` (section "Deferred minor findings") and isolate `ANTHROPIC_API_KEY` in `internal/interp/llm_mcp_test.go` (3 tests fail locally when `ANTHROPIC_API_KEY` is set in the process environment).
 2. **In-Claude-Code check** (the user runs it): `claude mcp add actum-notes -- <abs>/dist/actum.exe serve <abs>/examples/notes.act`. A stdio stand-in already passed.
 3. **Skill:** `skills/actum/SKILL.md` is not installed anywhere. It was tested by 2 agents but not compared against agents without it.
@@ -133,4 +136,4 @@ All enforced by the code and covered by tests:
 
 Prompt:
 
-"Finish Actum v2 on branch `v2-build`. Read HANDOFF.md, the plan `docs/superpowers/plans/2026-12-22-actum-v2.md`, and the ledger `.superpowers/sdd/2026-12-22-actum-v2/progress.md`. My decisions: 1 = ..., 2 = ..., 3 = ..., 4 = ... . Then do Tasks 17-18 (gRPC), repeat the eval after any guide change, run the whole-branch review of Task 23, and stop with HANDOFF.md updated. Do not push or merge."
+"Finish Actum v2 on branch `v2-build`. Read HANDOFF.md, then the end of the ledger `.superpowers/sdd/2026-12-22-actum-v2/progress.md` from 'SECOND REVIEW' on, and `git log`. Finish the findings the ledger does not mark as fixed, each with a test that fails first (Sonnet writes, Opus reviews). Then repeat the reviewers' attacks on the final build, run the full suite, and ask me about merging and pushing. Do not push or merge before that."
