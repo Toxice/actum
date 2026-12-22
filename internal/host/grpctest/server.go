@@ -5,6 +5,7 @@ package grpctest
 import (
 	"context"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 
@@ -159,6 +160,7 @@ type Server struct {
 	mu      sync.Mutex
 	calls   []Call
 	streams int // reflection streams opened
+	auth    string
 	s       *grpc.Server
 }
 
@@ -189,6 +191,13 @@ func (s *Server) Reflections() int {
 	return s.streams
 }
 
+// ReflectionAuth is the authorization header of the last reflection stream.
+func (s *Server) ReflectionAuth() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.auth
+}
+
 // Stop closes the server at once.
 func (s *Server) Stop() { s.s.Stop() }
 
@@ -210,6 +219,8 @@ func Start(t testing.TB, o Options) *Server {
 			if info.FullMethod == "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo" || info.FullMethod == "/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo" {
 				out.mu.Lock()
 				out.streams++
+				md, _ := metadata.FromIncomingContext(ss.Context())
+				out.auth = strings.Join(md.Get("authorization"), ",")
 				out.mu.Unlock()
 			}
 			return next(srv, ss)

@@ -3,6 +3,8 @@ package host
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/grpcschema"
 	"github.com/toxice/actum/internal/host/grpctest"
 	"github.com/toxice/actum/internal/value"
 )
@@ -235,4 +238,34 @@ func TestGRPCReflectionVersionsAndTransport(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// TestGRPCSchemaSources: the .proto file first, then the cache, then reflection.
+func TestGRPCSchemaSources(t *testing.T) {
+	s := grpctest.Start(t, grpctest.Options{NoRefl: true})
+	dir := t.TempDir()
+	proto := `syntax = "proto3"; package payments.v1; message Q { string id = 1; } message R { string id = 1; int64 amount_cents = 2; }
+service Payments { rpc GetInvoice(Q) returns (R); }`
+	if err := os.WriteFile(filepath.Join(dir, "p.proto"), []byte(proto), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	q := grpcReq(s.Addr, "GetInvoice", `{"id":"i"}`)
+	q.Dir, q.Proto = dir, "./p.proto"
+	v, err := realGRPC(t).GRPC(context.Background(), q)
+	if err != nil || js(t, v) != `{"id":"inv_1","amount_cents":9007199254740993}` {
+		t.Fatal(err, js(t, v))
+	}
+	q = grpcReq(s.Addr, "GetInvoice", `{"id":"i"}`)
+	q.CacheDir = filepath.Join(dir, "cache")
+	if err := grpcschema.Save(q.CacheDir, s.Addr, grpctest.Set()); err != nil {
+		t.Fatal(err)
+	}
+	if v, err = realGRPC(t).GRPC(context.Background(), q); err != nil || !strings.Contains(js(t, v), `"status":"OPEN"`) {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(q.CacheDir, strings.ReplaceAll(s.Addr, ":", "_")+".binpb"), []byte{0xff, 0xff}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = realGRPC(t).GRPC(context.Background(), q)
+	wantErr(t, err, "grpc_error", "cache")
 }

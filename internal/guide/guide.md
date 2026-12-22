@@ -80,7 +80,7 @@ UPPERCASE steps do things; only they are mocked or need permission:
 ```text
 GET HEAD OPTIONS DELETE (url)    POST PUT PATCH (url, body)    url may be: api_name, "/path"
 TOOL("server/tool", args)        RUN(program, [args])          LLM(prompt)
-ASK(agent_url, message)          GRPC(url, body) (not built yet)
+ASK(agent_url, message)          GRPC(url, body)
 READ(path)  WRITE(path, text)    KV(key, default)  SAVE(key)
 NOW()  UUID()  LOG(msg)          FAIL(code, message, fix: "...")
 DENY(reason) CONFIRM(reason) REWRITE({...}) NOTE(text)         hooks only
@@ -108,6 +108,7 @@ or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s
 - `catch` runs after retries. It follows HTTP, `TOOL RUN LLM ASK READ WRITE`, an action call, `then` or `map`. Inside it `_` is `{code, message, fix, where, retryable}`.
 - `KV(k)...SAVE(k)` in one action is atomic. Fetch first, then `KV`.
 - `TOOL` returns text unless the server sends structured content; use `.json()`. `LLM` needs `ANTHROPIC_API_KEY` and returns text, or a validated value when `check(T)` follows it, or it is the action's last step and `output` is not `str`.
+- `GRPC("grpcs://h:443/pkg.Service/Method", {...})`: schema from `actum types f.act --grpc grpcs://h:443` or `.proto(file)`. `grpc://` is localhost only.
 
 ## Values
 

@@ -3,6 +3,7 @@ module github.com/toxice/actum
 go 1.27.0
 
 require (
+	github.com/bufbuild/protocompile v0.14.1
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/robfig/cron/v3 v3.0.1
 	google.golang.org/grpc v1.86.0

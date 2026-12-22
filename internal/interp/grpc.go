@@ -4,7 +4,6 @@ import (
 	"context"
 	"net"
 	"net/url"
-	"path/filepath"
 	"strings"
 
 	"github.com/toxice/actum/internal/ast"
@@ -53,7 +52,13 @@ func grpcStep(f *frame, s *ast.Step) (any, *errs.Error) {
 		}
 	}
 	q := host.GRPCRequest{Addr: t.Addr, TLS: t.TLS, Service: t.Service, Method: t.Method, Meta: map[string]string{},
-		CacheDir: filepath.Join(f.rt.Prog.Dir, ".actum", "grpc")}
+		CacheDir: grpcschema.CacheDir(f.rt.Prog.Dir)}
+	if o, ok := f.opt(s, "proto"); ok {
+		if q.Proto, err = arg[string](f, o, 0, "the path of a .proto file"); err != nil {
+			return nil, err
+		}
+		q.Dir = f.rt.Prog.FileDir(s.Pos.File)
+	}
 	for _, o := range s.Opts {
 		if o.Name != "header" {
 			continue

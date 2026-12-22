@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strings"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -17,6 +18,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/grpcschema"
 )
 
 // maxFiles bounds what one server can make us read.
@@ -162,16 +164,6 @@ func (d *descriptors) symbol(name string) error {
 	return d.imports()
 }
 
-// Resolve links a descriptor set. A broken one (a missing import, a cycle) is an error, never a panic.
-func Resolve(set *descriptorpb.FileDescriptorSet) (files *protoregistry.Files, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			files, err = nil, errors.New("the descriptors are broken")
-		}
-	}()
-	return protodesc.NewFiles(set)
-}
-
 func reflectService(ctx context.Context, cc *grpc.ClientConn, service string) (*protoregistry.Files, error) {
 	var d *descriptors
 	err := withReflection(ctx, cc, func(r reflector) error {
@@ -181,9 +173,47 @@ func reflectService(ctx context.Context, cc *grpc.ClientConn, service string) (*
 	if err != nil {
 		return nil, err
 	}
-	files, err := Resolve(d.set())
+	files, err := grpcschema.Resolve(d.set())
 	if err != nil {
 		return nil, errs.New("grpc_error", "the server's descriptors do not fit together: "+err.Error(), "check the server's reflection service")
 	}
 	return files, nil
+}
+
+// FetchDescriptors reads the schema of every service at addr, for `actum types --grpc`.
+func FetchDescriptors(ctx context.Context, addr string, secure bool, meta map[string]string) (*descriptorpb.FileDescriptorSet, error) {
+	cc, err := Dial(addr, secure)
+	if err != nil {
+		return nil, err
+	}
+	defer cc.Close()
+	ctx = withMeta(ctx, meta)
+	var d *descriptors
+	err = withReflection(ctx, cc, func(r reflector) error {
+		d = &descriptors{r: r, files: map[string]*descriptorpb.FileDescriptorProto{}}
+		res, err := r.ask(&v1.ServerReflectionRequest{MessageRequest: &v1.ServerReflectionRequest_ListServices{}})
+		if err != nil {
+			return err
+		}
+		if e := res.GetErrorResponse(); e != nil {
+			return status.Error(codes.Code(e.ErrorCode), e.ErrorMessage)
+		}
+		services := res.GetListServicesResponse().GetService()
+		if len(services) > maxFiles {
+			return tooLarge("the list of services")
+		}
+		for _, s := range services {
+			if strings.HasPrefix(s.Name, "grpc.reflection.") {
+				continue
+			}
+			if err := d.symbol(s.Name); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, grpcError(ctx, "the schema of "+addr, err)
+	}
+	return d.set(), nil
 }
