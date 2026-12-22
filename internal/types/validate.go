@@ -316,3 +316,48 @@ func findField(r *Record, name string) (Field, bool) {
 	}
 	return Field{}, false
 }
+
+// Project keeps, at every depth, only the record fields t declares. any keeps everything (design 5.8).
+func Project(t Type, v any) any {
+	switch t := t.(type) {
+	case *Optional:
+		if v != nil {
+			return Project(t.Inner, v)
+		}
+	case *Union:
+		for _, a := range t.Alts {
+			if _, err := Validate(a, v, "$"); err == nil {
+				return Project(a, v)
+			}
+		}
+	case *List:
+		if xs, ok := v.([]any); ok {
+			out := make([]any, len(xs))
+			for i, x := range xs {
+				out[i] = Project(t.Elem, x)
+			}
+			return out
+		}
+	case *Map:
+		if o, ok := v.(*value.Object); ok {
+			out := value.NewObject()
+			ks, vs := o.Entries()
+			for i, k := range ks {
+				out.Set(k, Project(t.Elem, vs[i]))
+			}
+			return out
+		}
+	case *Record:
+		if o, ok := v.(*value.Object); ok {
+			out := value.NewObject()
+			ks, vs := o.Entries()
+			for i, k := range ks {
+				if f, ok := findField(t, k); ok {
+					out.Set(k, Project(f.T, vs[i]))
+				}
+			}
+			return out
+		}
+	}
+	return v
+}

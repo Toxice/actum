@@ -293,6 +293,9 @@ var decisions = steps.Names(steps.Decision)
 // inner are the pure steps whose argument sees each item of a list as _.
 var inner = []string{"map", "filter", "find", "any", "all", "sort_by"}
 
+// conditions are the steps whose argument must be a bool, besides when's odd arguments.
+var conditions = []string{"filter", "find", "any", "all"}
+
 // builtin checks a built-in step and gives the type of its result.
 func (c *checker) builtin(s *ast.Step, spec steps.Spec, e env, isHead bool) types.Type {
 	pos := positional(s)
@@ -347,6 +350,11 @@ func (c *checker) builtin(s *ast.Step, spec steps.Spec, e env, isHead bool) type
 		if a.Name == "else" {
 			otherwise = t
 		} else if a.Name == "" {
+			// a truthy guess would hide bugs, so a condition is a bool or nothing
+			cond := s.Name == "when" && len(got)%2 == 0 && len(positional(s)) > 1 || slices.Contains(conditions, s.Name)
+			if cond && !can(t, "bool") && !c.lenient {
+				c.add(a.Value.P(), "type_error", "a condition of "+s.Name+" must be a bool, not "+t.String(), "compare to get a bool, as in _ != null or _ > 0")
+			}
 			got = append(got, t)
 		}
 	}

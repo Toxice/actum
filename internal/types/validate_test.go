@@ -206,3 +206,23 @@ func TestDurationRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestProject(t *testing.T) {
+	v, err := value.Unmarshal([]byte(`{"a":{"b":1,"x":2},"l":[{"b":3,"x":4}],"m":{"k":{"b":5,"x":6}},"o":null,"free":{"x":7},"extra":8}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := &Record{Fields: []Field{{Name: "b", T: Int}}}
+	typ := &Record{Fields: []Field{
+		{Name: "o", T: &Optional{Inner: in}, Optional: true},
+		{Name: "a", T: in}, {Name: "l", T: &List{Elem: in}}, {Name: "m", T: &Map{Elem: in}},
+		{Name: "free", T: Any}, {Name: "absent", T: Str, Optional: true},
+	}}
+	got, merr := value.Marshal(Project(typ, v))
+	if want := `{"a":{"b":1},"l":[{"b":3}],"m":{"k":{"b":5}},"o":null,"free":{"x":7}}`; merr != nil || string(got) != want {
+		t.Errorf("got %s %v, want %s", got, merr, want)
+	}
+	if got, _ := value.Marshal(Project(Any, v)); !strings.Contains(string(got), "extra") {
+		t.Errorf("any must keep all: %s", got)
+	}
+}
