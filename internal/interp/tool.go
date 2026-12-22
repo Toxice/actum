@@ -26,7 +26,7 @@ func toolStep(f *frame, s *ast.Step) (any, *errs.Error) {
 	return f.callTool(s, target, args)
 }
 
-// callTool is the one way a TOOL call leaves the runtime, so it is where the hooks of design 5.13 will guard it.
+// callTool is the one way a TOOL call leaves the runtime, so the hooks of design 5.13 guard it here.
 func (f *frame) callTool(s *ast.Step, target string, args any) (any, *errs.Error) {
 	server, tool, _ := strings.Cut(target, "/")
 	if server == "" || tool == "" {
@@ -55,6 +55,9 @@ func (f *frame) callTool(s *ast.Step, target string, args any) (any, *errs.Error
 		}
 		srv.Token = tok
 	}
+	if args, err = f.guardTool("before_tool", target, args, nil); err != nil {
+		return nil, err
+	}
 	var out any
 	err = f.attempt(s, mcpCall, func(ctx context.Context, _ int) error {
 		v, e := h.MCP(host.WithMCPServer(ctx, srv), server, tool, args)
@@ -62,6 +65,9 @@ func (f *frame) callTool(s *ast.Step, target string, args any) (any, *errs.Error
 		return e
 	})
 	if err != nil {
+		return nil, err
+	}
+	if _, err := f.guardTool("after_tool", target, args, out); err != nil {
 		return nil, err
 	}
 	return out, nil

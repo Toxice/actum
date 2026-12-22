@@ -323,6 +323,11 @@ func (c *checker) builtin(s *ast.Step, spec steps.Spec, e env, isHead bool) type
 	if slices.Contains(decisions, s.Name) && c.in != "hook" {
 		c.add(s.Pos, "bad_hook", s.Name+" is a hook decision", "use it in a hook block; in an action raise an error with FAIL(code, message)")
 	}
+	if slices.Contains(decisions, s.Name) && c.in == "hook" {
+		if ok := decisionsOf[c.act.On]; ok != nil && !slices.Contains(ok, s.Name) {
+			c.add(s.Pos, "bad_hook", s.Name+" cannot be decided on "+c.act.On, "use "+strings.Join(ok, " or ")+" in this hook")
+		}
+	}
 	switch s.Name {
 	case "as":
 		c.as(s, e)

@@ -189,7 +189,9 @@ type frame struct {
 	codemode bool
 	calls    []string // actions on the call stack
 	live     *atomic.Int32
-	holds    *holds // key locks of this action call or map item
+	holds    *holds     // key locks of this action call or map item
+	dec      *decisions // what the hook being run has decided; nil outside a hook
+	inHook   bool       // a hook's own TOOL calls are not guarded, or hooks would call each other without end
 }
 
 func (rt *Runtime) newFrame(ctx context.Context) *frame {
