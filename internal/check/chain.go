@@ -6,83 +6,157 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/steps"
+	"github.com/toxice/actum/internal/types"
 )
 
 // scope holds the names .as() made in one chain. A chain nested in it sees them; nothing outside does.
 type scope struct {
 	parent *scope
-	names  map[string]bool
+	names  map[string]types.Type
 }
 
-func newScope(p *scope) *scope { return &scope{parent: p, names: map[string]bool{}} }
+func newScope(p *scope) *scope { return &scope{parent: p, names: map[string]types.Type{}} }
 
-func (s *scope) has(name string) bool {
+func (s *scope) lookup(name string) (types.Type, bool) {
 	for ; s != nil; s = s.parent {
-		if s.names[name] {
-			return true
+		if t, ok := s.names[name]; ok {
+			return t, true
 		}
 	}
-	return false
+	return nil, false
 }
 
-func (c *checker) expr(x ast.Expr, sc *scope) {
+// env is what a part of a chain sees: the names, the type of _, and the values of _ outside the inner chains.
+type env struct {
+	sc    *scope
+	it    types.Type
+	outer []types.Type
+}
+
+// with is e with another _.
+func (e env) with(it types.Type) env {
+	e.it = it
+	return e
+}
+
+// expr checks x and gives its type.
+func (c *checker) expr(x ast.Expr, e env) types.Type {
 	switch x := x.(type) {
 	case *ast.Chain:
-		c.chain(x, newScope(sc))
+		e.sc = newScope(e.sc)
+		return c.chain(x, e)
 	case *ast.Step:
-		c.step(x, sc, true)
+		return c.step(x, e, true)
 	case *ast.Ref:
-		c.ref(x, sc)
+		return c.ref(x, e)
+	case *ast.Lit:
+		switch x.Value.(type) {
+		case nil:
+			return types.Null
+		case bool:
+			return types.Bool
+		case int64:
+			return types.Int
+		case float64:
+			return types.Float
+		case time.Duration:
+			return types.Duration
+		}
 	case *ast.Str:
 		for _, p := range x.Parts {
 			if p.X != nil {
-				c.expr(p.X, sc)
+				c.expr(p.X, e)
 			}
 		}
+		return types.Str
 	case *ast.List:
-		for _, it := range x.Items {
-			c.expr(it, sc)
+		items := make([]types.Type, len(x.Items))
+		for i, it := range x.Items {
+			items[i] = c.expr(it, e)
 		}
+		return &types.List{Elem: types.NewUnion(items...)}
 	case *ast.Record:
-		for _, v := range x.Values {
-			c.expr(v, sc)
+		r := &types.Record{}
+		for i, v := range x.Values {
+			r.Fields = append(r.Fields, types.Field{Name: x.Keys[i], T: c.expr(v, e)})
 		}
+		return r
 	case *ast.Binary:
-		c.expr(x.L, sc)
-		c.expr(x.R, sc)
+		return c.binaryExpr(x, e)
 	case *ast.Not:
-		c.expr(x.X, sc)
+		if t := c.expr(x.X, e); !can(t, "bool") && !c.lenient {
+			c.add(x.X.P(), "type_error", "not needs a bool, not "+t.String(), "compare to get a bool, as in not (n > 0)")
+		}
+		return types.Bool
 	}
+	return types.Any
 }
 
-func (c *checker) chain(ch *ast.Chain, sc *scope) {
+func (c *checker) chain(ch *ast.Chain, e env) types.Type {
+	var t types.Type
 	prev := ""
 	if s, ok := ch.Head.(*ast.Step); ok {
-		c.step(s, sc, true)
-		prev = s.Name
+		t, prev = c.step(s, e, true), s.Name
 	} else {
-		c.expr(ch.Head, sc)
+		t = c.expr(ch.Head, e)
 	}
 	for _, s := range ch.Steps {
 		if s.Name == "when" && prev == "when" {
 			c.add(s.Pos, "parse_error", "when cannot follow when: the second would test the first one's result", "merge them into one: when(cond, X, cond2, Y, else: Z)")
 		}
-		c.step(s, sc, false)
-		prev = s.Name
+		t, prev = c.step(s, e.with(t), false), s.Name
 	}
+	return t
 }
 
-func (c *checker) ref(r *ast.Ref, sc *scope) {
+func (c *checker) ref(r *ast.Ref, e env) types.Type {
+	var t types.Type
+	named, isName := e.sc.lookup(r.Name)
 	switch {
-	case r.Name == "_", r.Name == "input" && c.in != "test" && c.in != "config":
-		return
-	case sc.has(r.Name), c.p.Secrets[r.Name], c.p.Settings[r.Name] != nil:
-		return
+	case r.Name == "_":
+		if c.shadowed(r, e) {
+			return types.Any
+		}
+		t = e.it
+	case r.Name == "input" && c.input != nil:
+		t = c.input
+	case isName:
+		t = named
+	case c.p.Secrets[r.Name]:
+		c.leak(r.Pos, r.Name)
+		return types.Any
+	case c.p.Settings[r.Name] != nil:
+		t = settingType(c.p.Settings[r.Name])
+	default:
+		c.unknownRef(r, e.sc)
+		return types.Any
 	}
+	for _, seg := range r.Path {
+		t = c.field(t, seg, r.Pos)
+	}
+	return t
+}
+
+func settingType(s *ast.Setting) types.Type {
+	switch s.Default.(type) {
+	case int64:
+		return types.Int
+	case float64:
+		return types.Float
+	case bool:
+		return types.Bool
+	case time.Duration:
+		return types.Duration
+	}
+	return types.Str
+}
+
+func (c *checker) unknownRef(r *ast.Ref, sc *scope) {
 	var fix string
 	switch a := c.p.Actions[r.Name]; {
 	case a != nil:
@@ -141,47 +215,39 @@ func basicCall(x ast.Expr) (*ast.Step, bool) {
 	return s, ok && s.Name == "basic"
 }
 
-func (c *checker) basic(s *ast.Step, sc *scope) {
-	if len(s.Args) != 2 || len(positional(s)) != 2 || len(s.Opts) > 0 {
-		c.add(s.Pos, "type_error", "basic takes a user and a password", "write basic(USER, PASS)")
-	}
-	for _, a := range s.Args {
-		c.expr(a.Value, sc)
-	}
-}
-
-// step checks one step or action call, then its options. isHead says it starts its chain.
-func (c *checker) step(s *ast.Step, sc *scope, isHead bool) {
+// step checks one step or action call with its options, and gives the type that flows on.
+func (c *checker) step(s *ast.Step, e env, isHead bool) types.Type {
 	spec, ok := steps.Lookup(s.Name)
+	out := types.Type(types.Any)
 	switch a := c.p.Actions[s.Name]; {
 	case ok && spec.Kind == steps.Option:
 		c.add(s.Pos, "bad_option", s.Name+" has no step to change", "put it after the step it changes, as in GET(url)."+s.Name+"(...)")
-		c.args(s, sc)
+		c.args(s, e)
 		for _, o := range s.Opts {
-			c.args(o, sc)
+			c.args(o, e)
 		}
-		return
+		return out
 	case ok:
-		c.builtin(s, spec, sc, isHead)
+		out = c.builtin(s, spec, e, isHead)
 	case s.Name == "basic":
 		c.add(s.Pos, "unknown_name", "basic is not a step", "basic(USER, PASS) works only inside auth(...) or an api's auth =")
-		c.args(s, sc)
+		c.args(s, e)
 	case a != nil:
-		c.call(s, a, sc)
+		out = c.call(s, a, e)
 	default:
 		names := steps.Names(steps.Effect, steps.Decision, steps.Pure)
 		for n := range c.p.Actions {
 			names = append(names, n)
 		}
 		c.add(s.Pos, "unknown_name", "unknown step "+s.Name, didYouMean(s.Name, names, "use a built-in step or the name of an action or script"))
-		c.args(s, sc)
+		c.args(s, e)
 	}
-	c.options(s, sc)
+	return c.options(s, e, out)
 }
 
-func (c *checker) args(s *ast.Step, sc *scope) {
+func (c *checker) args(s *ast.Step, e env) {
 	for _, a := range s.Args {
-		c.expr(a.Value, sc)
+		c.expr(a.Value, e)
 	}
 }
 
@@ -224,7 +290,11 @@ func (c *checker) counts(s *ast.Step, spec steps.Spec, min, max int) {
 
 var decisions = steps.Names(steps.Decision)
 
-func (c *checker) builtin(s *ast.Step, spec steps.Spec, sc *scope, isHead bool) {
+// inner are the pure steps whose argument sees each item of a list as _.
+var inner = []string{"map", "filter", "find", "any", "all", "sort_by"}
+
+// builtin checks a built-in step and gives the type of its result.
+func (c *checker) builtin(s *ast.Step, spec steps.Spec, e env, isHead bool) types.Type {
 	pos := positional(s)
 	min, max := spec.Min, spec.Max
 	args := s.Args
@@ -236,30 +306,74 @@ func (c *checker) builtin(s *ast.Step, spec steps.Spec, sc *scope, isHead bool) 
 				case c.p.APIs[r.Name] != nil:
 					min, max = min+1, max+1
 					args = args[1:] // the api name is not a value
-				case !c.known(r.Name, sc):
+				case !c.known(r.Name, e.sc):
 					max = -1 // the unknown name is the one thing to report
 				}
 			}
 		}
 	}
 	c.counts(s, spec, min, max)
+	// a bare step starts from _, so the same rule covers a head
+	if want := receivers[s.Name]; want != "" && !can(e.it, want) && !c.lenient {
+		c.add(s.Pos, "type_error", s.Name+" cannot work on "+e.it.String(), s.Name+" needs a value that is "+strings.Join(strings.Fields(want), " or "))
+	}
+	if slices.Contains(decisions, s.Name) && c.in != "hook" {
+		c.add(s.Pos, "bad_hook", s.Name+" is a hook decision", "use it in a hook block; in an action raise an error with FAIL(code, message)")
+	}
 	switch s.Name {
 	case "as":
-		c.as(s, sc)
-		return
+		c.as(s, e)
+		return e.it
 	case "check":
+		var t types.Type = types.Any
 		for _, a := range s.Args {
 			c.typ(a.Type)
+			t = c.typeOf(a.Type)
 		}
-		return
+		return t
 	case "range":
 		if !isHead {
 			c.add(s.Pos, "parse_error", "range cannot follow a dot", "range(n) can only start a chain, as in range(3).map(...)")
 		}
+	}
+	argEnv := e
+	if slices.Contains(inner, s.Name) {
+		argEnv = env{sc: e.sc, it: elem(e.it), outer: append(slices.Clone(e.outer), e.it)}
+	}
+	got := make([]types.Type, 0, len(args))
+	var otherwise types.Type
+	for _, a := range args {
+		t := c.expr(a.Value, argEnv)
+		if a.Name == "else" {
+			otherwise = t
+		} else if a.Name == "" {
+			got = append(got, t)
+		}
+	}
+	arg := func(i int) types.Type {
+		if i < len(got) {
+			return got[i]
+		}
+		return types.Any
+	}
+
+	switch s.Name {
+	case "then":
+		return arg(0)
+	case "tap", "SAVE", "LOG":
+		return e.it
 	case "when":
-		if len(pos) >= 2 && len(pos)%2 != 0 {
+		if len(got) >= 2 && len(got)%2 != 0 {
 			c.add(s.Pos, "type_error", "a condition of when has no value", "give pairs of condition and value, then else: for the rest")
 		}
+		if otherwise == nil {
+			otherwise = e.it
+		}
+		results := []types.Type{otherwise}
+		for i := 1; i < len(got); i += 2 {
+			results = append(results, got[i])
+		}
+		return types.NewUnion(results...)
 	case "matches":
 		if len(pos) == 1 {
 			if str, ok := pos[0].(*ast.Str); ok {
@@ -270,17 +384,58 @@ func (c *checker) builtin(s *ast.Step, spec steps.Spec, sc *scope, isHead bool) 
 				}
 			}
 		}
+		return types.Bool
+	case "map":
+		return &types.List{Elem: arg(0)}
+	case "filter", "sort_by", "reverse", "unique", "take":
+		return &types.List{Elem: elem(e.it)}
+	case "find", "first", "min", "max":
+		return types.NewUnion(elem(e.it), types.Null)
+	case "last":
+		if len(got) > 0 {
+			return &types.List{Elem: elem(e.it)}
+		}
+		return types.NewUnion(elem(e.it), types.Null)
+	case "sum":
+		if t := elem(e.it); t == types.Int || t == types.Float {
+			return t
+		}
+	case "append":
+		if can(e.it, "list") {
+			return &types.List{Elem: types.NewUnion(elem(e.it), arg(0))}
+		}
+	case "or":
+		left := e.it
+		if o, ok := left.(*types.Optional); ok {
+			left = o.Inner
+		} else if left == types.Null {
+			left = types.Never
+		}
+		return types.NewUnion(left, arg(0))
+	case "range":
+		return &types.List{Elem: types.Int}
+	case "keys", "split":
+		return &types.List{Elem: types.Str}
+	case "values":
+		if m, ok := e.it.(*types.Map); ok {
+			return &types.List{Elem: m.Elem}
+		}
+		return &types.List{Elem: types.Any}
+	case "len":
+		return types.Int
+	case "any", "all", "contains", "starts_with", "ends_with":
+		return types.Bool
+	case "join", "text", "trim", "lower", "upper", "replace", "RUN", "READ", "WRITE", "NOW", "UUID":
+		return types.Str
+	case "FAIL":
+		return types.Never
 	}
-	if slices.Contains(decisions, s.Name) && c.in != "hook" {
-		c.add(s.Pos, "bad_hook", s.Name+" is a hook decision", "use it in a hook block; in an action raise an error with FAIL(code, message)")
-	}
-	for _, a := range args {
-		c.expr(a.Value, sc)
-	}
+	return types.Any // what comes from outside, or depends on a path
 }
 
 func (c *checker) known(name string, sc *scope) bool {
-	return name == "_" || name == "input" || sc.has(name) || c.p.Secrets[name] || c.p.Settings[name] != nil
+	_, named := sc.lookup(name)
+	return name == "_" || name == "input" || named || c.p.Secrets[name] || c.p.Settings[name] != nil
 }
 
 // literal is the text of a string with no {...}.
@@ -296,7 +451,7 @@ func literal(s *ast.Str) (string, bool) {
 }
 
 // as adds a name to the chain's scope.
-func (c *checker) as(s *ast.Step, sc *scope) {
+func (c *checker) as(s *ast.Step, e env) {
 	if len(s.Args) != 1 {
 		return // counts reported it
 	}
@@ -306,26 +461,30 @@ func (c *checker) as(s *ast.Step, sc *scope) {
 		return
 	}
 	_, isStep := steps.Lookup(r.Name)
+	_, taken := e.sc.names[r.Name]
 	switch {
 	case isStep || r.Name == "_" || r.Name == "input" || c.p.Actions[r.Name] != nil || c.p.APIs[r.Name] != nil ||
 		c.p.Secrets[r.Name] || c.p.Settings[r.Name] != nil:
 		c.add(r.Pos, "bad_name", r.Name+" already means something else", "choose another name")
-	case sc.names[r.Name]:
+		return
+	case taken:
 		c.add(r.Pos, "duplicate_name", "the name "+r.Name+" is already used in this chain", "use a new name, or keep one .as("+r.Name+")")
 	}
-	sc.names[r.Name] = true
+	e.sc.names[r.Name] = e.it
 }
 
 // call checks a call of an action, script or hook: every argument is named.
-func (c *checker) call(s *ast.Step, a *ast.Action, sc *scope) {
+func (c *checker) call(s *ast.Step, a *ast.Action, e env) types.Type {
 	if a.Kind == "hook" && c.in != "test" {
 		c.add(s.Pos, "unknown_name", a.Name+" is a hook, and only a test can call a hook", "a hook runs on the harness's events; move the shared part into a script")
-		c.args(s, sc)
-		return
+		c.args(s, e)
+		return types.Any
 	}
 	params, byName := []string{}, map[string]bool{}
+	want := map[string]types.Type{}
 	for _, f := range a.Input {
 		params = append(params, f.Name)
+		want[f.Name] = c.typeOf(f.Type)
 	}
 	if a.Kind == "hook" {
 		params = hookInput
@@ -337,7 +496,10 @@ func (c *checker) call(s *ast.Step, a *ast.Action, sc *scope) {
 		}
 	}
 	for _, arg := range s.Args {
-		c.expr(arg.Value, sc)
+		got := c.expr(arg.Value, e)
+		if t := want[arg.Name]; t != nil {
+			c.expect(arg.Value, got, t, "the input "+arg.Name+" of "+a.Name)
+		}
 		switch {
 		case arg.Name == "":
 			bad(arg.Pos, a.Name+" takes its arguments by name", write)
@@ -348,22 +510,25 @@ func (c *checker) call(s *ast.Step, a *ast.Action, sc *scope) {
 		}
 		byName[arg.Name] = true
 	}
-	if len(positional(s)) > 0 {
-		return // the missing names are those positional arguments
-	}
-	for _, f := range a.Input {
-		if required(f) && !byName[f.Name] {
-			bad(s.Pos, a.Name+": missing argument "+f.Name, write)
+	if len(positional(s)) == 0 { // else the missing names are those positional arguments
+		for _, f := range a.Input {
+			if required(f) && !byName[f.Name] {
+				bad(s.Pos, a.Name+": missing argument "+f.Name, write)
+			}
 		}
 	}
+	if a.Kind == "hook" {
+		return types.Any
+	}
+	return c.typeOf(a.Output)
 }
 
 var effectsWithRetry = "an effect step such as GET or an action call"
 
 // options checks the options hung on s: each one once, and only where it works.
-func (c *checker) options(s *ast.Step, sc *scope) {
+func (c *checker) options(s *ast.Step, e env, out types.Type) types.Type {
 	if len(s.Opts) == 0 {
-		return
+		return out
 	}
 	spec, builtin := steps.Lookup(s.Name)
 	allowed := spec.Options
@@ -396,8 +561,14 @@ func (c *checker) options(s *ast.Step, sc *scope) {
 			}
 		}
 		seen[o.Name] = true
-		c.option(o, os, sc)
+		switch t := c.option(o, os, e); {
+		case o.Name == "catch":
+			out = types.NewUnion(out, t)
+		case o.Name == "raw":
+			out = types.Any
+		}
 	}
+	return out
 }
 
 func optionFix(step, option string) string {
@@ -421,15 +592,15 @@ func optionFix(step, option string) string {
 	return option + " works only after " + strings.Join(on, ", ")
 }
 
-// option checks the arguments of one option.
-func (c *checker) option(o *ast.Step, spec steps.Spec, sc *scope) {
+// option checks the arguments of one option, and gives the type a catch can produce.
+func (c *checker) option(o *ast.Step, spec steps.Spec, e env) types.Type {
 	c.counts(o, spec, spec.Min, spec.Max)
 	pos := positional(o)
 	switch o.Name {
 	case "retry":
 		if len(pos) > 1 {
 			c.add(o.Pos, "type_error", "the second argument of retry can only be safe", "write retry(n) or retry(n, safe)")
-			return
+			return types.Any
 		}
 	case "catch":
 		if len(pos) == 2 {
@@ -441,15 +612,32 @@ func (c *checker) option(o *ast.Step, spec steps.Spec, sc *scope) {
 				c.add(pos[0].P(), "type_error", "the error code of catch must be a literal", `write catch("code", value)`)
 			}
 		}
+		var t types.Type = types.Any
+		for _, a := range o.Args {
+			t = c.expr(a.Value, e.with(types.Any)) // _ is the error record
+		}
+		return t
 	case "auth":
 		if len(pos) == 1 {
-			if b, ok := basicCall(pos[0]); ok {
-				c.basic(b, sc)
-				return
+			c.auth(pos[0], e)
+			return types.Any
+		}
+	case "header":
+		if len(pos) == 2 {
+			c.expr(pos[0], e)
+			c.sink(pos[1], e)
+			return types.Any
+		}
+	case "env":
+		if len(pos) == 1 {
+			if r, ok := pos[0].(*ast.Record); ok {
+				for _, v := range r.Values {
+					c.sink(v, e)
+				}
+				return types.Any
 			}
 		}
 	}
-	for _, a := range o.Args {
-		c.expr(a.Value, sc)
-	}
+	c.args(o, e)
+	return types.Any
 }

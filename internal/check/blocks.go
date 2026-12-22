@@ -158,8 +158,22 @@ func (c *checker) action(a *ast.Action) {
 		c.add(a.Pos, "bad_block", a.Kind+" "+a.Name+" has no do block", "add do { ... } with one chain of steps")
 		return
 	}
-	c.in = a.Kind
-	c.expr(a.Body, newScope(nil))
+	c.in, c.input = a.Kind, c.inputType(a)
+	got := c.expr(a.Body, env{sc: newScope(nil), it: c.input})
+	if a.Output != nil {
+		c.expect(last(a.Body), got, c.typeOf(a.Output), "the result of "+a.Name)
+	}
+}
+
+// last is the step that gives a body its value, where an output mismatch is shown.
+func last(x ast.Expr) ast.Expr {
+	if ch, ok := x.(*ast.Chain); ok {
+		if n := len(ch.Steps); n > 0 {
+			return ch.Steps[n-1]
+		}
+		return ch.Head
+	}
+	return x
 }
 
 // target checks that a schedule, webhook or a2a block names an action.
@@ -184,11 +198,12 @@ func (c *checker) schedule(s *ast.Schedule) {
 	if _, err := program.CronSpec(s); err != nil {
 		c.addErr(err)
 	}
-	given := map[string]bool{}
+	given, computed := map[string]bool{}, false
 	if s.With != nil {
 		ast.Walk(s.With, func(x ast.Expr) {
 			switch x.(type) {
 			case *ast.Ref, *ast.Step:
+				computed = true
 				c.add(x.P(), "validation_error", "with cannot be computed", "give each input a literal value")
 			}
 		})
@@ -203,6 +218,11 @@ func (c *checker) schedule(s *ast.Schedule) {
 	var all []string
 	for _, in := range a.Input {
 		all = append(all, in.Name)
+		if i := slices.Index(withKeys(s), in.Name); i >= 0 && !computed {
+			c.in, c.input = "config", nil
+			v := s.With.Values[i]
+			c.expect(v, c.expr(v, env{sc: newScope(nil), it: types.Any}), c.typeOf(in.Type), "the input "+in.Name+" of "+a.Name)
+		}
 		if required(in) && !given[in.Name] {
 			c.add(s.Pos, "validation_error", "schedule "+s.Name+" does not give the input "+in.Name+" of "+a.Name, "add "+in.Name+" to with = {...}")
 		}
@@ -214,6 +234,13 @@ func (c *checker) schedule(s *ast.Schedule) {
 	}
 }
 
+func withKeys(s *ast.Schedule) []string {
+	if s.With == nil {
+		return nil
+	}
+	return s.With.Keys
+}
+
 func required(f ast.Field) bool {
 	_, optional := f.Type.(*ast.OptionalType)
 	return f.Default == nil && !optional
@@ -221,8 +248,8 @@ func required(f ast.Field) bool {
 
 // api checks the values of an api block: they exist before any action runs, so they cannot be computed.
 func (c *checker) api(a *ast.API) {
-	c.in = "config"
-	sc := newScope(nil)
+	c.in, c.input = "config", nil
+	e := env{sc: newScope(nil), it: types.Any}
 	if a.Auth != nil {
 		const fix = "name a secret, as in auth = API_KEY, or auth = basic(USER, PASS) with secret names"
 		if r, ok := a.Auth.(*ast.Ref); ok && len(r.Path) == 0 {
@@ -230,7 +257,7 @@ func (c *checker) api(a *ast.API) {
 				c.unknownSecret(r.Pos, r.Name)
 			}
 		} else if s, ok := basicCall(a.Auth); ok {
-			c.basic(s, sc)
+			c.basic(s, e)
 		} else {
 			c.add(a.Auth.P(), "type_error", "api "+a.Name+": auth is not a secret", fix)
 		}
@@ -241,7 +268,7 @@ func (c *checker) api(a *ast.API) {
 			case *ast.Step:
 				c.add(x.Pos, "type_error", "api headers cannot run a step", "use literal values or settings; set a computed header with .header(name, value) on the step")
 			case *ast.Ref:
-				c.ref(x, sc)
+				c.ref(x, e)
 			}
 		})
 	}
@@ -249,10 +276,13 @@ func (c *checker) api(a *ast.API) {
 
 // test checks the lines of a test: mock values, and the chains of call and expect.
 func (c *checker) test(t *ast.Test) {
-	c.in = "test"
-	defer func() { c.anyArgs = false }()
+	c.in, c.input = "test", nil
+	defer func() { c.anyArgs, c.lenient = false, false }()
 	for _, l := range t.Lines {
-		c.anyArgs = l.FailCode == "validation_error"
-		c.expr(l.X, newScope(nil))
+		c.anyArgs, c.lenient = l.FailCode == "validation_error", l.FailCode != ""
+		if l.Kind == "mock" {
+			c.lenient = false
+		}
+		c.expr(l.X, env{sc: newScope(nil), it: types.Any})
 	}
 }

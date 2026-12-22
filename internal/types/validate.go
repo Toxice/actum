@@ -3,6 +3,7 @@ package types
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -204,11 +205,25 @@ func parseDuration(s string) (time.Duration, bool) {
 // Assignable reports whether a value of type from may be used where to is expected.
 // any fits both ways; a secret fits only a secret (spec 5.10); a plain str does not fit an enum.
 func Assignable(from, to Type) bool {
+	if from == Never {
+		return true
+	}
+	if u, ok := from.(*Union); ok { // every alternative must fit
+		for _, a := range u.Alts {
+			if !Assignable(a, to) {
+				return false
+			}
+		}
+		return true
+	}
 	if from == Secret {
 		return to == Secret
 	}
 	if from == Any || to == Any || from == to {
 		return true
+	}
+	if u, ok := to.(*Union); ok {
+		return slices.ContainsFunc(u.Alts, func(a Type) bool { return Assignable(from, a) })
 	}
 	if o, ok := to.(*Optional); ok {
 		if from == Null {
