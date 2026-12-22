@@ -7,7 +7,8 @@ Actum is a small programming language that AI agents write and run. Its jobs are
 **v2 plan APPROVED by the user 2026-12-22 with the three default answers; build started on local branch `v2-build`:**
 - Plan: `docs/superpowers/plans/2026-12-22-actum-v2.md`. 23 tasks in 6 milestones; the first working language is Task 10.
 - Answers: an action with no `timeout` gets the larger of 60 s and its written step timeouts; `mock WRITE "path"` needs no value; the untracked v1 examples were moved to `.superpowers/v1-examples/`. Two more questions are asked when the gRPC milestone starts.
-- **Milestone 1 done and reviewed (Tasks 1-10):** `check`, `test`, `run` and `guide` are v2; `serve`, `types` and `deploy` are still v1 until Tasks 14-15. Do not merge in between.
+- **Milestones 1 and 2 done and reviewed (Tasks 1-15):** the whole CLI runs v2: check, test, run, types, serve (stdio and HTTP), Code Mode, schedules, webhooks, deploy. `internal/v1` is deleted except the lexer and old examples that the VS Code grammar test reads (Task 21 removes them).
+- Next: hooks (Task 16), A2A (19-20), then gRPC (17-18, needs the user's two answers), then release (21-23).
 - Progress ledger: `.superpowers/sdd/2026-12-22-actum-v2/progress.md` (gitignored). Sonnet writes the code, Opus reviews.
 
 **v2 design APPROVED by the user 2026-12-21:**
