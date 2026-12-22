@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -476,6 +477,31 @@ func TestLimits(t *testing.T) {
 	})
 	if d := time.Since(start); d > 30*time.Second {
 		t.Fatalf("took %v", d)
+	}
+}
+
+// Each name is recorded once, or 1000 nested calls would copy 1000 growing name lists.
+func TestDeepRecursionMemory(t *testing.T) {
+	rt := newRT(t, one(`t()`), nil)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got := call(t, rt, "t", "")
+	runtime.ReadMemStats(&after)
+	n := after.TotalAlloc - before.TotalAlloc
+	t.Logf("allocated %d bytes", n)
+	if got != "!loop_limit" || n > 6_000_000 {
+		t.Errorf("got %s after allocating %d bytes", got, n)
+	}
+}
+
+// Recursion through a second action shares the budget too: three lists of 400000 are over the limit.
+func TestMutualRecursionSharesBudget(t *testing.T) {
+	rt := newRT(t, `action "a" { description = "d", input { n: int "n" }, output = any, do { b(n: input.n) } }
+action "b" { description = "d", input { n: int "n" }, output = any, do { range(400000).len().when(input.n > 0, a(n: input.n - 1)) } }`, nil)
+	for n, want := range map[string]string{`{"n":1}`: `400000`, `{"n":2}`: `!loop_limit`} {
+		if got := call(t, rt, "a", n); got != want {
+			t.Errorf("%s: got %s want %s", n, got, want)
+		}
 	}
 }
 

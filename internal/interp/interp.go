@@ -216,7 +216,7 @@ type frame struct {
 	loops    *int64
 	depth    int
 	codemode bool
-	calls    []string // actions on the call stack
+	calls    []string // actions on the call stack, each name once
 	live     *atomic.Int32
 	holds    *holds     // key locks of this action call or map item
 	dec      *decisions // what the hook being run has decided; nil outside a hook
