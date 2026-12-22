@@ -1,3 +1,23 @@
+# Actum v2 writability eval (2026-12-22)
+
+Branch v2-build at 53c1d1d. Setup as for v1: 5 fresh Haiku agents, each given only the output of `actum guide` (1,496 words) and one task text from evals/tasks.md, not the "Must include" list. They ran no commands. The lists were rewritten for v2 before the run. Programs: evals/out/v2/. Graded by Opus.
+
+| Task | First try `actum check` | Second try | `actum test` | Must-include list | Result |
+|---|---|---|---|---|---|
+| 1 Helpdesk tickets | ok (2 missing_secret warnings) | - | 2 passed | all met | pass |
+| 2 Document converter | **2 errors** | ok | 4 passed | met, except an unneeded `allow` (note 1) | pass on the second try |
+| 3 Price watcher | ok | - | 3 passed | all met | pass |
+| 4 Receipt extractor | ok | - | 2 passed | all met | pass |
+| 5 Repo assistant | ok | - | 3 passed | all met | pass |
+
+**First try: 4 of 5. Second try: 5 of 5.** Both meet the bar (4 of 5, then 5 of 5). v1 had 5 of 5 on the first try, so v2 is one program worse, and design section 8 item 5 sends that to the user. Five programs is a small sample: one failure either way is within chance.
+
+Notes:
+1. Task 2 named a value `.as(text)`, but `text` is a step. The guide did not say that step names are taken. It also added `allow { read = ["docs/*"] }`, which was not needed and is not how a folder is written.
+2. Things the agents said they were unsure about that the guide did not answer: whether `retry(3)` means 3 more tries, whether it retries only temporary failures, and how a folder is written in `allow`.
+
+---
+
 # Actum v1 release checks (2026-12-20)
 
 Branch feat/actum-v1. Windows 11 dev machine; Go 1.27.
