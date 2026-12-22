@@ -4,23 +4,22 @@ Actum is a small programming language that AI agents write and run. Its jobs are
 
 ## Status (2026-12-22)
 
-**v2 plan APPROVED by the user 2026-12-22 with the three default answers; build started on local branch `v2-build`:**
+**v2 is BUILT and reviewed twice, on local branch `v2-build` (not pushed). Waiting for the user's decision on pushing and merging:**
 - Plan: `docs/superpowers/plans/2026-12-22-actum-v2.md`. 23 tasks in 6 milestones; the first working language is Task 10.
 - Answers: an action with no `timeout` gets the larger of 60 s and its written step timeouts; `mock WRITE "path"` needs no value; the untracked v1 examples were moved to `.superpowers/v1-examples/`. Two more questions are asked when the gRPC milestone starts.
-- **Milestones 1 and 2 done and reviewed (Tasks 1-15):** the whole CLI runs v2: check, test, run, types, serve (stdio and HTTP), Code Mode, schedules, webhooks, deploy. `internal/v1` is deleted except the lexer and old examples that the VS Code grammar test reads (Task 21 removes them).
-- **Hooks (Task 16) and A2A (Tasks 19-20) done and reviewed.** Not tried inside live Claude Code or against another vendor's agent.
+- **Milestones 1 and 2 done and reviewed (Tasks 1-15):** the whole CLI runs v2: check, test, run, types, serve (stdio and HTTP), Code Mode, schedules, webhooks, deploy. `internal/v1` is deleted except nothing: Task 21 removed the rest.
+- **Hooks (Task 16) and A2A (Tasks 19-20) done and reviewed.** Live tests: see below.
 - **Grammar, guide, skill, README (Tasks 21-22) done and reviewed.** Version 0.2.0. Decisions: `docs/v2-rulings.md` (complete up to Task 22; later ones are in the ledger).
 - **gRPC (Tasks 17-18) done and reviewed.** Licences allow the new libraries; their texts are in `THIRD_PARTY_LICENSES.md`. Tested live over TLS.
 - **Eval (Task 23) done twice** with Haiku, guide only. `check` on the first try: 4 of 5, then 5 of 5. Own tests green on the first try: 5 of 5, then 3 of 5. The user keeps the chain syntax. See `evals/results.md`.
 - **User changes of 2026-12-22, built:** `header()` and `catch("code", X)` may repeat on one step; A2A 0.3 next to 1.0. Both are in the design doc.
 - **Live tests:** hooks in Claude Code 2.1.355 (deny, note, stop, broken file) work. A2A 1.0 and 0.3 work both ways with the official a2a-sdk 1.4.1. Gemini CLI could not be tried (Google refuses this login); Antigravity has no A2A.
 - **First review (fresh Opus):** 7 findings, all fixed, attacks repeated.
-- **Second review (Antigravity, Gemini):** 32 findings, 31 real, 1 rejected (R1). Batch one (S1-S10, L1-L10) is fixed. Batch two (R2-R6, Q1-Q6) was started after it: the ledger and `git log` say which are done. The reports are in the session scratchpad and may be gone; the short list is below.
-  - R2 stale `store.lock` removal can race; R3 a cancelled call can be "caught" and succeed; R4 int and float compare wrongly above 2^53; R5 the count in `retry(expr)` is evaluated up to three times; R6 a program that leaves a background child is reported as "cannot start".
-  - Q1 shutdown cuts a running schedule at once and may start new ones; Q2 one slow MCP connect makes other callers ignore their time limits; Q3 `mock GRPC` does not validate the request; Q4 `LLM` does not retry on 500-504; Q5 gRPC connections are never dropped; Q6 a type past the field budget loses fields instead of becoming `any`.
-- **Left to do:** batch two; repeat the attacks on the final build; run the A2A script again; build with `bash scripts/build.sh` (`dist/` still holds v1). Then the user decides about merging and pushing.
-- **v1 on `main` (pushed, private) still has the Windows command injection** in `run` with `.bat`/`.cmd` programs such as npm. Merging v2 closes it.
-- Not checked: CONFIRM and REWRITE hooks live (they need a person), `-race` (CI runs it; the branch is not pushed), macOS, Linux beyond `go vet`.
+- **Second review (Antigravity, Gemini):** 32 findings, 31 real and fixed, 1 rejected (R1). The controller repeated the main attacks after batch one (4d4e5d1) and R2, R4-R6 and Q4 on the final build; the others are covered by their own tests only.
+- **Final check (17ef9ec):** suite, vet and gofmt green on Windows; store lock tests and all 13 examples green on Linux (WSL); 6 processes x 25 updates = 150 kept, with an old lock file present; A2A script green in all combinations.
+- **Left to do:** the push and merge decision (CI then runs `-race` for the first time on v2); `bash scripts/build.sh`, since `dist/` still holds v1; optionally a third eval, because the checker is stricter now and the guide changed a little.
+- **v1 on `main` (pushed, private) has the same code, so very likely the same Windows command injection** (not tried there), in `run` with `.bat`/`.cmd` programs such as npm. Merging v2 closes it.
+- Not checked: CONFIRM and REWRITE hooks live (they need a person), `-race`, macOS (only vetted).
 - Progress ledger: `.superpowers/sdd/2026-12-22-actum-v2/progress.md` (gitignored). Sonnet writes the code, Opus reviews.
 
 **v2 design APPROVED by the user 2026-12-21:**
@@ -121,7 +120,7 @@ All enforced by the code and covered by tests:
 
 ## What is left (pick with the user)
 
-0. **v2 (current focus):** finish batch two of the second review, then the merge decision.
+0. **v2 (current focus):** push `v2-build`, watch CI, merge: each step only after the user says so.
 1. **v1.1 cleanup:** triage the postponed small findings in `docs/v1-rulings.md` (section "Deferred minor findings") and isolate `ANTHROPIC_API_KEY` in `internal/interp/llm_mcp_test.go` (3 tests fail locally when `ANTHROPIC_API_KEY` is set in the process environment).
 2. **In-Claude-Code check** (the user runs it): `claude mcp add actum-notes -- <abs>/dist/actum.exe serve <abs>/examples/notes.act`. A stdio stand-in already passed.
 3. **Skill:** `skills/actum/SKILL.md` is not installed anywhere. It was tested by 2 agents but not compared against agents without it.
@@ -136,4 +135,4 @@ All enforced by the code and covered by tests:
 
 Prompt:
 
-"Finish Actum v2 on branch `v2-build`. Read HANDOFF.md, then the end of the ledger `.superpowers/sdd/2026-12-22-actum-v2/progress.md` from 'SECOND REVIEW' on, and `git log`. Finish the findings the ledger does not mark as fixed, each with a test that fails first (Sonnet writes, Opus reviews). Then repeat the reviewers' attacks on the final build, run the full suite, and ask me about merging and pushing. Do not push or merge before that."
+"Actum v2 is built and reviewed on local branch `v2-build`. Read HANDOFF.md. Push the branch, open a pull request, and watch CI (it runs the race detector for the first time on v2). Fix what CI finds, tests first, then ask me before merging into `main`. Merging also closes the Windows command injection that v1 still has there."

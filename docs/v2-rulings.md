@@ -253,3 +253,19 @@ These lines are exported from the build ledger, `.superpowers/sdd/2026-12-22-act
 - Final: Ruling: Q5 — more than 64 calls to different addresses at once keep more than 64 connections until they end — closing one in use would break its call — cost if wrong: memory during a burst
 - Final: Ruling: Q5 — a connection "worked" if it was connected when a call gave it back — no need to judge status codes — cost if wrong: one reconnect and schema fetch
 - Final: Ruling: Q6 — a message takes all its own fields from the budget before its sub-messages, so outer records stay whole and deep ones become any — "any, never a shorter record" — cost if wrong: less type detail deep inside
+
+## Controller's decisions in the final phase (2026-12-22)
+
+- The second review's finding R1 (a crash through concurrent writes by a bare `as()`) was rejected: the parser gives every nested step its own chain and scope, and 400 parallel items ran without trouble. Cost if wrong: the server process could crash.
+- `ASK` keeps its credentials when a card names another port on the same host. Cost if wrong: another service on that host sees the token.
+- The agent card shows the address the client used, not the `--http` text of design 5.12. Cost if wrong: a client that sends a false Host sees that Host in its own card.
+- Links inside an allowed folder are followed, as in v1. Cost if wrong: a link planted there reaches outside it.
+- A `SAVE` outside the block that read the key is a warning, not an error. Cost if wrong: an author who ignores it can lose updates.
+
+### Deferred, known and small
+
+- A chain near the 1,000,000-item limit can briefly use about 1 GB of memory.
+- A `RUN` that times out kills only the program itself, so a grandchild may go on while a safe retry starts another.
+- `actum hooks print` also prints hooks that guard Actum's own `TOOL` calls; they never fire in Claude Code.
+- The Windows binary grew from 16.4 to 28.5 MB because of gRPC.
+- `examples/codemode_script.act` is 19 lines; the design's growth limit gives 17.
