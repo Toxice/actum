@@ -62,16 +62,29 @@ func build(ctx context.Context, rt *interp.Runtime, addr, dataDir string) (http.
 		return nil, nil, e
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", requireToken(rt, token, mcpserve.HTTPHandler(mcpserve.Build(rt))))
+	// guard is for the routes with no token of their own; webhooks have one
+	guard := func(h http.Handler) http.Handler { return requireToken(rt, token, h) }
+	if token == "" {
+		guard = func(h http.Handler) http.Handler { return requireLoopbackHost(rt, h) }
+	}
+	mux.Handle("/mcp", guard(mcpserve.HTTPHandler(mcpserve.Build(rt), token != "")))
 	mux.Handle("/hooks/", hooks(rt, rt.Prog.Webhooks))
 	if s := rt.Prog.Server; s != nil && s.A2A != nil && rt.Prog.Actions[s.A2A.Action] != nil {
-		mux.Handle("GET /.well-known/agent-card.json", agentCard(rt, token != ""))
-		mux.Handle("/a2a", requireToken(rt, token, a2aEndpoint(rt)))
+		var card http.Handler = agentCard(rt, token != "") // public when there is a token: clients read it first
+		if token == "" {
+			card = requireLoopbackHost(rt, card)
+		}
+		mux.Handle("GET /.well-known/agent-card.json", card)
+		mux.Handle("/a2a", guard(a2aEndpoint(rt)))
 	}
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+	var health http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"ok":true}`)
 	})
+	if token == "" {
+		health = requireLoopbackHost(rt, health)
+	}
+	mux.Handle("/healthz", health)
 	return mux, sc, nil
 }
 
@@ -84,6 +97,22 @@ func requireToken(rt *interp.Runtime, token string, next http.Handler) http.Hand
 		if !tokenOK(bearer(r, false), token) {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			writeErr(rt, w, http.StatusUnauthorized, errs.New("unauthorized", "missing or wrong token", "send Authorization: Bearer $"+tokenEnv))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// requireLoopbackHost stops DNS rebinding: a web page whose name is made to point at this machine sends that
+// name as Host. Without a token nothing else tells it apart from a local client.
+func requireLoopbackHost(rt *interp.Runtime, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.Host)
+		if err != nil { // no port
+			host = strings.Trim(r.Host, "[]")
+		}
+		if ip := net.ParseIP(host); !strings.EqualFold(host, "localhost") && (ip == nil || !ip.IsLoopback()) {
+			writeErr(rt, w, http.StatusForbidden, errs.New("forbidden_host", "without "+tokenEnv+" this server answers only to a local Host, not "+r.Host, "call it as localhost or 127.0.0.1, or set "+tokenEnv))
 			return
 		}
 		next.ServeHTTP(w, r)
