@@ -186,7 +186,8 @@ func TestInterfaceOnAnotherHost(t *testing.T) {
 	if err == nil || err.Code != "permission_denied" || !strings.Contains(err.Fix, `allow { net = ["localhost"] }`) || len(a.seen) != 0 {
 		t.Fatalf("%v, sent %v", err, a.seen)
 	}
-	if got, err := ask(a, Request{Token: "tok"}); err != nil || a.auth[0] != "Bearer tok|1.0" {
+	named := func(h string) bool { return h == "localhost" }
+	if got, err := ask(a, Request{Token: "tok", Named: named}); err != nil || a.auth[0] != "Bearer tok|1.0" {
 		t.Errorf("allowed: %s %v %v", got, err, a.auth)
 	}
 }
@@ -236,5 +237,26 @@ func TestLongStateTextIsNotCut(t *testing.T) {
 	a := newAgent(t, &agent{replies: []string{`{"task":{"id":"1","status":{"state":"TASK_STATE_FAILED","message":{"parts":[{"text":"` + long + `"}]}}}}`}})
 	if _, err := ask(a, Request{}); err == nil || !strings.Contains(err.Message, "THE END") {
 		t.Errorf("err = %v bytes", len(err.Message))
+	}
+}
+
+// Credentials follow a card to another host only when the program's allow names that very host.
+func TestCredentialsNeedANamedHost(t *testing.T) {
+	a := newAgent(t, &agent{replies: []string{msg}})
+	a.ifaceURL = strings.Replace(a.URL, "127.0.0.1", "localhost", 1)
+	for _, r := range []Request{{Token: "tok"}, {Basic: "dXNlcjpwdw=="}} {
+		for _, named := range []func(string) bool{nil, func(h string) bool { return h == "127.0.0.1" }} {
+			r.Allow, r.Named = allow, named // the host is permitted, as by an inferred or "*." entry
+			_, err := ask(a, r)
+			if err == nil || err.Code != "permission_denied" || !strings.Contains(err.Fix, `allow { net = ["localhost"] }`) || len(a.seen) != 0 {
+				t.Fatalf("%v, sent %v", err, a.seen)
+			}
+		}
+	}
+	if _, err := ask(a, Request{Token: "tok", Allow: allow, Named: func(h string) bool { return h == "localhost" }}); err != nil {
+		t.Errorf("named: %v", err)
+	}
+	if _, err := ask(a, Request{Allow: allow}); err != nil { // nothing secret to send
+		t.Errorf("no credentials: %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/toxice/actum/internal/ast"
@@ -15,18 +16,19 @@ import (
 
 func init() { effects["GRPC"] = grpcStep }
 
+// allowNames reports that the block's own allow writes this very host: not inferred, not matched by "*.".
+func (f *frame) allowNames(host string) bool {
+	return f.act != nil && slices.ContainsFunc(perms.FromAllows(f.act.Allows, "").Net, func(n string) bool { return strings.EqualFold(n, host) })
+}
+
 // plaintext refuses grpc:// to another machine unless the action's allow names that very host (design 5.11):
 // a host that was only inferred from the text, or matched by "*.", does not turn TLS off.
 func (f *frame) plaintext(host string) *errs.Error {
 	if ip := net.ParseIP(host); host == "localhost" || ip != nil && ip.IsLoopback() {
 		return nil
 	}
-	if f.act != nil {
-		for _, n := range perms.FromAllows(f.act.Allows, "").Net {
-			if strings.EqualFold(n, host) {
-				return nil
-			}
-		}
+	if f.allowNames(host) {
+		return nil
 	}
 	return errs.New("permission_denied", "grpc:// sends everything in plain text, and "+host+" is another machine",
 		`use grpcs://, or if plain text is meant add: allow { net = ["`+host+`"] }`)

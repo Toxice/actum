@@ -38,6 +38,7 @@ type Request struct {
 	Token, Basic  string // a bearer token, or basic auth's encoded user:password
 	WantData, Raw bool
 	Allow         func(host string) bool // whether the action may call host; asked before every request
+	Named         func(host string) bool // whether its allow writes this very host: needed to take credentials elsewhere
 }
 
 func fail(msg, fix string) *errs.Error { return errs.New("a2a_error", msg, fix) }
@@ -153,6 +154,10 @@ func Ask(ctx context.Context, do Doer, r Request) (any, error) {
 		s.auth = "Bearer " + r.Token
 	case r.Basic != "":
 		s.auth = "Basic " + r.Basic
+	}
+	// the card is fetched without them and may name any host, so another host takes them only when allow names it
+	if h := s.url.Hostname(); s.auth != "" && !strings.EqualFold(h, home.Hostname()) && (r.Named == nil || !r.Named(h)) {
+		return nil, errs.New("permission_denied", "the card of "+home.Host+" sends the credentials to another host, "+h, `add: allow { net = ["`+h+`"] }`)
 	}
 
 	var msg any = Message{MessageID: rand.Text(), Role: "ROLE_USER", Parts: []Part{{Text: &r.Text}}}

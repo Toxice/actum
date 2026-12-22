@@ -4,6 +4,7 @@ import (
 	"math"
 	"net/url"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -43,7 +44,7 @@ func (p *Program) grantOf(s *ast.Step) grant {
 	case "GET", "HEAD", "OPTIONS", "DELETE", "POST", "PUT", "PATCH":
 		if api := p.apiRef(first); api != nil {
 			if u, err := url.Parse(api.Base); err == nil {
-				return grant{kind: "net", value: strings.ToLower(u.Hostname())}
+				return grant{kind: "net", value: plainHost(u)}
 			}
 			return grant{}
 		}
@@ -59,6 +60,12 @@ func (p *Program) grantOf(s *ast.Step) grant {
 		return grant{kind: "run"}
 	case "READ", "WRITE":
 		v, file := literalPath(first)
+		if v != "" { // where it leads from the file's own folder, however it is spelled
+			abs := perms.Set{Base: p.FileDir(s.Pos.File)}.Abs(v)
+			if filepath.Dir(abs) == abs { // a disk or share root
+				return grant{kind: strings.ToLower(s.Name)}
+			}
+		}
 		return grant{kind: strings.ToLower(s.Name), value: v, file: file}
 	case "TOOL":
 		t, _ := literalPrefix(first)
@@ -128,7 +135,15 @@ func literalHost(x ast.Expr, schemes ...string) string {
 	if err != nil {
 		return ""
 	}
-	return strings.ToLower(u.Hostname())
+	return plainHost(u)
+}
+
+// plainHost is u's host, or "" for one holding "*": only allow may write a wildcard.
+func plainHost(u *url.URL) string {
+	if h := strings.ToLower(u.Hostname()); !strings.Contains(h, "*") {
+		return h
+	}
+	return ""
 }
 
 // literalPath is the file a literal path names, or the folder the text before its first {...} fixes. A bare
@@ -143,7 +158,7 @@ func literalPath(x ast.Expr) (p string, file bool) {
 		}
 		text = text[:i+1]
 	}
-	if text == "" {
+	if text == "" || climbsDrive(text) {
 		return "", false
 	}
 	c := path.Clean(text)
@@ -160,6 +175,18 @@ func literalPath(x ast.Expr) (p string, file bool) {
 		c = "./" + c
 	}
 	return c, whole
+}
+
+// climbsDrive reports a ".." at or after a drive prefix: path.Clean takes "C:" for a folder and would undo it.
+func climbsDrive(text string) bool {
+	drive := false
+	for _, part := range strings.Split(text, "/") {
+		drive = drive || len(part) > 1 && part[1] == ':'
+		if drive && strings.Contains(part, "..") {
+			return true
+		}
+	}
+	return false
 }
 
 // Permissions is what a may do: what its code shows plus its allow block. Calls keep their own.
@@ -194,17 +221,29 @@ func (p *Program) Permissions(a *ast.Action) perms.Set {
 	return set
 }
 
-// PermissionList is Permissions as sorted text for a person: "net api.x.com", "read ./docs", "store".
+// PermissionList is everything a can reach, itself or through the scripts and actions it calls, as sorted text
+// for a person: "net api.x.com", "read ./docs", "store". Each block still runs with its own Permissions only.
 func (p *Program) PermissionList(a *ast.Action) []string {
 	var out []string
-	for _, g := range p.infer(a) {
-		out = append(out, strings.TrimSpace(g.kind+" "+g.value))
-	}
-	for _, al := range a.Allows {
-		for _, v := range al.Values {
-			out = append(out, al.Kind+" "+v)
+	seen := map[string]bool{}
+	var add func(a *ast.Action)
+	add = func(a *ast.Action) {
+		seen[a.Name] = true
+		for _, g := range p.infer(a) {
+			out = append(out, strings.TrimSpace(g.kind+" "+g.value))
+		}
+		for _, al := range a.Allows {
+			for _, v := range al.Values {
+				out = append(out, al.Kind+" "+v)
+			}
+		}
+		for _, name := range p.Calls(a) {
+			if !seen[name] {
+				add(p.Actions[name])
+			}
 		}
 	}
+	add(a)
 	slices.Sort(out)
 	return slices.Compact(out)
 }

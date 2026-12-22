@@ -340,7 +340,7 @@ func (f *frame) exchange(ctx context.Context, h host.Host, q *request) (any, *er
 		if err := f.allowed(next); err != nil { // a redirect may not leave the allowed hosts
 			return nil, err, 0
 		}
-		if next.Hostname() != u.Hostname() || (u.Scheme == "https" && next.Scheme == "http") {
+		if origin(next) != origin(u) {
 			headers = without(headers, q.secret...)
 		}
 		if r.Status != 307 && r.Status != 308 && method != "GET" && method != "HEAD" {
@@ -377,6 +377,15 @@ func (f *frame) shortened(err *errs.Error) *errs.Error {
 	c := *err
 	c.Message = f.short(c.Message, snippetMax)
 	return &c
+}
+
+// origin is the scheme, host and port a request goes to; a default port is the same as none.
+func origin(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	return u.Scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
 }
 
 // short is s for a message: secrets are hidden before the cut, which could otherwise split one.

@@ -30,7 +30,7 @@ func askStep(f *frame, s *ast.Step) (any, *errs.Error) {
 	if err := f.allowed(u); err != nil {
 		return nil, err
 	}
-	q := host.AskRequest{URL: target, Text: text, WantData: f.rt.Prog.Checked(f.act, s), Allow: f.perms.Host}
+	q := host.AskRequest{URL: target, Text: text, WantData: f.rt.Prog.Checked(f.act, s), Allow: f.perms.Host, Named: f.allowNames}
 	_, q.Raw = f.opt(s, "raw")
 	if o, ok := f.opt(s, "auth"); ok {
 		a, err := f.authorization(o.Args[0].Value)
