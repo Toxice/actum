@@ -343,6 +343,10 @@ func (c *checker) builtin(s *ast.Step, spec steps.Spec, e env, isHead bool) type
 		if len(pos) == 2 {
 			c.toolTarget(pos[0])
 		}
+	case "GRPC":
+		if len(pos) == 2 {
+			c.grpc(s, pos, e)
+		}
 	case "range":
 		if !isHead {
 			c.add(s.Pos, "parse_error", "range cannot follow a dot", "range(n) can only start a chain, as in range(3).map(...)")
@@ -434,6 +438,10 @@ func (c *checker) builtin(s *ast.Step, spec steps.Spec, e env, isHead bool) type
 			left = types.Never
 		}
 		return types.NewUnion(left, arg(0))
+	case "GRPC":
+		if len(pos) == 2 {
+			c.grpc(s, pos, e)
+		}
 	case "range":
 		return &types.List{Elem: types.Int}
 	case "keys", "split":

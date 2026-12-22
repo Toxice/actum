@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
 	"path"
 	"path/filepath"
@@ -331,4 +332,25 @@ func (s *memStore) Set(k string, v any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.put(k, v)
+}
+
+// GRPC answers a mocked method, named "host/pkg.Service/Method" with or without the port.
+func (h *MockHost) GRPC(_ context.Context, r host.GRPCRequest) (any, error) {
+	method := "/" + r.Service + "/" + r.Method
+	hostname, _, err := net.SplitHostPort(r.Addr)
+	if err != nil {
+		hostname = r.Addr
+	}
+	m, ok := h.findBy("GRPC", hostname+method, func(pattern string) bool { return glob(pattern, hostname+method) || glob(pattern, r.Addr+method) })
+	if !ok {
+		return nil, notMocked("GRPC "+hostname+method, "GRPC "+strconv.Quote(hostname+method)+" = {...}")
+	}
+	if m.fail != nil {
+		return nil, m.fail
+	}
+	b, merr := value.Marshal(m.val) // a fresh copy per call
+	if merr != nil {
+		return nil, errs.New("type_error", "cannot use this mock value: "+merr.Error(), "mock plain data only")
+	}
+	return value.Unmarshal(b)
 }
