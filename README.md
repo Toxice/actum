@@ -110,7 +110,9 @@ actum version
 
 `serve --http :8080` listens on 127.0.0.1 only. Any other address needs `ACTUM_TOKEN`, which clients send as a bearer token. Every webhook needs its own `token`. Without `ACTUM_TOKEN`, every route except the webhooks also refuses a `Host` other than this machine (403 `forbidden_host`). A webhook or A2A caller that hangs up does not stop its action; if the action then fails, `serve` logs it on stderr.
 
-`deploy` needs the Linux binary next to your `.act` file (copy `dist/actum-linux` there). It runs `railway up` if the Railway CLI is installed, and refuses while a `.env` could be uploaded.
+`actum test` runs `check` first and stops on errors (warnings do not stop it). Its mocks answer every effect, also one written in a test line, so a test needs no `allow`.
+
+`deploy` needs the Linux binary next to your `.act` file (copy `dist/actum-linux` there). It runs `railway up` if the Railway CLI is installed, and refuses while a `.env`, in the folder or below and in any letter case, could be uploaded or copied into the image.
 
 ## Hooks
 
@@ -120,7 +122,7 @@ A `hook` block answers Claude Code's `PreToolUse`, `PostToolUse` or `Stop` event
 
 ## A2A
 
-`ASK("https://agent.example.com", "...")` calls an [A2A](https://a2a-protocol.org) 1.x or 0.3 agent over JSON-RPC or HTTP+JSON, preferring 1.x when the card offers both. With `server { a2a { action = x, version = "1.0.0" } }`, `serve --http` publishes `/.well-known/agent-card.json` and a JSON-RPC endpoint at `/a2a` for that one action, which answers both versions (the method name decides). See [examples/triage_agent.act](examples/triage_agent.act) and [examples/research_desk.act](examples/research_desk.act).
+`ASK("https://agent.example.com", "...")` calls an [A2A](https://a2a-protocol.org) 1.x or 0.3 agent over JSON-RPC or HTTP+JSON, preferring 1.x when the card offers both. With `server { a2a { action = x, version = "1.0.0" } }`, `serve --http` publishes `/.well-known/agent-card.json` and a JSON-RPC endpoint at `/a2a` for that one action, which answers both versions (the method name decides). `/a2a` refuses a request that could be read two ways: a repeated or wrongly cased key, or a part with two kinds of content. `ASK` with `auth` sends the credentials to a card's interface on another host only when `allow { net }` names that exact host. See [examples/triage_agent.act](examples/triage_agent.act) and [examples/research_desk.act](examples/research_desk.act).
 
 Both versions were tested on loopback against the official Python SDK (a2a-sdk 1.4.1): its 1.0 and 0.3 clients calling Actum, and `ASK` calling its servers in 1.0 and 0.3, each over JSON-RPC and HTTP+JSON.
 
@@ -128,12 +130,16 @@ Not supported: streaming, push notifications, cancelling, and follow-up messages
 
 ## gRPC
 
-`GRPC("grpcs://host:443/pkg.Service/Method", body)` makes a unary or server-streaming call. The schema comes from `.proto("./file.proto")` (a file in the `.act` file's folder or below), else from the cache that `actum types f.act --grpc grpcs://host:443` writes to `.actum/grpc/`, else from server reflection at run time. `check` never connects: with a `.proto` or a cache it type-checks the body, without them it warns `grpc_schema_missing`.
+`GRPC("grpcs://host:443/pkg.Service/Method", body)` makes a unary or server-streaming call. The schema comes from `.proto("./file.proto")` (a file in the `.act` file's folder or below; its imports must be `.proto` files too), else from the cache that `actum types f.act --grpc grpcs://host:443` writes to `.actum/grpc/`, else from server reflection at run time. `check` never connects: with a `.proto` or a cache it type-checks the body, without them it warns `grpc_schema_missing`.
 
 `grpc://` is plain text: it works for localhost, or when the action's `allow { net = [...] }` names the host. 64-bit integers are `int`, enums are their names, and `bytes`, `Timestamp` and `Duration` are text. See [examples/billing.act](examples/billing.act).
 
 ## Limits to know
 
+- A `RUN` program and a stdio MCP server inherit the environment without declared secrets, webhook tokens, `ACTUM_TOKEN` and `ANTHROPIC_API_KEY`. Pass what a program needs with `.env({NAME: SECRET})`; an MCP server's own key must be a variable the file does not declare.
+- A secret header is not repeated on a redirect to another scheme, host or port.
+- A host written with `*`, and a literal path that climbs to a disk or share root, are never inferred: write `allow`.
+- `use` takes only `.act` files (at most 200, 1 MB each). `READ` and `WRITE` take regular files, not devices or pipes. One type may expand to at most 2000 fields.
 - A symbolic link or Windows junction inside an allowed folder is followed, even to a target outside it. Do not allow a folder that someone else can fill.
 - A path built at run time cannot reach `.env`, the data folder (`.actum` or `ACTUM_DATA_DIR`) or the program's `.act` files, unless `allow` names that exact file or the code writes the path out.
 - `RUN` arguments are not path-checked, and allowing a program allows whatever it can do.
