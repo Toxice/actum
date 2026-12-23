@@ -4,9 +4,11 @@
 
 # Actum
 
-A small language for writing MCP servers and agent automations, with permissions, secrets, retries and tests built in.
+**One small file is a complete MCP server, and its HTTP calls can only reach the hosts written in that file.**
 
-AI agents write Actum programs, and other agents call them as tools. One `.act` file holds what would otherwise be an MCP SDK, an HTTP client, retry code, secret loading and a scheduler. The interpreter is a single Go binary.
+Actum is a small language that AI agents write and other agents call as tools. Permissions, secrets, retries and tests are part of the language, so one `.act` file replaces an MCP SDK, an HTTP client, retry code, secret loading and a scheduler. The interpreter is one program with nothing else to install.
+
+[Download for Windows, Linux or macOS](https://github.com/Toxice/actum/releases/latest), then follow [Install](#install): it takes three commands to see a program pass its tests.
 
 **Status:** v0.2.0, experimental. The v2 syntax replaces v1's and old `.act` files do not run. The `LLM` step works with Claude, OpenAI, Gemini, Ollama and any service that speaks OpenAI's chat format ([LLM vendors](#llm-vendors)). Licensed under [MIT](LICENSE). The licences of what the binary links are in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
@@ -17,26 +19,31 @@ AI agents write Actum programs, and other agents call them as tools. One `.act` 
 server "notes" { description = "Notes tools for agents" }
 
 secret NOTION_KEY
+api "notion" { base = "https://api.notion.com/v1", auth = NOTION_KEY, headers = {"Notion-Version": "2026-12-01"} }
 
 action "add_note" {
   description = "Save a note to Notion. Returns the new note's id."
   input {
+    page:  str "Id of the Notion page to put it under"
     title: str "Note title"
     body:  str "Note text"
   }
   output { id: str "Notion page id" }
   timeout = 20s
-  do { POST("https://api.notion.com/v1/pages", input).auth(NOTION_KEY).retry(3, safe) }
+  do { POST(notion, "/pages", {
+    parent: {page_id: input.page}, markdown: input.body,
+    properties: {title: [{text: {content: input.title}}]}
+  }).retry(3, safe) }
 }
 
 test "add_note returns the new id" {
   mock secret NOTION_KEY = "test"
-  mock POST "api.notion.com/*" = {id: "p1"}
-  expect add_note(title: "a", body: "b").get("id") == "p1"
+  mock POST "api.notion.com/v1/pages" = {id: "p1"}
+  expect add_note(page: "x", title: "a", body: "b").get("id") == "p1"
 }
 ```
 
-That file is an MCP server with one tool. The tool:
+That file is an MCP server with one tool. The `api` block holds the address, key and headers once; each call adds only its path. The tool:
 - may reach `api.notion.com` and nothing else, because that is the only host in the code;
 - retries transient failures up to 3 times, sending the same `Idempotency-Key` each time (whether that prevents a duplicate depends on the API honoring the key);
 - cannot put `NOTION_KEY` in a string, log, result or prompt: `actum check` rejects that with `secret_leak`.
@@ -62,30 +69,42 @@ That file is an MCP server with one tool. The tool:
 
 ## Install
 
-You need Go 1.27 or newer.
+**Linux**
 
 ```sh
-git clone https://github.com/Toxice/actum.git
-cd actum
-go build -o actum ./cmd/actum     # on Windows: -o actum.exe
-./actum version                   # actum 0.2.0
+curl -Lo actum https://github.com/Toxice/actum/releases/latest/download/actum-linux && chmod +x actum
+curl -LO https://github.com/Toxice/actum/releases/latest/download/notes.act
+./actum test notes.act            # 3 passed, 0 failed (no network, no key)
 ```
 
-`bash scripts/build.sh` builds windows/amd64, linux/amd64 and darwin/arm64 into `dist/`.
+**Windows** (PowerShell)
+
+```powershell
+curl.exe -LO https://github.com/Toxice/actum/releases/latest/download/actum.exe
+curl.exe -LO https://github.com/Toxice/actum/releases/latest/download/notes.act
+.\actum test notes.act            # 3 passed, 0 failed (no network, no key)
+```
+
+**macOS** (Apple silicon): as on Linux, with `actum-darwin-arm64` in place of `actum-linux`. This build has never been run on a real Mac; please [report](https://github.com/Toxice/actum/issues) how it goes.
+
+The programs are not signed, so Windows or macOS may warn you the first time. With Go 1.27 or newer you can build it yourself: `go install github.com/toxice/actum/cmd/actum@latest`.
+
+Put `actum` in a folder on your PATH to use it without `./`, as below.
 
 ## First program
 
 ```sh
-./actum check examples/notes.act    # warns that NOTION_KEY is not set
-./actum test examples/notes.act     # 3 passed, 0 failed (no network)
-./actum run examples/notes.act preview_note --args '{"title":"Hi","body":"there"}'
+actum check notes.act    # warns that NOTION_KEY is not set
+actum run notes.act preview_note --args '{"title":"Hi","body":"there"}'
 # {"line":"Hi: there"}
 ```
+
+To save real notes, put a Notion key in a `.env` file next to `notes.act` as `NOTION_KEY=...`, and share a Notion page with that integration.
 
 As an MCP server in Claude Code:
 
 ```sh
-claude mcp add actum-notes -- /full/path/to/actum serve /full/path/to/examples/notes.act
+claude mcp add actum-notes -- /full/path/to/actum serve /full/path/to/notes.act
 ```
 
 To teach Claude Code to write Actum, copy [skills/actum](skills/actum/SKILL.md) into `~/.claude/skills/actum/`. For highlighting in VS Code, see [editors/vscode](editors/vscode/README.md).
