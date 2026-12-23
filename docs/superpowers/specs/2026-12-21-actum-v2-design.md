@@ -224,7 +224,7 @@ testline  = "mock" mocktarget ( "=" expr | "fails" STRING ) | "call" chain | "ex
 
 | Step | Out | Options |
 |---|---|---|
-| `GET HEAD OPTIONS DELETE (url)`, `POST PUT PATCH (url, body)`. `url` may be `api_name, "/path"` | parsed JSON when the content type is JSON, else text | retry, timeout, auth, header, query, raw, catch |
+| `GET HEAD OPTIONS DELETE (url)`, `POST PUT PATCH (url, body)`. `url` may be `"/path"` or `api_name, "/path"` (5.6) | parsed JSON when the content type is JSON, else text | retry, timeout, auth, header, query, raw, catch |
 | `GRPC("grpcs://host:port/pkg.Service/Method", body)` | response message as a record; server-streaming → list | retry, timeout, auth, header, proto, catch |
 | `ASK(agent_url, message)` (A2A client) | final text, or the data part when `.check(T)` follows | timeout, auth, raw, catch (no retry, see 5.12) |
 | `TOOL("server/tool", args)` (MCP client) | structured content if the tool sent any, else its text **as text** (call `.json()` to parse) **[grill]** | retry, timeout, catch |
@@ -305,7 +305,7 @@ script "nightly" { do { ... } }    // not an MCP tool; callable by name; `actum 
 
 - **The `server` block** is the one-per-file switch that makes the file an MCP server (renamed from v1's `server` line; same meaning). It serves stdio by default and streamable HTTP with `--http`, exactly as v1 §5.15 **[user: no HTTP server code by hand]**.
 - **`action "x"`** needs `description`, an `input` block whose fields each carry a description string, and an `output` (`output { ... }` or `output = Type`). An action with no input leaves out `input`. Attributes `timeout = 20s` and `allow { }` sit on the action **[user: descriptions per tool and per input]**.
-- **`api "name"`** is a named base URL with its auth, headers and timeout. `GET(gh, "/repos/{input.repo}")` uses it. It replaces v1's hand-written client helpers.
+- **`api "name"`** is a named base URL with its auth, headers and timeout. A path written in the code, as in `GET("/repos/{input.repo}")`, uses the one `api` block of the same `.act` file. `GET(gh, "/repos/{input.repo}")` names the block, which a file with several requires; a path in a file with several or none is a `validation_error`. A URL built only at run time, such as `GET(input.path)` or `GET("{input.path}")`, never uses a block, so a caller cannot aim its key. It replaces v1's hand-written client helpers.
 - **`llm "name"`** adds a model vendor that accepts OpenAI's chat format. `base` is required and must be `https://`, or `http://` on this computer; `auth` is an optional secret. The name is lower-case letters, digits, `-` and `_`, starting with a letter or digit, and may not be `claude`, `openai`, `gemini` or `ollama`.
 - **`schedule`, `webhook`**: v1 behaviour (v1 §5.13–5.14), now as blocks. Schedules run only under `serve --http`; webhooks require a token.
 - **`script "name"`** may have `input` and `output` blocks like an action (descriptions optional) **[call, grill 2]**. It is a reusable chain that is not an MCP tool: the v2 replacement for `fn` helpers and for v1 scripts. Its permissions are inferred like an action's. Code Mode cannot call scripts, only actions, so a script's effects cannot leak into the sandbox **[grill]**.

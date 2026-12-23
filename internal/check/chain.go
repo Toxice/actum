@@ -303,17 +303,18 @@ func (c *checker) builtin(s *ast.Step, spec steps.Spec, e env, isHead bool) type
 	pos := positional(s)
 	min, max := spec.Min, spec.Max
 	args := s.Args
+	api, named, apiErr := c.p.APIFor(s)
+	if apiErr != nil {
+		c.addErr(apiErr)
+	}
 	if slices.Contains(httpVerbs, s.Name) {
 		max-- // the url form has no api name
-		if len(pos) > 0 {
-			if r, ok := pos[0].(*ast.Ref); ok && len(r.Path) == 0 {
-				switch {
-				case c.p.APIs[r.Name] != nil:
-					min, max = min+1, max+1
-					args = args[1:] // the api name is not a value
-				case !c.known(r.Name, e.sc):
-					max = -1 // the unknown name is the one thing to report
-				}
+		if named {
+			min, max = min+1, max+1
+			args = args[1:] // the api name is not a value
+		} else if len(pos) > 0 {
+			if r, ok := pos[0].(*ast.Ref); ok && len(r.Path) == 0 && !c.known(r.Name, e.sc) {
+				max = -1 // the unknown name is the one thing to report
 			}
 		}
 	}
@@ -380,7 +381,7 @@ func (c *checker) builtin(s *ast.Step, spec steps.Spec, e env, isHead bool) type
 			}
 		}
 	}
-	if len(args) != len(s.Args) && len(args) > 0 && slices.Contains(httpVerbs, s.Name) {
+	if api != nil && len(args) > 0 {
 		c.apiPath(args[0].Value)
 	}
 	arg := func(i int) types.Type {

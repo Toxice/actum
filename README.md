@@ -30,7 +30,7 @@ action "add_note" {
   }
   output { id: str "Notion page id" }
   timeout = 20s
-  do { POST(notion, "/pages", {
+  do { POST("/pages", {
     parent: {page_id: input.page}, markdown: input.body,
     properties: {title: [{text: {content: input.title}}]}
   }).retry(3, safe) }
@@ -43,7 +43,7 @@ test "add_note returns the new id" {
 }
 ```
 
-That file is an MCP server with one tool. The `api` block holds the address, key and headers once; each call adds only its path. The tool:
+That file is an MCP server with one tool. The `api` block holds the address, key and headers once; each call writes only its path (name the block, as in `POST(notion, "/pages", ...)`, only when a file has several). The tool:
 - may reach `api.notion.com` and nothing else, because that is the only host in the code;
 - retries transient failures up to 3 times, sending the same `Idempotency-Key` each time (whether that prevents a duplicate depends on the API honoring the key);
 - cannot put `NOTION_KEY` in a string, log, result or prompt: `actum check` rejects that with `secret_leak`.

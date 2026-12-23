@@ -415,3 +415,15 @@ script "s" { input { m: str }, do { LLM("p").model(input.m) } }
 	os.Unsetenv("GROQ_KEY")
 	wantAll(t, text, map[string]string{"claude": "", "openai": "", "gemini": "", "ollama": "", "no auth": "", "block key": "", "block key missing": "mock secret GROQ_KEY"})
 }
+
+// A mock matches the address the short form builds.
+func TestShortFormMock(t *testing.T) {
+	wantAll(t, `
+api "a" { base = "https://host/v1" }
+action "add" { description = "d", output = any, do { POST("/pages", {}) } }
+test "short" {
+  mock POST "host/v1/pages" = {id: "p1"}
+  expect add().get("id") == "p1"
+}
+`, map[string]string{"short": ""})
+}

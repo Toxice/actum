@@ -136,10 +136,15 @@ func (f *frame) header(o *ast.Step, seen map[string]bool) (name, text string, se
 func (f *frame) build(s *ast.Step) (*request, *errs.Error) {
 	q := &request{method: s.Name, headers: map[string]string{}, secret: []string{"Authorization"}}
 	args := s.Args
-	var api *ast.API
-	if r, ok := args[0].Value.(*ast.Ref); ok && len(r.Path) == 0 && len(args) > 1 {
-		if api = f.rt.Prog.APIs[r.Name]; api != nil {
+	api, named, apiErr := f.rt.Prog.APIFor(s)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if named {
+		if len(args) > 1 {
 			args = args[1:]
+		} else {
+			api = nil // a name alone is not a path
 		}
 	}
 	first, err := f.eval(args[0].Value)

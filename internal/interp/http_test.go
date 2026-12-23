@@ -658,3 +658,44 @@ func TestRedirectToAnotherOriginDropsSecretHeaders(t *testing.T) {
 		}
 	}
 }
+
+func TestAPIShortForm(t *testing.T) {
+	srv := jsonServer(t)
+	api := fmt.Sprintf("api \"gh\" { base = \"%s/base/\", auth = KEY, headers = {\"X-Plain\": \"v1\"} }\n", srv.URL)
+	rt := realRT(t, api+web(srv, "", `[
+   GET("/echo").then([_.path, _.auth.starts_with("Bearer "), _.plain]),
+   "echo".as(p).then(POST("/{p}", {a: 1}).query({page: 2})).pick("path", "q", "body"),
+   GET("/echo").auth(basic("bob", PW)).then(_.auth.starts_with("Basic "))
+ ]`), keys)
+	want := `[["/base/echo",true,"v1"],{"path":"/base/echo","q":"page=2","body":"{\"a\":1}"},true]`
+	if got := call(t, rt, "t", ""); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// A url built at run time never gets the block's key, and an unclear path is not guessed: nothing is sent.
+func TestAPIShortFormRefused(t *testing.T) {
+	l := &reqLog{status: []int{200}}
+	srv := l.server(t)
+	one := fmt.Sprintf("api \"a\" { base = %q, auth = KEY }\n", srv.URL)
+	two := one + fmt.Sprintf("api \"b\" { base = %q }\n", srv.URL)
+	for _, c := range []struct{ apis, chain, code string }{
+		{one, `"/x".as(p).then(GET(p))`, "validation_error"},
+		{one, `"/x".as(p).then(GET("{p}"))`, "validation_error"},
+		{two, `GET("/x")`, "validation_error"},
+		{"", `GET("/x")`, "validation_error"},
+		{one, `GET("//evil.com/x")`, "permission_denied"},
+		{one, `"/evil.com".as(p).then(GET("/{p}"))`, "permission_denied"},
+	} {
+		if err := callErr(t, realRT(t, c.apis+web(srv, "", c.chain), keys)); err.Code != c.code {
+			t.Errorf("%s: %+v", c.chain, err)
+		}
+	}
+	// the refusal names the way out
+	if err := callErr(t, realRT(t, two+web(srv, "", `GET("/x")`), keys)); !strings.Contains(err.Fix, `GET(a, "/x")`) {
+		t.Errorf("fix: %s", err.Fix)
+	}
+	if l.count() != 0 {
+		t.Errorf("%d requests were sent", l.count())
+	}
+}
