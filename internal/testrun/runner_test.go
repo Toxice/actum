@@ -398,3 +398,20 @@ test "unmocked" { expect read() == "" }`, map[string]string{
 		"text stays text": "", "a record is structured content": "", "failure": "", "unmocked": `add: mock TOOL "files/read" = `,
 	})
 }
+
+func TestMockLLMNeedsNoVendorKey(t *testing.T) {
+	const decls = `secret GROQ_KEY
+llm "groq" { base = "https://h/v1", auth = GROQ_KEY }
+llm "open" { base = "https://h/v1" }
+script "s" { input { m: str }, do { LLM("p").model(input.m) } }
+`
+	text := decls
+	for name, model := range map[string]string{"claude": "m", "openai": "openai/m", "gemini": "gemini/m", "ollama": "ollama/m", "no auth": "open/m"} {
+		text += `test "` + name + `" { mock LLM = "ok", expect s(m: "` + model + `") == "ok" }` + "\n"
+	}
+	text += `test "block key" { mock LLM = "ok", mock secret GROQ_KEY = "test", expect s(m: "groq/m") == "ok" }` + "\n"
+	text += `test "block key missing" { mock LLM = "ok", expect s(m: "groq/m") == "ok" }` + "\n"
+	t.Setenv("GROQ_KEY", "")
+	os.Unsetenv("GROQ_KEY")
+	wantAll(t, text, map[string]string{"claude": "", "openai": "", "gemini": "", "ollama": "", "no auth": "", "block key": "", "block key missing": "mock secret GROQ_KEY"})
+}
