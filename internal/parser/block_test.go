@@ -291,3 +291,37 @@ func TestTruncatedFileNeverPanics(t *testing.T) {
 		}
 	}
 }
+
+func TestParseLLMBlockAndServerModel(t *testing.T) {
+	f := parse(t, `server "s" { model = "openai/MODEL" }
+secret GROQ_KEY
+llm "groq" { base = "https://api.groq.com/openai/v1", auth = GROQ_KEY }
+llm "local" {
+  base = "http://127.0.0.1:9000/v1"
+}`)
+	if s := f.Servers[0]; s.Model != "openai/MODEL" || s.ModelPos.Line != 1 {
+		t.Errorf("server %+v", s)
+	}
+	if len(f.LLMs) != 2 {
+		t.Fatalf("llms %+v", f.LLMs)
+	}
+	if l := f.LLMs[0]; l.Name != "groq" || l.Base != "https://api.groq.com/openai/v1" || l.Auth != "GROQ_KEY" || l.Pos.Line != 3 {
+		t.Errorf("llm %+v", l)
+	}
+	if l := f.LLMs[1]; l.Name != "local" || l.Auth != "" {
+		t.Errorf("llm %+v", l)
+	}
+	for src, want := range map[string]string{
+		`llm "x" { }`: "base",
+		`llm "x" { base = "https://h", key = K }`:         "llm has no 'key'",
+		`server "s" { model = "a{b}" }`:                   "run time",
+		`llm "x" { base = "https://h", auth = "secret" }`: "secret name",
+	} {
+		if _, err := Parse("t.act", []byte(src)); err == nil || !strings.Contains(err.Message+err.Fix, want) {
+			t.Errorf("%s: %v", src, err)
+		}
+	}
+	if _, err := Parse("t.act", []byte(`llm "x" { }`)); err.Code != "bad_block" {
+		t.Errorf("code %s", err.Code)
+	}
+}

@@ -29,6 +29,7 @@ type Program struct {
 	Settings  map[string]*ast.Setting
 	APIs      map[string]*ast.API
 	MCPs      map[string]*ast.MCP
+	LLMs      map[string]*ast.LLM
 	Server    *ast.Server
 	Schedules []*ast.Schedule
 	Webhooks  []*ast.Webhook
@@ -70,6 +71,7 @@ func Load(path string) (*Program, []*errs.Error) {
 	p := &Program{
 		Types: map[string]types.Type{}, Actions: map[string]*ast.Action{}, Secrets: map[string]bool{},
 		Settings: map[string]*ast.Setting{}, APIs: map[string]*ast.API{}, MCPs: map[string]*ast.MCP{},
+		LLMs: map[string]*ast.LLM{},
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -245,6 +247,13 @@ func (l *loader) declare(f *ast.File, entry bool, decls *[]ast.TypeDecl) {
 	for _, m := range f.MCPs {
 		if l.declareOnce(m.Pos, "mcp", "mcp", m.Name) {
 			p.MCPs[m.Name] = m
+		}
+	}
+	for _, v := range f.LLMs {
+		if _, ok := builtinVendors[v.Name]; ok {
+			l.add(errs.At(v.Pos, "duplicate_name", "llm "+v.Name+" is built in", "remove the block to use the built-in "+v.Name+", or give it another name"))
+		} else if l.declareOnce(v.Pos, "llm", "llm", v.Name) {
+			p.LLMs[v.Name] = v
 		}
 	}
 	// secrets and settings are both read as UPPER names; several files may declare the same one

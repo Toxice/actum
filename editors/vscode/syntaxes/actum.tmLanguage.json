@@ -198,6 +198,17 @@
           }
         },
         {
+          "match": "^\\s*(llm)(\\s*)(\"(?:\\\\.|[^\"\\\\])*\")",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.llm.actum"
+            },
+            "3": {
+              "name": "string.quoted.double.actum"
+            }
+          }
+        },
+        {
           "match": "^\\s*(action)(\\s*)(\"(?:\\\\.|[^\"\\\\])*\")",
           "captures": {
             "1": {

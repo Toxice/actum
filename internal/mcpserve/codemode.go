@@ -69,7 +69,7 @@ func runScript(ctx context.Context, rt *interp.Runtime, src string) (any, *errs.
 	return v, nil
 }
 
-var blockWords = []string{"use", "server", "secret", "setting", "type", "api", "mcp", "action", "script", "hook", "schedule", "webhook", "test"}
+var blockWords = []string{"use", "server", "secret", "setting", "type", "api", "mcp", "llm", "action", "script", "hook", "schedule", "webhook", "test"}
 
 // wholeBlock says why a script that starts like a file was refused; a parse error would not help there.
 func wholeBlock(src string) *errs.Error {

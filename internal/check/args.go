@@ -85,6 +85,11 @@ func (c *checker) argument(name string, i int, x ast.Expr, t types.Type) {
 		c.add(x.P(), "type_error", name+" needs "+kindNames[want.kinds]+", got "+t.String(), "pass "+kindNames[want.kinds])
 		return
 	}
+	if str, ok := bare(x).(*ast.Str); ok && name == "model" {
+		if model, whole := literal(str); whole {
+			c.model(str.Pos, model)
+		}
+	}
 	lit, ok := bare(x).(*ast.Lit)
 	if !ok {
 		return

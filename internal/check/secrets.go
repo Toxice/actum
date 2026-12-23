@@ -6,12 +6,12 @@ import (
 )
 
 // A secret is a leak wherever it is named, except in the places design 5.6 lists: auth(), basic(), header()'s
-// value, an env() record written in place, and the auth of api and mcp blocks. Those places never call ref(),
+// value, an env() record written in place, and the auth of api, mcp and llm blocks. Those places never call ref(),
 // so no value can ever hold a secret and nothing else needs following.
 
 func (c *checker) leak(pos errs.Pos, name string) {
 	c.add(pos, "secret_leak", "the secret "+name+" would become a value that can be read",
-		"name it only in auth("+name+"), basic(), header(name, "+name+"), env({KEY: "+name+"}) or the auth of an api or mcp block")
+		"name it only in auth("+name+"), basic(), header(name, "+name+"), env({KEY: "+name+"}) or the auth of an api, mcp or llm block")
 }
 
 // isSecret reports that x is a declared secret named directly.

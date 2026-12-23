@@ -28,6 +28,13 @@ type checker struct {
 	input   types.Type  // the input record of that block; nil when it has none
 	lenient bool        // inside expect ... fails: wrong values are what is tested
 	anyArgs bool        // inside expect ... fails "validation_error": wrong arguments are what is tested
+
+	llmKeys []keyUse // the built-in keys that written-out model names need
+}
+
+type keyUse struct {
+	pos  errs.Pos
+	name string
 }
 
 // Check returns every finding for p, sorted by file, line and column. Warnings have Warning set.
@@ -82,24 +89,30 @@ func (c *checker) warn(pos errs.Pos, code, msg, fix string) {
 	c.addErr(e)
 }
 
-// missingSecrets warns about a declared secret that is in neither the environment nor .env.
+// missingSecrets warns about a declared secret, or a key a written-out model needs, that is in neither the environment nor .env.
 func (c *checker) missingSecrets() {
 	dot, _ := host.LoadDotEnv(filepath.Join(c.p.Dir, ".env"))
 	done := map[string]bool{}
+	need := func(pos errs.Pos, name string) {
+		if done[name] {
+			return
+		}
+		done[name] = true
+		if _, ok := os.LookupEnv(name); ok {
+			return
+		}
+		if _, ok := dot[name]; ok {
+			return
+		}
+		c.warn(pos, "missing_secret", "the secret "+name+" is not set", "set "+name+" in the environment or in .env next to "+filepath.Base(c.p.Entry.Path))
+	}
 	for _, f := range c.p.Files {
 		for _, s := range f.Secrets {
-			if done[s.Name] {
-				continue
-			}
-			done[s.Name] = true
-			if _, ok := os.LookupEnv(s.Name); ok {
-				continue
-			}
-			if _, ok := dot[s.Name]; ok {
-				continue
-			}
-			c.warn(s.Pos, "missing_secret", "the secret "+s.Name+" is not set", "set "+s.Name+" in the environment or in .env next to "+filepath.Base(c.p.Entry.Path))
+			need(s.Pos, s.Name)
 		}
+	}
+	for _, k := range c.llmKeys {
+		need(k.pos, k.name)
 	}
 }
 

@@ -27,7 +27,7 @@ func Parse(file string, src []byte) (*ast.File, *errs.Error) {
 	return f, nil
 }
 
-var blockWords = []string{"use", "server", "secret", "setting", "type", "api", "mcp", "action", "script", "hook", "schedule", "webhook", "test"}
+var blockWords = []string{"use", "server", "secret", "setting", "type", "api", "mcp", "llm", "action", "script", "hook", "schedule", "webhook", "test"}
 
 func (p *parser) topLevel(f *ast.File) {
 	for {
@@ -81,6 +81,8 @@ func (p *parser) block(f *ast.File) {
 		f.APIs = append(f.APIs, p.api(t.Pos))
 	case "mcp":
 		f.MCPs = append(f.MCPs, p.mcp(t.Pos))
+	case "llm":
+		f.LLMs = append(f.LLMs, p.llm(t.Pos))
 	case "action", "script", "hook":
 		f.Actions = append(f.Actions, p.action(t.Pos, t.Text))
 	case "schedule":
@@ -276,10 +278,13 @@ func literalValue(p *parser, x ast.Expr) any {
 
 func (p *parser) server(pos errs.Pos) *ast.Server {
 	s := &ast.Server{Pos: pos, Name: p.blockName("server")}
-	p.attrs("server", []string{"description", "codemode", "a2a"}, func(t lexer.Token) {
+	p.attrs("server", []string{"description", "model", "codemode", "a2a"}, func(t lexer.Token) {
 		switch t.Text {
 		case "description":
 			s.Desc = p.str(t)
+		case "model":
+			s.ModelPos = p.toks[p.i+1].Pos // the value, after =
+			s.Model = p.literalStr(t)
 		case "codemode":
 			p.assign(t)
 			v := p.peek()
@@ -342,6 +347,22 @@ func (p *parser) mcp(pos errs.Pos) *ast.MCP {
 		p.badBlock(pos, "mcp "+m.Name+" needs a server to run or to call", `give one of stdio = "command" or http = "https://.../mcp"`)
 	}
 	return m
+}
+
+func (p *parser) llm(pos errs.Pos) *ast.LLM {
+	l := &ast.LLM{Pos: pos, Name: p.blockName("llm")}
+	seen := p.attrs("llm", []string{"base", "auth"}, func(t lexer.Token) {
+		switch t.Text {
+		case "base":
+			l.Base = p.literalStr(t)
+		case "auth":
+			l.Auth = p.ref(t, "a secret name")
+		}
+	})
+	if !seen["base"] {
+		p.badBlock(pos, "llm "+l.Name+" has no base", `add base = "https://host/v1"`)
+	}
+	return l
 }
 
 var actionAttrs = map[string][]string{
