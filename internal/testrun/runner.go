@@ -48,8 +48,10 @@ func runTest(p *program.Program, t *ast.Test) (Result, *MockHost) {
 	rt := interp.New(p, h)
 	defer rt.Close()
 	rt.NoScrub = true
-	if !p.Secrets["ANTHROPIC_API_KEY"] {
-		rt.Secrets["ANTHROPIC_API_KEY"] = "test" // mock LLM needs no real key
+	for _, name := range program.LLMKeys {
+		if !p.Secrets[name] {
+			rt.Secrets[name] = "test" // mock LLM needs no real key
+		}
 	}
 	rt.SetRetrySleep(func(time.Duration) {}) // retries happen, but nobody waits
 	res := Result{Name: t.Name, File: p.Entry.Path}

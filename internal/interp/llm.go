@@ -11,7 +11,6 @@ import (
 )
 
 const (
-	llmKeyName   = "ANTHROPIC_API_KEY"
 	llmDefault   = "claude-haiku-5-5"
 	llmMaxTokens = 1024
 )
@@ -20,7 +19,7 @@ func init() { effects["LLM"] = llmStep }
 
 // llmRequest reads the prompt and the options of an LLM step.
 func (f *frame) llmRequest(s *ast.Step) (host.LLMRequest, *errs.Error) {
-	q := host.LLMRequest{Model: llmDefault, MaxTokens: llmMaxTokens}
+	var q host.LLMRequest
 	var err *errs.Error
 	if q.Prompt, err = arg[string](f, s, 0, "the prompt as text (use .text() on a value)"); err != nil {
 		return q, err
@@ -29,15 +28,15 @@ func (f *frame) llmRequest(s *ast.Step) (host.LLMRequest, *errs.Error) {
 	if err != nil {
 		return q, err
 	}
-	key, kerr := f.rt.secret(llmKeyName)
-	if kerr != nil {
-		return q, kerr
-	}
-	q.APIKey = key
+	// the model: .model() on the step, else the server block, else ACTUM_MODEL, else the default
+	model := llmDefault
 	if m, ok := h.Getenv("ACTUM_MODEL"); ok && m != "" {
-		q.Model = m
+		model = m
 	}
-	for name, dst := range map[string]*string{"model": &q.Model, "system": &q.System} {
+	if s := f.rt.Prog.Server; s != nil && s.ModelPos.Line > 0 {
+		model = s.Model
+	}
+	for name, dst := range map[string]*string{"model": &model, "system": &q.System} {
 		if o, ok := f.opt(s, name); ok {
 			if *dst, err = arg[string](f, o, 0, "text"); err != nil {
 				return q, err
@@ -53,6 +52,19 @@ func (f *frame) llmRequest(s *ast.Step) (host.LLMRequest, *errs.Error) {
 			return q, err
 		}
 		q.MaxTokens = int(n)
+	}
+	v, name, err := f.rt.Prog.Vendor(model)
+	if err != nil {
+		return q, err
+	}
+	q.Vendor, q.Base, q.KeyName, q.Model = v.Name, v.Base, v.Key, name
+	if v.Base == "" && q.MaxTokens == 0 {
+		q.MaxTokens = llmMaxTokens // the Messages API requires a limit; the others have their own
+	}
+	if v.Key != "" {
+		if q.APIKey, err = f.rt.secret(v.Key); err != nil {
+			return q, err
+		}
 	}
 	return q, nil
 }
