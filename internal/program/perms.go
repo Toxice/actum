@@ -98,30 +98,84 @@ func (p *Program) APIFor(s *ast.Step) (api *ast.API, named bool, err *errs.Error
 	if !strings.HasPrefix(path, "/") {
 		return nil, false, nil
 	}
-	var names []string
-	for name, a := range p.APIs {
-		if a.Pos.File == s.Pos.File {
-			names, api = append(names, name), a
-		}
-	}
+	names := p.apiNames(s.Pos.File)
 	if len(names) == 1 {
-		return api, false, nil
+		return p.APIs[names[0]], false, nil
 	}
 	if !whole {
 		path += "..."
 	}
 	pos := s.Args[0].Value.P()
-	if len(names) == 0 {
-		return nil, false, errs.At(pos, "validation_error", strconv.Quote(path)+" has no host, and this file has no api block",
-			"add an api block with a base, or write the full URL")
-	}
-	slices.Sort(names)
 	rest := ")"
 	if len(s.Args) > 1 {
 		rest = ", ...)"
 	}
+	if len(names) == 0 {
+		fix := "add an api block with a base, or write the full URL"
+		if used := p.apiNames(""); len(used) > 0 {
+			fix += ", or name one: " + s.Name + "(" + used[0] + ", " + strconv.Quote(path) + rest
+		}
+		return nil, false, errs.At(pos, "validation_error", strconv.Quote(path)+" has no host, and this file has no api block", fix)
+	}
 	return nil, false, errs.At(pos, "validation_error", "this file has more than one api block: "+strings.Join(names, ", "),
 		"name the one to use, for example "+s.Name+"("+names[0]+", "+strconv.Quote(path)+rest)
+}
+
+// apiNames lists, sorted, the api blocks of one file, or all of them for "".
+func (p *Program) apiNames(file string) []string {
+	var names []string
+	for name, a := range p.APIs {
+		if file == "" || a.Pos.File == file {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// NameFix says how the url of an HTTP step, built at run time, can still reach an api block. It is "" for any
+// other step, for a url that starts as a full one, and when there is no block to name. path reports that the url
+// starts with "/" in the code, so that no full URL can come of it.
+func (p *Program) NameFix(s *ast.Step) (fix string, path bool) {
+	if !slices.Contains(httpVerbs, s.Name) || len(s.Args) == 0 {
+		return "", false
+	}
+	x := s.Args[0].Value
+	for {
+		if c, ok := x.(*ast.Chain); ok && len(c.Steps) == 0 {
+			x = c.Head
+		} else if b, ok := x.(*ast.Binary); ok && b.Op == "+" {
+			x = b.L
+		} else {
+			break
+		}
+	}
+	lead, _ := literalPrefix(x)
+	if strings.Contains(lead, "://") {
+		return "", false
+	}
+	path = strings.HasPrefix(lead, "/")
+	rest := ")"
+	if len(s.Args) > 1 {
+		rest = ", ...)"
+	}
+	oneText := "write the path as one text, as in " + s.Name + `("/items/{input.id}"` + rest
+	own := p.apiNames(s.Pos.File)
+	names := own
+	if len(names) == 0 {
+		names = p.apiNames("")
+	}
+	switch {
+	case len(names) == 0 && path:
+		return "add an api block with a base and " + oneText, path
+	case len(names) == 0:
+		return "", path
+	}
+	fix = "name the api block, as in " + s.Name + "(" + names[0] + ", ...)"
+	if path && len(own) == 1 {
+		fix = oneText + ", or " + fix
+	}
+	return fix, path
 }
 
 // Built gives the allow key a step needs when its target is built at run time, so that only allow, or another

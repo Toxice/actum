@@ -73,3 +73,45 @@ func TestShippedProgramsCanReachTheirTargets(t *testing.T) {
 		t.Error("evals/out/v2-run2/2.act reads input.path with no allow and must fail check")
 	}
 }
+
+// A url built at run time has a way to the block's host: the fix names it, and every way it offers passes.
+func TestBuiltPathFixNamesTheBlock(t *testing.T) {
+	const gh = `api "gh" { base = "https://api.github.com" }` + "\n"
+	const two = gh + `api "b" { base = "https://b.example" }` + "\n"
+	script := func(apis, chain string) string {
+		return apis + `script "t" { input { p: str, path: str }, do { ` + chain + ` } }`
+	}
+	for _, c := range []struct {
+		apis, chain string
+		want, not   []string
+	}{
+		{gh, `GET("/x/" + input.p)`, []string{`GET("/items/{input.id}")`, `GET(gh, ...)`}, []string{"allow"}},
+		{gh, `POST("/x/" + input.p + "/y", {})`, []string{`POST("/items/{input.id}", ...)`, `POST(gh, ...)`}, []string{"allow"}},
+		{two, `GET("/x/" + input.p)`, []string{`GET(b, ...)`}, []string{"allow", `"/items`}},
+		{"", `GET("/x/" + input.p)`, []string{"add an api block", `GET("/items/{input.id}")`}, []string{"allow"}},
+		{gh, `GET(input.path)`, []string{`GET(gh, ...)`, "full URL", "allow { net = ["}, []string{`"/items`}},
+	} {
+		es := hard(checkSrc(t, script(c.apis, c.chain)))
+		if len(es) != 1 {
+			t.Errorf("%s: %v", c.chain, es)
+			continue
+		}
+		for _, w := range c.want {
+			if !strings.Contains(es[0].Fix, w) {
+				t.Errorf("%s: fix %q lacks %q", c.chain, es[0].Fix, w)
+			}
+		}
+		for _, n := range c.not {
+			if strings.Contains(es[0].Fix, n) {
+				t.Errorf("%s: fix %q offers %q", c.chain, es[0].Fix, n)
+			}
+		}
+	}
+	for _, src := range []string{
+		script(gh, `GET("/items/{input.p}")`), script(gh, `GET(gh, "/x/" + input.p)`), script(gh, `GET(gh, input.path)`),
+	} {
+		if es := hard(checkSrc(t, src)); len(es) != 0 {
+			t.Errorf("%s: %v", src, es)
+		}
+	}
+}
