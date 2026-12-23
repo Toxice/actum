@@ -205,3 +205,53 @@ script "s" { do { 1 } }`})
 		t.Errorf("got %s", got)
 	}
 }
+
+// A path written in the code uses the api block of the step's own file, and gets its host.
+func TestShortFormPermissions(t *testing.T) {
+	for _, c := range []struct{ body, want string }{
+		{`GET("/repos")`, "net api.github.com"},
+		{`POST("/repos/{input.p}", {})`, "net api.github.com"},
+		{`GET("{input.p}")`, ""},
+		{`GET(input.p)`, ""},
+	} {
+		p := action(t, c.body, "")
+		var want []string
+		if c.want != "" {
+			want = splitComma(c.want)
+		}
+		if got := p.PermissionList(p.Actions["a"]); !slices.Equal(got, want) {
+			t.Errorf("%s: got %v, want %v", c.body, got, want)
+		}
+	}
+}
+
+func TestShortFormUsesTheStepsOwnFile(t *testing.T) {
+	p, es := load(t, map[string]string{
+		"a.act": `use "./b.act"
+api "mine" { base = "https://mine.example" }
+script "here" { do { GET("/x") } }`,
+		"b.act": `api "theirs" { base = "https://theirs.example" }
+script "there" { do { GET("/x") } }`,
+		"c.act": `api "other" { base = "https://other.example" }`,
+	})
+	if len(es) != 0 {
+		t.Fatal(es)
+	}
+	for name, want := range map[string]string{"here": "net mine.example", "there": "net theirs.example"} {
+		if got := p.PermissionList(p.Actions[name]); !slices.Equal(got, []string{want}) {
+			t.Errorf("%s: got %v, want %s", name, got, want)
+		}
+	}
+	// an api of a used file is not the file's own
+	p, es = load(t, map[string]string{
+		"a.act": `use "./b.act"
+script "here" { do { GET("/x") } }`,
+		"b.act": `api "theirs" { base = "https://theirs.example" }`,
+	})
+	if len(es) != 0 {
+		t.Fatal(es)
+	}
+	if got := p.PermissionList(p.Actions["here"]); len(got) != 0 {
+		t.Errorf("used api: got %v", got)
+	}
+}

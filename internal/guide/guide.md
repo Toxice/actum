@@ -1,10 +1,10 @@
 # Actum guide
 
-Actum builds MCP tools for agents in `.act` files. After each edit: `actum check f.act`, apply each `fix`, `actum test f.act`. Reference: `actum guide --full`.
+Actum builds agent MCP tools in `.act` files. After each edit: `actum check f.act`, apply each `fix`, `actum test f.act`. Reference: `actum guide --full`.
 
 ## A file
 
-The blocks: `server secret setting type api mcp llm action script hook schedule webhook test use`. No variables, loops, `if`, `return`, lambdas or functions.
+Blocks: `server secret setting type api mcp llm action script hook schedule webhook test use`. No variables, loops, `if`, `return`, lambdas or functions.
 
 ```actum
 server "books" { description = "Find books and keep a reading list" }
@@ -23,7 +23,7 @@ action "search_books" {
   }
   output = list<Book>
   do {
-    GET(catalog, "/search").query({q: input.text}).retry(2)
+    GET("/search").query({q: input.text}).retry(2)
       .get("items").or([])
       .sort_by(_.year).reverse().take(input.limit)
   }
@@ -36,7 +36,7 @@ action "save_book" {
   do {
     input.id
       .when(_ == "", FAIL("no_id", "The id is empty", fix: "use an id from search_books"))
-      .then(GET(catalog, "/books/{input.id}")).as(book)
+      .then(GET("/books/{input.id}")).as(book)
       .then(KV("list", []).append(book).SAVE("list"))
       .then({count: _.len()})
   }
@@ -75,10 +75,10 @@ A `do` body is one chain, `head.step().step()`. `_` is the value flowing along (
 
 ## Steps
 
-Only UPPERCASE steps do things and need mocks or permission:
+Only UPPERCASE steps act and need mocks or permission:
 
 ```text
-GET HEAD OPTIONS DELETE (url)    POST PUT PATCH (url, body)    url may be: api_name, "/path"
+GET HEAD OPTIONS DELETE (url)    POST PUT PATCH (url, body)
 TOOL("server/tool", args)        RUN(program, [args])          LLM(prompt)
 ASK(agent_url, message)          GRPC(url, body)
 READ(path)  WRITE(path, text)    KV(key, default)  SAVE(key)
@@ -86,7 +86,7 @@ NOW()  UUID()  LOG(msg)          FAIL(code, message, fix: "...")
 DENY(reason) CONFIRM(reason) REWRITE({...}) NOTE(text)         hooks only
 ```
 
-Options change the previous step:
+Options change the step before:
 
 ```text
 retry(n)  retry(n, safe)  timeout(d)  auth(SECRET)  auth(basic(U, P))  header(name, value)
@@ -103,7 +103,8 @@ get("a.0.b") pick("a","b") omit("a") merge({...}) keys() values()
 or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s) ends_with(s) matches(regex) replace(a, b)
 ```
 
-- HTTP sends a record or list as JSON, parses JSON answers, and raises `http_error` on non-2xx. `raw()` returns `{status, headers, body}` and does not raise.
+- Written `"/path"`: the file's one `api`; if several, write `api_name, "/path"`. Built URLs never get one.
+- HTTP sends a record or list as JSON, parses JSON answers, and raises `http_error` on non-2xx. `raw()` returns `{status, headers, body}` without raising.
 - `retry(n)` adds n tries, for temporary failures only. Plain, it is only for `GET HEAD OPTIONS LLM`. Anything that writes, action calls included, needs `retry(n, safe)`; HTTP writes then send one `Idempotency-Key`.
 - `catch` runs after retries and follows HTTP, `GRPC TOOL RUN LLM ASK READ WRITE`, an action call, `then` or `map`; in it `_` is `{code, message, fix, where, retryable}`.
 - `RUN` returns stdout text, or raises `run_failed`.
@@ -116,13 +117,13 @@ or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s
 - `[].first()` and a missing field are `null`. `task.id` when `task` is null raises `null_access`; `task.get("id")` does not. `.or(x)` replaces null.
 - Conditions are `bool`.
 - `"hi {input.name}"`: braces hold only a name and no-argument steps (`{items.len()}`). `"\n"` works; `"""` spans lines. `+` joins text or lists, never text and a number.
-- Types: `str int float bool null any list<T> map<T> {a: str, b: int?} "a" | "b" T?`. The output type drops undeclared fields.
+- Types: `str int float bool null any list<T> map<T> {a: str, b: int?} "a" | "b" T?`. Output types drop undeclared fields.
 
 ## Secrets and permissions
 
 `secret X` comes from the environment or `.env`. It may appear only in `auth()`, `basic()`, a `header()` value, `env({...})` and the `auth` of `api`/`mcp`/`llm`; elsewhere it is `secret_leak`.
 
-Literal hosts, programs, paths and servers give permission. A target built at run time needs `allow { net = ["*.x.com"], run = ["git"], read = ["./docs"] }` (also `write`, `mcp`) on the action, or it is `permission_denied`. `READ`/`WRITE` paths are relative to the file's folder; a path built at run time never reaches `.env`, `.actum` or a `.act` file unless `allow` names that file. `RUN` arguments are not path-checked.
+Literal hosts, programs, paths and servers give permission. A run-time-built target needs `allow { net = ["*.x.com"], run = ["git"], read = ["./docs"] }` (also `write`, `mcp`) on the action, or it is `permission_denied`. `READ`/`WRITE` paths are relative to the file's folder; a path built at run time never reaches `.env`, `.actum` or a `.act` file unless `allow` names that file. `RUN` arguments are not path-checked.
 
 ## Server, triggers, settings
 
@@ -155,7 +156,7 @@ schedule "daily" { at = "07:00 UTC", action = nightly } // or every = 30m, cron 
 webhook "/check" { token = HOOK_TOKEN, action = check_site } // POST /hooks/check
 ```
 
-Schedules and webhooks need `serve --http`. `a2a { action = name, version = "1.0.0" }` inside `server` also lets other agents call one action.
+Schedules and webhooks need `serve --http`. `a2a { action = name, version = "1.0.0" }` inside `server` lets other agents call one action.
 
 ## Hooks (guard Claude Code)
 
@@ -179,7 +180,7 @@ test "guard" {
 
 ## Tests
 
-Lines: `mock`, `call X`, `expect cond`, `expect X fails "code"`. Mock `GET "host/path*"` (each verb), `TOOL "server/tool"`, `RUN "prog"`, `ASK "host"`, `GRPC "host/pkg.Service/Method"`, `LLM`, `READ "path"`, `WRITE "path"`, `KV "key"`, `secret X`, `setting X`, `NOW` and `UUID` (`UUID` may take a list), with `= value` or `fails "code"` (`WRITE` may have neither). Unmocked outside calls fail `not_mocked`. Test stores start empty.
+Lines: `mock`, `call X`, `expect cond`, `expect X fails "code"`. Mock `GET "host/path*"` (each verb), `TOOL "server/tool"`, `RUN "prog"`, `ASK "host"`, `GRPC "host/pkg.Service/Method"`, `LLM`, `READ "path"`, `WRITE "path"`, `KV "key"`, `secret X`, `setting X`, `NOW` and `UUID` (`UUID` may take a list), with `= value` or `fails "code"` (`WRITE` may have neither). Unmocked outside calls are `not_mocked`. Test stores start empty.
 
 ## Common mistakes
 

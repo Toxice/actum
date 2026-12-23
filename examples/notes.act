@@ -12,7 +12,7 @@ action "add_note" {
   }
   output { id: str "Notion page id" }
   timeout = 20s
-  do { POST(notion, "/pages", {
+  do { POST("/pages", {
     parent: {page_id: input.page}, markdown: input.body,
     properties: {title: [{text: {content: input.title}}]}
   }).retry(3, safe) }

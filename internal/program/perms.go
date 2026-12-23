@@ -6,10 +6,12 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/toxice/actum/internal/ast"
+	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/perms"
 )
 
@@ -42,7 +44,7 @@ func (p *Program) grantOf(s *ast.Step) grant {
 	}
 	switch s.Name {
 	case "GET", "HEAD", "OPTIONS", "DELETE", "POST", "PUT", "PATCH":
-		if api := p.apiRef(first); api != nil {
+		if api, _, _ := p.APIFor(s); api != nil {
 			if u, err := url.Parse(api.Base); err == nil {
 				return grant{kind: "net", value: plainHost(u)}
 			}
@@ -81,18 +83,53 @@ func (p *Program) grantOf(s *ast.Step) grant {
 	return grant{}
 }
 
-func (p *Program) apiRef(x ast.Expr) *ast.API {
-	if r, ok := x.(*ast.Ref); ok && len(r.Path) == 0 {
-		return p.APIs[r.Name]
+// APIFor is the one decision on which api block an HTTP step uses, so that permissions, check and run agree:
+// the one its first argument names, or, for a url written in the code that starts with "/", the only api block of
+// the step's own file. A url built only at run time never gets a block, so a caller cannot aim the block's key.
+// err says why a written path has no single block. All three results are zero for any other step.
+func (p *Program) APIFor(s *ast.Step) (api *ast.API, named bool, err *errs.Error) {
+	if !slices.Contains(httpVerbs, s.Name) || len(s.Args) == 0 {
+		return nil, false, nil
 	}
-	return nil
+	if r, ok := s.Args[0].Value.(*ast.Ref); ok && len(r.Path) == 0 {
+		return p.APIs[r.Name], p.APIs[r.Name] != nil, nil
+	}
+	path, whole := literalPrefix(s.Args[0].Value)
+	if !strings.HasPrefix(path, "/") {
+		return nil, false, nil
+	}
+	var names []string
+	for name, a := range p.APIs {
+		if a.Pos.File == s.Pos.File {
+			names, api = append(names, name), a
+		}
+	}
+	if len(names) == 1 {
+		return api, false, nil
+	}
+	if !whole {
+		path += "..."
+	}
+	pos := s.Args[0].Value.P()
+	if len(names) == 0 {
+		return nil, false, errs.At(pos, "validation_error", strconv.Quote(path)+" has no host, and this file has no api block",
+			"add an api block with a base, or write the full URL")
+	}
+	slices.Sort(names)
+	rest := ")"
+	if len(s.Args) > 1 {
+		rest = ", ...)"
+	}
+	return nil, false, errs.At(pos, "validation_error", "this file has more than one api block: "+strings.Join(names, ", "),
+		"name the one to use, for example "+s.Name+"("+names[0]+", "+strconv.Quote(path)+rest)
 }
 
 // Built gives the allow key a step needs when its target is built at run time, so that only allow, or another
 // step's literal, can permit it. Else "".
 func (p *Program) Built(s *ast.Step) string {
 	g := p.grantOf(s)
-	if g.value != "" || g.kind == "" || g.kind == "store" || g.kind == "llm" || len(s.Args) == 0 || p.apiRef(s.Args[0].Value) != nil {
+	api, _, err := p.APIFor(s) // err is its own report
+	if g.value != "" || g.kind == "" || g.kind == "store" || g.kind == "llm" || len(s.Args) == 0 || api != nil || err != nil {
 		return ""
 	}
 	if _, whole := literalPrefix(s.Args[0].Value); whole {

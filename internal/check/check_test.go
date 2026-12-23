@@ -344,3 +344,30 @@ func TestAppendixChecks(t *testing.T) {
 		})
 	}
 }
+
+func TestShortFormRules(t *testing.T) {
+	two := `api "notion" { base = "https://api.notion.com" }` + "\n"
+	for _, c := range []struct{ name, src, msg, fix string }{
+		{"two apis", block(two + `script "s" { do { POST("/pages", {}) } }`), "gh, notion", `POST(gh, "/pages", ...)`},
+		{"two apis, built tail", block(two + `script "s" { input { id: str }, do { GET("/pages/{input.id}") } }`), "gh, notion", `GET(gh, "/pages/...")`},
+		{"no api", `script "s" { do { GET("/pages") } }`, "no api block", "add an api block with a base, or write the full URL"},
+		{"two slashes", act(`GET("//evil.com/x")`), "start with one /", `"/items"`},
+		{"scheme", act(`GET("/a?u=http://evil.com")`), "hold no scheme", `"/items"`},
+	} {
+		es := hard(checkSrc(t, c.src))
+		if len(es) != 1 || es[0].Code != "validation_error" || !strings.Contains(es[0].Message, c.msg) || !strings.Contains(es[0].Fix, c.fix) {
+			t.Errorf("%s: got %v", c.name, es)
+		}
+	}
+	for name, src := range map[string]string{
+		"short":      act(`GET("/x").then(POST("/y/{input.n}", {}))`),
+		"named, two": block(two + `script "s" { do { POST(notion, "/pages", {}) } }`),
+	} {
+		if es := hard(checkSrc(t, src)); len(es) != 0 {
+			t.Errorf("%s: %v", name, es)
+		}
+	}
+	if es := hard(checkSrc(t, act(`GET("/x", "y")`))); find(es, "type_error") == nil {
+		t.Errorf("GET takes one url: %v", es)
+	}
+}
