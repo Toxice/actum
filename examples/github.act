@@ -54,7 +54,7 @@ action "create_empty_file" {
     message: str = "Add empty file" "Commit message"
   }
   output { path: str "Path in the repo", sha: str "Blob sha", html_url: str "Link to the file" }
-  do { PUT(gh, "/repos/{input.owner}/{input.repo}/contents/{input.path}", {message: input.message, content: ""}).retry(2, safe).get("content") }
+  do { PUT(gh, "/repos/{input.owner}/{input.repo}/contents/" + input.path, {message: input.message, content: ""}).retry(2, safe).get("content") }
 }
 
 action "list_issues" {

@@ -433,3 +433,35 @@ func TestShortFormExpectFailsRuns(t *testing.T) {
 		wantAll(t, apis+`test "t" { expect GET("/x") fails "validation_error" }`, map[string]string{"t": ""})
 	}
 }
+
+// A mock is written as a person reads the path; a value's "/" does not pass for a separator.
+func TestMockMatchesWhatIsSent(t *testing.T) {
+	wantAll(t, `
+api "a" { base = "https://host/v1" }
+action "one" { description = "d", input { id: str "i" }, output = any, do { GET("/items/{input.id}") } }
+test "plain id" {
+  mock GET "host/v1/items/a1" = {ok: 1}
+  expect one(id: "a1") == {ok: 1}
+}
+test "space and hebrew" {
+  mock GET "host/v1/items/a b שלום?" = {ok: 1}
+  expect one(id: "a b שלום?") == {ok: 1}
+}
+test "as sent" {
+  mock GET "host/v1/items/a%20b" = {ok: 1}
+  expect one(id: "a b") == {ok: 1}
+}
+test "star" {
+  mock GET "host/v1/items/*" = {ok: 1}
+  expect one(id: "x/y") == {ok: 1}
+}
+test "slash" {
+  mock GET "host/v1/items/x%2Fy" = {ok: 1}
+  expect one(id: "x/y") == {ok: 1}
+}
+test "slash is not a separator" {
+  mock GET "host/v1/items/x/y" = {ok: 1}
+  expect one(id: "x/y") == {ok: 1}
+}
+`, map[string]string{"plain id": "", "space and hebrew": "", "as sent": "", "star": "", "slash": "", "slash is not a separator": "not_mocked"})
+}
