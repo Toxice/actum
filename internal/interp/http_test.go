@@ -685,7 +685,7 @@ func TestAPIShortFormRefused(t *testing.T) {
 		{two, `GET("/x")`, "validation_error"},
 		{"", `GET("/x")`, "validation_error"},
 		{one, `GET("//evil.com/x")`, "permission_denied"},
-		{one, `"/evil.com".as(p).then(GET("/{p}"))`, "permission_denied"},
+		{one, `"/evil.com".as(p).then(GET(a, "/" + p))`, "permission_denied"},
 	} {
 		if err := callErr(t, realRT(t, c.apis+web(srv, "", c.chain), keys)); err.Code != c.code {
 			t.Errorf("%s: %+v", c.chain, err)

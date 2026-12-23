@@ -106,8 +106,15 @@ func (h *MockHost) HTTP(_ context.Context, r host.HTTPRequest) (*host.HTTPRespon
 	if err != nil {
 		return nil, errs.New("validation_error", "cannot read the URL "+r.URL, "write the full URL")
 	}
-	at := u.Host + u.Path
-	m, ok := h.find(r.Method, at)
+	// the path is read decoded, except that a "/" or "%" which was sent encoded stays so: it is not a separator
+	parts := strings.Split(u.EscapedPath(), "/")
+	for i, part := range parts {
+		if d, err := url.PathUnescape(part); err == nil {
+			parts[i] = strings.NewReplacer("%", "%25", "/", "%2F").Replace(d)
+		}
+	}
+	at, sent := u.Host+strings.Join(parts, "/"), u.Host+u.EscapedPath()
+	m, ok := h.findBy(r.Method, at, func(pattern string) bool { return glob(pattern, at) || glob(pattern, sent) })
 	if !ok {
 		return nil, notMocked(r.Method+" "+at, fmt.Sprintf("%s %s = {...}", r.Method, strconv.Quote(at)))
 	}

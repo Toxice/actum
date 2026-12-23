@@ -56,7 +56,7 @@ test "saved books are counted" {
 }
 ```
 
-- An action needs `description`, `output` (`output = Type` or `output { name: type "desc" }`), one `do` block, and a description on every input. A default makes an input optional. Also: `timeout = 20s` (default 60s, or longer step timeouts summed), `allow { }`.
+- An action needs `description`, `output` (`output = Type` or `output { name: type "desc" }`), one `do` block, and per-input descriptions. A default makes an input optional. Also: `timeout = 20s` (default 60s, or longer step timeouts summed), `allow { }`.
 - `script "name" { do { } }` is a non-tool chain.
 - Names: actions, scripts and `FAIL` codes `snake_case`, types `PascalCase`, secrets and settings `UPPER_CASE`.
 - Action and script calls name every argument: `save_book(id: "a")`.
@@ -64,14 +64,14 @@ test "saved books are counted" {
 
 ## Chains
 
-A `do` body is one chain, `head.step().step()`. `_` is the value flowing along (first `input`); the last is the output.
+A `do` body is one chain, `head.step().step()`. `_` is the flowing value (first `input`); the last is the output.
 
 - A chain starts with a step, name, literal or `( )`; no step follows `( )`, use `then`. Operators (`+ - * / % == != < <= > >= and or not`) go inside `( )` or step arguments: `then(_ + 1)`.
 - `.x(...)` is the next step; `.x` is a field path, only on `_`, `input` or a name. After a step use `.get("a.b")`.
 - `.as(book)` names a value: `book.title`. Step and option names (`text`, `first`, `query`, `model`) are taken.
 - Arguments are explicit: `.then(save_book(id: _))`. Inside them `_` is the current value; in `map filter find any all sort_by`, the item.
 - `when(cond, X, cond2, Y, else: Z)` is the only branch; without `else`, `_` passes.
-- `map(X)` runs items in parallel when X does something outside; `.map(X).limit(4)` caps how many at once (default 8).
+- `map(X)` runs items in parallel when X does something outside; `.map(X).limit(4)` caps parallelism (default 8).
 
 ## Steps
 
@@ -104,7 +104,7 @@ or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s
 ```
 
 - Written `"/path"`: the file's one `api`; if several, write `api_name, "/path"`. Built URLs need the name.
-- HTTP sends a record or list as JSON, parses JSON answers, and raises `http_error` on non-2xx. `raw()` returns `{status, headers, body}` without raising.
+- HTTP sends a record or list as JSON, parses JSON answers, raises `http_error` on non-2xx. `raw()` returns `{status, headers, body}` without raising.
 - `retry(n)` adds n tries, for temporary failures only. Plain, it is only for `GET HEAD OPTIONS LLM`. Anything that writes, action calls included, needs `retry(n, safe)`; HTTP writes then send one `Idempotency-Key`.
 - `catch` runs after retries and follows HTTP, `GRPC TOOL RUN LLM ASK READ WRITE`, an action call, `then` or `map`; in it `_` is `{code, message, fix, where, retryable}`.
 - `RUN` returns stdout text, or raises `run_failed`.
@@ -123,7 +123,7 @@ or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s
 
 `secret X` comes from the environment or `.env`. It may appear only in `auth()`, `basic()`, a `header()` value, `env({...})` and the `auth` of `api`/`mcp`/`llm`; elsewhere it is `secret_leak`.
 
-Literal hosts, programs, paths and servers give permission. A run-time-built target needs `allow { net = ["*.x.com"], run = ["git"], read = ["./docs"] }` (also `write`, `mcp`) on the action, or it is `permission_denied`. `READ`/`WRITE` paths are relative to the file's folder; a path built at run time never reaches `.env`, `.actum` or a `.act` file unless `allow` names that file. `RUN` arguments are not path-checked.
+Literal hosts, programs, paths and servers give permission. A run-time-built target needs `allow { net = ["*.x.com"], run = ["git"], read = ["./docs"] }` (also `write`, `mcp`) on the action, or it is `permission_denied`. `READ`/`WRITE` paths are relative to the file's folder; a run-time-built path never reaches `.env`, `.actum` or a `.act` file unless `allow` names that file. `RUN` arguments are not path-checked.
 
 ## Server, triggers, settings
 
@@ -176,7 +176,7 @@ test "guard" {
 }
 ```
 
-`input` is `{tool, args, result, session, cwd}`. `after_tool` allows `DENY NOTE`, `stop` only `DENY`. A `before_tool` hook that fails blocks the call, unless `fail = open`. `actum hooks print f.act` prints the settings.
+`input` is `{tool, args, result, session, cwd}`. `after_tool` allows `DENY NOTE`, `stop` only `DENY`. A failing `before_tool` hook blocks the call, unless `fail = open`. `actum hooks print f.act` prints the settings.
 
 ## Tests
 
@@ -191,7 +191,7 @@ Lines: `mock`, `call X`, `expect cond`, `expect X fails "code"`. Mock `GET "host
 - `when(_.name, ..)` → `when(_.name != null, ..)`.
 - Only `header` (new names) and `catch("code", X)` (new codes, plus one `catch(X)`) repeat.
 - `map(GET(_)).retry(2)` → `map(GET(_).retry(2))`.
-- Free text in a URL → `.query({q: input.q})`.
+- In a URL `{x}` is one encoded piece, never `..` (except host); for several segments `GET(catalog, "/f/" + input.path)`.
 - Outer value inside `map`: `.as(x)` first.
 - `a ?? b` or `a or "x"` → `a.or("x")`. No single quotes, no `;`.
 - `"{input.n + 1}"` → `.then(input.n + 1).as(m)`, then `"{m}"`.

@@ -726,7 +726,13 @@ func (f *frame) binary(x *ast.Binary) (any, *errs.Error) {
 	if err != nil {
 		return nil, err
 	}
-	if x.Op == "+" { // count before building: joining a value to itself doubles it
+	return f.operate(x.Op, l, r)
+}
+
+// operate is binop with what + builds counted first: joining a value to itself doubles it.
+func (f *frame) operate(op string, l, r any) (any, *errs.Error) {
+	var err *errs.Error
+	if op == "+" {
 		switch a := l.(type) {
 		case string:
 			if b, ok := r.(string); ok {
@@ -741,7 +747,7 @@ func (f *frame) binary(x *ast.Binary) (any, *errs.Error) {
 			return nil, err
 		}
 	}
-	return binop(x.Op, l, r)
+	return binop(op, l, r)
 }
 
 // Binary applies an operator other than and/or to two values; the test runner uses it to show both sides.
