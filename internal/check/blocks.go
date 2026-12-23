@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/toxice/actum/internal/ast"
@@ -18,6 +19,8 @@ import (
 var (
 	pascalRe = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
 	upperRe  = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+	// an llm name is what stands before the "/" of a model
+	llmNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 )
 
 // hookInput names the fields a harness gives every hook (design 5.13).
@@ -324,6 +327,9 @@ func (c *checker) api(a *ast.API) {
 
 // llm checks an llm block. A key must not travel unencrypted, so plain http stays on this computer.
 func (c *checker) llm(l *ast.LLM) {
+	if !llmNameRe.MatchString(l.Name) {
+		c.add(l.Pos, "bad_name", "llm name "+strconv.Quote(l.Name)+" is not lower-case letters, digits, - or _", `write a name a model can start with, as in llm "my-llm" { ... }`)
+	}
 	u, err := url.Parse(l.Base)
 	ok := err == nil && u.Hostname() != "" && u.User == nil && !strings.ContainsAny(l.Base, "?#")
 	if ok {

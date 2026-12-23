@@ -83,3 +83,17 @@ func TestMissingLLMKeyWarning(t *testing.T) {
 		t.Errorf(".env: %v", es)
 	}
 }
+
+func TestLLMBlockNameRule(t *testing.T) {
+	llm := func(name string) string { return block(`llm "` + name + `" { base = "https://h" }`) }
+	var rules []rule
+	for _, n := range []string{"", "a/b", " x", "OpenAI"} {
+		rules = append(rules, rule{"name " + n, llm(n), "bad_name", `llm "my-llm"`})
+	}
+	runRules(t, rules)
+	for _, n := range []string{"groq", "my-llm_2", "4o"} {
+		if es := hard(checkSrc(t, llm(n))); len(es) != 0 {
+			t.Errorf("%s: %v", n, es)
+		}
+	}
+}

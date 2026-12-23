@@ -49,7 +49,7 @@ func cmdTypes(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if *mcpName != "" {
-		return typesMCP(*mcpName, p.MCPs, p.Dir, p.SecretEnv(), *asJSON, stdout, stderr)
+		return typesMCP(*mcpName, p.MCPs, p.Dir, p.MCPEnv(), *asJSON, stdout, stderr)
 	}
 	if *asJSON {
 		b, _ := json.Marshal(mcpserve.ToolSchemas(p))

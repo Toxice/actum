@@ -173,7 +173,7 @@ In `actum test`, a mocked call is checked against the `.proto` file or the cache
 
 ## Limits to know
 
-- A `RUN` program and a stdio MCP server inherit the environment without declared secrets, webhook tokens, `ACTUM_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY`. Pass what a program needs with `.env({NAME: SECRET})`; an MCP server's own key must be a variable the file does not declare.
+- A `RUN` program inherits the environment without declared secrets, webhook tokens, `ACTUM_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY`. A stdio MCP server inherits it without declared secrets, webhook tokens, `ACTUM_TOKEN` and `ANTHROPIC_API_KEY`; it does see `OPENAI_API_KEY` and `GEMINI_API_KEY`, unless the file declares that name as a secret or uses it as a webhook token. Pass what a program needs with `.env({NAME: SECRET})`; an MCP server's own key must be a variable the file does not declare.
 - A secret header is not repeated on a redirect to another scheme, host or port.
 - A host written with `*`, and a literal path that climbs to a disk or share root, are never inferred: write `allow`.
 - `use` takes only `.act` files (at most 200, 1 MB each). `READ` and `WRITE` take regular files, not devices or pipes. One type may expand to at most 2000 fields.

@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -196,7 +197,7 @@ func ignored(rules, rel string, docker bool) bool {
 }
 
 // Variables lists the Railway variables to set, sorted: declared secrets, settings with no default (the server
-// does not start without them) and ACTUM_TOKEN. It never reads a value.
+// does not start without them), the key of the server block's model and ACTUM_TOKEN. It never reads a value.
 func Variables(p *program.Program) []string {
 	set := map[string]bool{"ACTUM_TOKEN": true}
 	for name := range p.Secrets {
@@ -205,6 +206,11 @@ func Variables(p *program.Program) []string {
 	for name, s := range p.Settings {
 		if !s.HasDefault {
 			set[name] = true
+		}
+	}
+	if s := p.Server; s != nil && s.Model != "" {
+		if v, _, err := p.Vendor(s.Model); err == nil && slices.Contains(program.LLMKeys, v.Key) {
+			set[v.Key] = true
 		}
 	}
 	names := make([]string, 0, len(set))

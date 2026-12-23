@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/toxice/actum/internal/errs"
@@ -166,16 +167,23 @@ func chat(ctx context.Context, q LLMRequest) (string, error) {
 	}
 	var out struct {
 		Choices []struct {
-			Message      struct{ Content, Refusal string }
+			Message struct {
+				Content json.RawMessage
+				Refusal string
+			}
 			FinishReason string `json:"finish_reason"`
 		}
 		Error struct{ Message string }
 	}
-	jerr := json.Unmarshal(raw, &out)
+	jerr := json.Unmarshal(raw, &out) // a part of another shape stays empty; the rest is still read
 	if status/100 != 2 {
+		var list []struct{ Error struct{ Message string } } // Gemini sends its errors in an array
+		if json.Unmarshal(raw, &list) == nil && len(list) > 0 && list[0].Error.Message != "" {
+			out.Error, jerr = list[0].Error, nil
+		}
 		return "", statusError(q.Vendor, status, out.Error.Message, jerr, raw, chatFix(status, q))
 	}
-	if jerr != nil {
+	if !json.Valid(raw) {
 		return "", errs.New("llm_error", "the reply of "+q.Vendor+" is not JSON: "+strings.ToValidUTF8(string(raw), "?"), "try again; if it keeps happening check the address of "+q.Vendor)
 	}
 	if len(out.Choices) > 0 {
@@ -183,13 +191,42 @@ func chat(ctx context.Context, q LLMRequest) (string, error) {
 		switch {
 		case c.FinishReason == "length":
 			return "", cutOff()
+		case c.FinishReason == "content_filter":
+			return "", errs.New("llm_error", "the content filter of "+q.Vendor+" stopped the answer", "change the prompt, or use another model with .model(name)")
 		case c.Message.Refusal != "":
 			return "", errs.New("llm_error", "the model refused: "+c.Message.Refusal, "change the prompt, or use another model with .model(name)")
-		case c.Message.Content != "":
-			return c.Message.Content, nil
+		}
+		if text := contentText(c.Message.Content); text != "" {
+			if m := fence.FindStringSubmatch(text); m != nil && q.Schema != nil {
+				return m[1], nil
+			}
+			return text, nil
 		}
 	}
+	if out.Error.Message != "" {
+		return "", errs.New("llm_error", q.Vendor+" answered with an error: "+out.Error.Message, "read the message above and fix the request")
+	}
 	return "", errs.New("llm_error", q.Vendor+" answered with no text", "try again, or use another model with .model(name)")
+}
+
+// fence is the Markdown code fence some models put around JSON although a schema was sent.
+var fence = regexp.MustCompile("(?s)^\\s*```(?:json)?\\s*([{\\[].*[}\\]])\\s*```\\s*$")
+
+// contentText is a reply's content: a string, or a list of parts of which the text ones count.
+func contentText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s // null gives ""
+	}
+	var parts []struct{ Type, Text string }
+	_ = json.Unmarshal(raw, &parts) // any other shape has no text
+	var b strings.Builder
+	for _, p := range parts {
+		if p.Type == "text" {
+			b.WriteString(p.Text)
+		}
+	}
+	return b.String()
 }
 
 func chatFix(status int, q LLMRequest) string {
