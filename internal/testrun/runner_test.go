@@ -427,3 +427,9 @@ test "short" {
 }
 `, map[string]string{"short": ""})
 }
+
+func TestShortFormExpectFailsRuns(t *testing.T) {
+	for _, apis := range []string{"", `api "a" { base = "https://a.example" }` + "\n" + `api "b" { base = "https://b.example" }` + "\n"} {
+		wantAll(t, apis+`test "t" { expect GET("/x") fails "validation_error" }`, map[string]string{"t": ""})
+	}
+}

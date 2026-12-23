@@ -304,7 +304,7 @@ func (c *checker) builtin(s *ast.Step, spec steps.Spec, e env, isHead bool) type
 	min, max := spec.Min, spec.Max
 	args := s.Args
 	api, named, apiErr := c.p.APIFor(s)
-	if apiErr != nil {
+	if apiErr != nil && !c.lenient {
 		c.addErr(apiErr)
 	}
 	if slices.Contains(httpVerbs, s.Name) {

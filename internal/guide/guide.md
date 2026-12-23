@@ -103,7 +103,7 @@ get("a.0.b") pick("a","b") omit("a") merge({...}) keys() values()
 or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s) ends_with(s) matches(regex) replace(a, b)
 ```
 
-- Written `"/path"`: the file's one `api`; if several, write `api_name, "/path"`. Built URLs never get one.
+- Written `"/path"`: the file's one `api`; if several, write `api_name, "/path"`. Built URLs need the name.
 - HTTP sends a record or list as JSON, parses JSON answers, and raises `http_error` on non-2xx. `raw()` returns `{status, headers, body}` without raising.
 - `retry(n)` adds n tries, for temporary failures only. Plain, it is only for `GET HEAD OPTIONS LLM`. Anything that writes, action calls included, needs `retry(n, safe)`; HTTP writes then send one `Idempotency-Key`.
 - `catch` runs after retries and follows HTTP, `GRPC TOOL RUN LLM ASK READ WRITE`, an action call, `then` or `map`; in it `_` is `{code, message, fix, where, retryable}`.

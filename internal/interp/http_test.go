@@ -699,3 +699,33 @@ func TestAPIShortFormRefused(t *testing.T) {
 		t.Errorf("%d requests were sent", l.count())
 	}
 }
+
+func TestAPIShortFormTimeout(t *testing.T) {
+	srv := jsonServer(t)
+	slow := fmt.Sprintf("api \"s\" { base = %q, timeout = 50ms }\n", srv.URL)
+	if err := callErr(t, realRT(t, slow+web(srv, "", `GET("/slow")`), nil)); err.Code != "timeout" {
+		t.Errorf("api timeout: %+v", err)
+	}
+	if got := call(t, realRT(t, slow+web(srv, "", `GET("/slow").timeout(5s)`), nil), "t", ""); got != `""` {
+		t.Errorf("step timeout: %s", got)
+	}
+}
+
+// A path built at run time is refused with a way out that runs.
+func TestBuiltPathRefusedNamesTheBlock(t *testing.T) {
+	srv := jsonServer(t)
+	api := fmt.Sprintf("api \"a\" { base = %q }\n", srv.URL)
+	allow := `allow { net = ["127.0.0.1"] }`
+	for chain, want := range map[string]string{
+		`"echo".as(p).then(GET("/" + p))`: `GET("/items/{input.id}")`,
+		`"/echo".as(p).then(GET(p))`:      `GET(a, ...)`,
+	} {
+		err := callErr(t, realRT(t, api+web(srv, allow, chain), nil))
+		if err.Code != "validation_error" || !strings.Contains(err.Fix, want) || !strings.Contains(err.Fix, `GET(a, ...)`) {
+			t.Errorf("%s: %+v", chain, err)
+		}
+	}
+	if got := call(t, realRT(t, api+web(srv, "", `"/echo".as(p).then(GET(a, p)).get("path")`), nil), "t", ""); got != `"/echo"` {
+		t.Errorf("named: %s", got)
+	}
+}

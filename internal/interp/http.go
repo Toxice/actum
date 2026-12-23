@@ -188,7 +188,11 @@ func (f *frame) build(s *ast.Step) (*request, *errs.Error) {
 	}
 	u, perr := url.Parse(target)
 	if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-		return nil, errs.New("validation_error", "cannot use "+strconv.Quote(f.short(target, 80))+" as an http or https URL", "write the full URL, for example https://api.example.com/items")
+		fix := "write the full URL, for example https://api.example.com/items"
+		if byName, _ := f.rt.Prog.NameFix(s); byName != "" && api == nil && strings.HasPrefix(target, "/") {
+			fix = byName
+		}
+		return nil, errs.New("validation_error", "cannot use "+strconv.Quote(f.short(target, 80))+" as an http or https URL", fix)
 	}
 	q.url = u
 	seen := map[string]bool{}

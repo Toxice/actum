@@ -371,3 +371,30 @@ func TestShortFormRules(t *testing.T) {
 		t.Errorf("GET takes one url: %v", es)
 	}
 }
+
+// A test may call a bad path on purpose.
+func TestShortFormExpectFails(t *testing.T) {
+	for _, apis := range []string{"", `api "a" { base = "https://a.example" }` + "\n" + `api "b" { base = "https://b.example" }` + "\n"} {
+		src := apis + `test "t" { expect GET("/x") fails "validation_error" }`
+		if es := hard(checkSrc(t, src)); len(es) != 0 {
+			t.Errorf("%q: %v", apis, es)
+		}
+	}
+}
+
+// With no block in the step's file, the fix also names one of a used file.
+func TestNoAPIFixNamesAUsedBlock(t *testing.T) {
+	dir := t.TempDir()
+	for name, src := range map[string]string{
+		"a.act":   `use "./lib.act"` + "\n" + `script "s" { do { GET("/x") } }`,
+		"lib.act": `api "b" { base = "https://b.example" }`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	es := hard(checkFile(t, filepath.Join(dir, "a.act")))
+	if len(es) != 1 || !strings.Contains(es[0].Fix, `GET(b, "/x")`) {
+		t.Errorf("got %v", es)
+	}
+}

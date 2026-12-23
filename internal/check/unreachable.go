@@ -30,6 +30,11 @@ func (c *checker) unreachable(a *ast.Action) {
 			if a.Kind == "hook" { // a hook takes no allow
 				fix = "write the target as text in the code, or move the call into a script with that allow and call the script from the hook"
 			}
+			if byName, path := c.p.NameFix(s); path {
+				fix = byName // allow would not help: a path has no host
+			} else if byName != "" {
+				fix = byName + "; if it is a full URL, " + fix
+			}
 			c.add(s.Pos, "permission_denied", a.Kind+" "+a.Name+" has no "+kind+" permission, and the target of "+s.Name+" is built at run time, so this step can never run", fix)
 		}
 	})
