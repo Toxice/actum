@@ -1,7 +1,13 @@
 package program
 
 import (
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+
 	"github.com/toxice/actum/internal/ast"
+	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/types"
 )
 
@@ -71,4 +77,39 @@ func following(a *ast.Action, s *ast.Step, f func(c *ast.Chain, rest []*ast.Step
 		}
 		f(c, rest)
 	})
+}
+
+// LLMKeys are the environment variables that hold the built-in vendors' keys.
+var LLMKeys = []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"}
+
+// Vendor is where a model lives. Base "" is Anthropic's own format, any other is OpenAI's; Key "" needs none.
+type Vendor struct{ Name, Base, Key string }
+
+var builtinVendors = map[string]Vendor{
+	"claude": {"claude", "", "ANTHROPIC_API_KEY"},
+	"openai": {"openai", "https://api.openai.com/v1", "OPENAI_API_KEY"},
+	"gemini": {"gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"},
+	"ollama": {"ollama", "http://localhost:11434/v1", ""},
+}
+
+// Vendor splits a model such as "openai/x" at its first "/" into the vendor and the vendor's model name;
+// without a "/" it is a Claude model.
+func (p *Program) Vendor(model string) (Vendor, string, *errs.Error) {
+	vendor, name, ok := strings.Cut(model, "/")
+	if !ok {
+		vendor, name = "claude", model
+	}
+	v, known := builtinVendors[vendor]
+	if d := p.LLMs[vendor]; !known && d != nil {
+		v, known = Vendor{vendor, strings.TrimRight(d.Base, "/"), d.Auth}, true
+	}
+	if !known {
+		names := append([]string{"claude", "openai", "gemini", "ollama"}, slices.Sorted(maps.Keys(p.LLMs))...)
+		return v, "", errs.New("unknown_name", "there is no LLM vendor "+strconv.Quote(vendor),
+			"the vendors are "+strings.Join(names, ", ")+`; declare another with llm "`+vendor+`" { base = "https://host/v1" }`)
+	}
+	if name == "" {
+		return v, "", errs.New("validation_error", "there is no model after "+strconv.Quote(model), "write the vendor and its model, as in "+vendor+"/MODEL")
+	}
+	return v, name, nil
 }

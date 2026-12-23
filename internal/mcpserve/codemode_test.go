@@ -321,3 +321,9 @@ func TestCodeModeSharedValueIsTooLarge(t *testing.T) {
 		t.Fatalf("%v %.200s after %v", res.IsError, text(res), time.Since(start))
 	}
 }
+
+func TestCodeModeRejectsLLMBlock(t *testing.T) {
+	if err := wholeBlock(`llm "x" { base = "https://h" }`); err == nil || !strings.Contains(err.Message, "llm block") {
+		t.Fatalf("got %v", err)
+	}
+}

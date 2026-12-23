@@ -2,6 +2,8 @@ package check
 
 import (
 	"maps"
+	"net"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -45,6 +47,9 @@ func (c *checker) blocks() {
 		for _, a := range f.APIs {
 			c.api(a)
 		}
+		for _, l := range f.LLMs {
+			c.llm(l)
+		}
 		for _, a := range f.Actions {
 			if p.Actions[a.Name] == a {
 				c.action(a)
@@ -65,6 +70,9 @@ func (c *checker) blocks() {
 			c.unknownSecret(w.Pos, w.Token)
 		}
 		c.target(w.Pos, "webhook "+w.Path, w.Action)
+	}
+	if s := p.Server; s != nil && s.ModelPos.Line > 0 {
+		c.model(s.ModelPos, s.Model)
 	}
 	if s := p.Server; s != nil && s.A2A != nil {
 		a := s.A2A
@@ -311,6 +319,34 @@ func (c *checker) api(a *ast.API) {
 				c.ref(x, e)
 			}
 		})
+	}
+}
+
+// llm checks an llm block. A key must not travel unencrypted, so plain http stays on this computer.
+func (c *checker) llm(l *ast.LLM) {
+	u, err := url.Parse(l.Base)
+	ok := err == nil && u.Hostname() != "" && u.User == nil && !strings.ContainsAny(l.Base, "?#")
+	if ok {
+		ip := net.ParseIP(u.Hostname())
+		local := strings.EqualFold(u.Hostname(), "localhost") || ip != nil && ip.IsLoopback()
+		ok = u.Scheme == "https" || u.Scheme == "http" && local
+	}
+	if !ok {
+		c.add(l.Pos, "validation_error", "llm "+l.Name+": base is not an address a key can be sent to",
+			`write base = "https://host/v1", or http://localhost for this computer, with no user, ? or #`)
+	}
+	if l.Auth != "" && !c.p.Secrets[l.Auth] {
+		c.unknownSecret(l.Pos, l.Auth)
+	}
+}
+
+// model checks a model name written out in the program, and notes the built-in key it needs.
+func (c *checker) model(pos errs.Pos, model string) {
+	v, _, err := c.p.Vendor(model)
+	if err != nil {
+		c.add(pos, err.Code, err.Message, err.Fix)
+	} else if slices.Contains(program.LLMKeys, v.Key) {
+		c.llmKeys = append(c.llmKeys, keyUse{pos, v.Key})
 	}
 }
 

@@ -18,6 +18,7 @@ type File struct {
 	Types     []TypeDecl
 	APIs      []*API
 	MCPs      []*MCP
+	LLMs      []*LLM
 	Actions   []*Action // actions, scripts and hooks, told apart by Kind
 	Schedules []*Schedule
 	Webhooks  []*Webhook
@@ -34,6 +35,8 @@ type Server struct {
 	Name, Desc string
 	CodeMode   bool
 	A2A        *A2A
+	Model      string   // the LLM model of the whole program
+	ModelPos   errs.Pos // zero when model is not written
 }
 
 type A2A struct {
@@ -72,6 +75,12 @@ type API struct {
 type MCP struct {
 	Pos                      errs.Pos
 	Name, Kind, Target, Auth string
+}
+
+// LLM adds a model vendor that speaks OpenAI's chat format. Auth is a secret name or "".
+type LLM struct {
+	Pos              errs.Pos
+	Name, Base, Auth string
 }
 
 // Action is an action, a script or a hook. Input is nil without an input block; Output is nil without an output.
