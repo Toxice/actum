@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -355,7 +356,10 @@ func Hide(s string, values []string) string {
 	forms := map[string]bool{}
 	for _, v := range values {
 		if v != "" {
-			spellings(v, forms)
+			// as it is, and as each way of writing a url puts it
+			for _, u := range []string{v, url.PathEscape(v), url.QueryEscape(v), escapeKept(v)} {
+				spellings(u, forms)
+			}
 		}
 	}
 	for _, f := range slices.SortedFunc(maps.Keys(forms), func(a, b string) int {

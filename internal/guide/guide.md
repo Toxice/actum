@@ -56,10 +56,10 @@ test "saved books are counted" {
 }
 ```
 
-- An action needs `description`, `output` (`output = Type` or `output { name: type "desc" }`), one `do` block, and per-input descriptions. A default makes an input optional. Also: `timeout = 20s` (default 60s, or longer step timeouts summed), `allow { }`.
+- An action needs `description`, `output` (`output = Type` or `output { name: type "desc" }`), one `do` block, and per-input descriptions. Defaulted inputs are optional. Also: `timeout = 20s` (default 60s, or longer step timeouts summed), `allow { }`.
 - `script "name" { do { } }` is a non-tool chain.
 - Names: actions, scripts and `FAIL` codes `snake_case`, types `PascalCase`, secrets and settings `UPPER_CASE`.
-- Action and script calls name every argument: `save_book(id: "a")`.
+- Calls name every argument: `save_book(id: "a")`.
 - `use "./other.act"` imports another file's declarations (not its tests).
 
 ## Chains
@@ -69,7 +69,7 @@ A `do` body is one chain, `head.step().step()`. `_` is the flowing value (first 
 - A chain starts with a step, name, literal or `( )`; no step follows `( )`, use `then`. Operators (`+ - * / % == != < <= > >= and or not`) go inside `( )` or step arguments: `then(_ + 1)`.
 - `.x(...)` is the next step; `.x` is a field path, only on `_`, `input` or a name. After a step use `.get("a.b")`.
 - `.as(book)` names a value: `book.title`. Step and option names (`text`, `first`, `query`, `model`) are taken.
-- Arguments are explicit: `.then(save_book(id: _))`. Inside them `_` is the current value; in `map filter find any all sort_by`, the item.
+- Arguments are explicit: `.then(save_book(id: _))`. There `_` is the current value; in `map filter find any all sort_by`, the item.
 - `when(cond, X, cond2, Y, else: Z)` is the only branch; without `else`, `_` passes.
 - `map(X)` runs items in parallel when X does something outside; `.map(X).limit(4)` caps parallelism (default 8).
 
@@ -104,12 +104,12 @@ or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s
 ```
 
 - Written `"/path"`: the file's one `api`; if several, write `api_name, "/path"`. Built URLs need the name.
-- HTTP sends a record or list as JSON, parses JSON answers, raises `http_error` on non-2xx. `raw()` returns `{status, headers, body}` without raising.
-- `retry(n)` adds n tries, for temporary failures only. Plain, it is only for `GET HEAD OPTIONS LLM`. Anything that writes, action calls included, needs `retry(n, safe)`; HTTP writes then send one `Idempotency-Key`.
+- HTTP sends records and lists as JSON, parses JSON answers, raises `http_error` on non-2xx. `raw()` returns `{status, headers, body}` without raising.
+- `retry(n)` adds n tries, for temporary failures only. Plain, it is only for `GET HEAD OPTIONS LLM`. Anything writing, action calls included, needs `retry(n, safe)`; HTTP writes then send one `Idempotency-Key`.
 - `catch` runs after retries and follows HTTP, `GRPC TOOL RUN LLM ASK READ WRITE`, an action call, `then` or `map`; in it `_` is `{code, message, fix, where, retryable}`.
-- `RUN` returns stdout text, or raises `run_failed`.
+- `RUN` returns stdout, or raises `run_failed`.
 - `KV(k)...SAVE(k)` in one chain is atomic. Fetch first, then `KV`. A read in a called action or `map` item loses its lock too early (`lock_released_early`).
-- `TOOL` returns text unless the server sends structured content; use `.json()`. `LLM` asks Claude (`ANTHROPIC_API_KEY`); `.model(m)` also takes `"openai/M"` (`OPENAI_API_KEY`), `"gemini/M"` (`GEMINI_API_KEY`), `"ollama/M"` (local) or `"groq/M"` (an `llm` block's name). It returns text; a validated value if `check(T)` follows, or it ends an action whose `output` is not `str`.
+- `TOOL` returns text unless the server sends structured content (`.json()`). `LLM` asks Claude (`ANTHROPIC_API_KEY`); `.model(m)` also takes `"openai/M"` (`OPENAI_API_KEY`), `"gemini/M"` (`GEMINI_API_KEY`), `"ollama/M"` (local) or `"groq/M"` (an `llm` block's name). It returns text, or a validated value if `check(T)` follows or it ends a non-`str` action.
 - `GRPC("grpcs://h:443/pkg.Service/Method", {...})`: schema from `actum types f.act --grpc grpcs://h:443` or `.proto(file)`. `grpc://` is localhost only.
 
 ## Values
@@ -121,7 +121,7 @@ or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s
 
 ## Secrets and permissions
 
-`secret X` comes from the environment or `.env`. It may appear only in `auth()`, `basic()`, a `header()` value, `env({...})` and the `auth` of `api`/`mcp`/`llm`; elsewhere it is `secret_leak`.
+`secret X` comes from the environment or `.env`. It appears only in `auth()`, `basic()`, a `header()` value, `env({...})` and the `auth` of `api`/`mcp`/`llm`; elsewhere it is `secret_leak`.
 
 Literal hosts, programs, paths and servers give permission. A run-time-built target needs `allow { net = ["*.x.com"], run = ["git"], read = ["./docs"] }` (also `write`, `mcp`) on the action, or it is `permission_denied`. `READ`/`WRITE` paths are relative to the file's folder; a run-time-built path never reaches `.env`, `.actum` or a `.act` file unless `allow` names that file. `RUN` arguments are not path-checked.
 
@@ -156,7 +156,7 @@ schedule "daily" { at = "07:00 UTC", action = nightly } // or every = 30m, cron 
 webhook "/check" { token = HOOK_TOKEN, action = check_site } // POST /hooks/check
 ```
 
-Schedules and webhooks need `serve --http`. `a2a { action = name, version = "1.0.0" }` inside `server` lets other agents call one action.
+Schedules and webhooks need `serve --http`. `a2a { action = name, version = "1.0.0" }` inside `server` lets agents call one action.
 
 ## Hooks (guard Claude Code)
 
@@ -176,7 +176,7 @@ test "guard" {
 }
 ```
 
-`input` is `{tool, args, result, session, cwd}`. `after_tool` allows `DENY NOTE`, `stop` only `DENY`. A failing `before_tool` hook blocks the call, unless `fail = open`. `actum hooks print f.act` prints the settings.
+`input` is `{tool, args, result, session, cwd}`. `after_tool` allows `DENY NOTE`, `stop` only `DENY`. A failing `before_tool` hook blocks the call, unless `fail = open`. `actum hooks print f.act` prints settings.
 
 ## Tests
 
@@ -191,7 +191,7 @@ Lines: `mock`, `call X`, `expect cond`, `expect X fails "code"`. Mock `GET "host
 - `when(_.name, ..)` → `when(_.name != null, ..)`.
 - Only `header` (new names) and `catch("code", X)` (new codes, plus one `catch(X)`) repeat.
 - `map(GET(_)).retry(2)` → `map(GET(_).retry(2))`.
-- In a URL `{x}` is one encoded piece, never `..` (except host); for several segments `GET(catalog, "/f/" + input.path)`.
+- `{x}` written in the url itself (not in `when` or built earlier) is one encoded piece; `../` in a path is refused; a first or host `{x}` is raw. More segments: `GET(catalog, "/f/" + input.path)`.
 - Outer value inside `map`: `.as(x)` first.
 - `a ?? b` or `a or "x"` → `a.or("x")`. No single quotes, no `;`.
 - `"{input.n + 1}"` → `.then(input.n + 1).as(m)`, then `"{m}"`.

@@ -465,3 +465,14 @@ test "slash is not a separator" {
 }
 `, map[string]string{"plain id": "", "space and hebrew": "", "as sent": "", "star": "", "slash": "", "slash is not a separator": "not_mocked"})
 }
+
+func TestMockHexCaseDoesNotMatter(t *testing.T) {
+	wantAll(t, `
+api "a" { base = "https://host/v1" }
+action "one" { description = "d", input { id: str "i" }, output = any, do { GET("/items/{input.id}") } }
+test "lower" {
+  mock GET "host/v1/items/x%2fy" = {ok: 1}
+  expect one(id: "x/y") == {ok: 1}
+}
+`, map[string]string{"lower": ""})
+}

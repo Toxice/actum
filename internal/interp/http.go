@@ -132,14 +132,18 @@ func (f *frame) header(o *ast.Step, seen map[string]bool) (name, text string, se
 	return
 }
 
-// span is where one encoded value sits in a url.
-type span struct{ from, to int }
+// span is where one encoded value sits in a url. climbs marks a path value that holds a folder step itself.
+type span struct {
+	from, to int
+	climbs   bool
+}
 
-// urlValue is the url argument of an HTTP step, with the places of the values it encoded. A value put into a text
-// written in the code stays one piece of the address: it is encoded for where it lands, except at the start of
-// the text and in the scheme and host. host says that the text begins with those, which an api path does not.
-// What is joined on with + is taken as it is: that is how several segments are passed.
-func (f *frame) urlValue(x ast.Expr, host bool) (any, []span, *errs.Error) {
+// urlValue is the url argument of an HTTP step, or the part of it that follows before, with the places of the
+// values it encoded. A {...} in a text written in the argument stays one piece of the address: it is encoded for
+// where it lands, except at the very start of the url and in the scheme and host. host says that the url begins
+// with those, which an api path does not. Any other operand of + is taken as it is: that is how several segments
+// are passed.
+func (f *frame) urlValue(x ast.Expr, before string, host bool) (any, []span, *errs.Error) {
 	if c, ok := x.(*ast.Chain); ok && len(c.Steps) == 0 {
 		x = c.Head
 	}
@@ -148,11 +152,12 @@ func (f *frame) urlValue(x ast.Expr, host bool) (any, []span, *errs.Error) {
 		if x.Op != "+" {
 			break
 		}
-		l, filled, err := f.urlValue(x.L, host)
+		l, filled, err := f.urlValue(x.L, before, host)
 		if err != nil {
 			return nil, nil, err
 		}
-		r, err := f.eval(x.R)
+		ls, _ := l.(string)
+		r, more, err := f.urlValue(x.R, before+ls, host)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -160,43 +165,29 @@ func (f *frame) urlValue(x ast.Expr, host bool) (any, []span, *errs.Error) {
 		if err != nil {
 			return nil, nil, place(err, x.P())
 		}
+		for _, s := range more {
+			filled = append(filled, span{s.from + len(ls), s.to + len(ls), s.climbs})
+		}
 		return v, filled, nil
 	case *ast.Str:
 		var b strings.Builder
 		var filled []span
-		query := false
 		for i, p := range x.Parts {
 			text := p.Text
-			if p.X == nil {
-				rest := text
-				if host { // it ends at the first "/", "?" or "#" after "://"
-					if k := strings.Index(rest, "://"); k >= 0 && strings.IndexAny(rest, "/?#") == k+1 {
-						rest = rest[k+3:]
-					}
-					if k := strings.IndexAny(rest, "/?#"); k >= 0 {
-						host, rest = false, rest[k:]
-					}
-				}
-				if k := strings.LastIndexAny(rest, "?#"); !host && k >= 0 {
-					query = rest[k] == '?'
-				}
-			} else {
+			if p.X != nil {
 				v, err := f.eval(p.X)
 				if err != nil {
 					return nil, nil, err
 				}
 				text = toStr(v)
-				if i > 0 && !host {
+				if at := landing(before+b.String(), host); at != 'h' && (i > 0 || before != "") {
 					raw := text
-					if query {
+					if at == 'q' {
 						text = url.QueryEscape(raw)
 					} else {
 						text = url.PathEscape(raw)
 					}
-					if f.rt.scrubText(raw) != raw { // the encoded form of a secret is hidden too
-						f.rt.addScrub(text)
-					}
-					filled = append(filled, span{b.Len(), b.Len() + len(text)})
+					filled = append(filled, span{b.Len(), b.Len() + len(text), at == 'p' && climbs(raw)})
 				}
 			}
 			if err := f.bytes(len(text)); err != nil {
@@ -210,8 +201,48 @@ func (f *frame) urlValue(x ast.Expr, host bool) (any, []span, *errs.Error) {
 	return v, nil, err
 }
 
-// dotSegment finds a path segment with a filled-in value that a server would read as "." or "..".
+// landing says which part of a url what follows s is in: the scheme or 'h'ost, the 'p'ath, the 'q'uery or the
+// 'f'ragment.
+func landing(s string, host bool) byte {
+	if host { // it ends at the first "/", "?" or "#" after "://"
+		_, rest, ok := strings.Cut(s, "://")
+		i := strings.IndexAny(rest, "/?#")
+		if !ok || i < 0 {
+			return 'h'
+		}
+		s = rest[i:]
+	}
+	switch {
+	case strings.Contains(s, "#"):
+		return 'f'
+	case strings.Contains(s, "?"):
+		return 'q'
+	}
+	return 'p'
+}
+
+// isDot reports a segment that reads as "." or "..": some servers drop what follows ";" first.
+func isDot(seg string) bool {
+	seg, _, _ = strings.Cut(seg, ";")
+	return seg == "." || seg == ".."
+}
+
+// climbs reports that v, decoded once, is more than one plain name and holds a "." or "..": some servers decode
+// %2F before they route. A value with no separator is left to the check of the whole segment.
+func climbs(v string) bool {
+	if d, err := url.PathUnescape(v); err == nil {
+		v = d
+	}
+	return strings.ContainsAny(v, `/\;`) && slices.ContainsFunc(strings.FieldsFunc(v, func(r rune) bool { return r == '/' || r == '\\' }), isDot)
+}
+
+// dotSegment finds a filled-in value, or a path segment holding one, that a server would read as a folder step.
 func dotSegment(target string, filled []span) (string, bool) {
+	for _, s := range filled {
+		if s.climbs {
+			return target[s.from:s.to], true
+		}
+	}
 	if i := strings.IndexAny(target, "?#"); i >= 0 {
 		target = target[:i]
 	}
@@ -219,12 +250,30 @@ func dotSegment(target string, filled []span) (string, bool) {
 	for _, seg := range strings.Split(target, "/") {
 		to := from + len(seg)
 		read := strings.ReplaceAll(strings.ToLower(seg), "%2e", ".")
-		if (read == "." || read == "..") && slices.ContainsFunc(filled, func(s span) bool { return s.from >= from && s.to <= to }) {
+		if isDot(read) && slices.ContainsFunc(filled, func(s span) bool { return s.from >= from && s.to <= to }) {
 			return seg, true
 		}
 		from = to + 1
 	}
 	return "", false
+}
+
+// folderFix shows the way to pass a path on purpose, in a form that runs: through the step's api block, else to
+// the same host with the allow line that a joined url needs.
+func (f *frame) folderFix(verb string, body bool, api *ast.API, target string) string {
+	const say = "pass a name or an id without . or ..; to pass a path on purpose, join it with +, as in "
+	rest := ")"
+	if body {
+		rest = ", ...)"
+	}
+	if api != nil {
+		return say + verb + "(" + api.Name + `, "/files/" + input.path` + rest
+	}
+	origin, host := "https://api.example.com", "api.example.com"
+	if u, err := url.Parse(target); err == nil && u.Host != "" {
+		origin, host = u.Scheme+"://"+u.Host, u.Hostname()
+	}
+	return f.allowFix(say + verb + "(" + strconv.Quote(f.short(origin, 200)+"/files/") + " + input.path" + rest + ` with allow { net = [` + strconv.Quote(host) + `] } on the action`)
 }
 
 // keepEscapes percent-encodes what url would not keep as written in a path, such as a space. Else url writes the
@@ -243,9 +292,13 @@ func keepEscapes(target string) string {
 	if i := strings.IndexAny(target[start:], "?#"); i >= 0 {
 		end = start + i
 	}
+	return target[:start] + escapeKept(target[start:end]) + target[end:]
+}
+
+// escapeKept percent-encodes only what url would not keep as written.
+func escapeKept(s string) string {
 	var b strings.Builder
-	b.WriteString(target[:start])
-	for _, c := range []byte(target[start:end]) {
+	for _, c := range []byte(s) {
 		// control characters stay, so that url refuses them as before
 		if c == ' ' || c >= 0x80 || strings.IndexByte("\"<>\\^`{|}", c) >= 0 {
 			fmt.Fprintf(&b, "%%%02X", c)
@@ -253,7 +306,6 @@ func keepEscapes(target string) string {
 			b.WriteByte(c)
 		}
 	}
-	b.WriteString(target[end:])
 	return b.String()
 }
 
@@ -272,7 +324,7 @@ func (f *frame) build(s *ast.Step) (*request, *errs.Error) {
 			api = nil // a name alone is not a path
 		}
 	}
-	first, filled, err := f.urlValue(args[0].Value, api == nil)
+	first, filled, err := f.urlValue(args[0].Value, "", api == nil)
 	if err != nil {
 		return nil, err
 	}
@@ -281,8 +333,7 @@ func (f *frame) build(s *ast.Step) (*request, *errs.Error) {
 		return nil, errs.New("type_error", s.Name+" needs the url as a str, got "+typeOf(first), "pass a str")
 	}
 	if seg, dot := dotSegment(target, filled); dot {
-		return nil, errs.New("validation_error", "a value put into the url makes the path segment "+strconv.Quote(f.short(seg, 80))+", which a server reads as a folder step",
-			`pass a name or an id, not . or ..; to pass a path on purpose, join it with +, as in "/files/" + input.path`)
+		return nil, errs.New("validation_error", "a value put into the url would be read as a folder step: "+strconv.Quote(f.short(seg, 80)), f.folderFix(s.Name, len(args) > 1, api, target))
 	}
 	if api != nil {
 		// the path may not move the call to another host
