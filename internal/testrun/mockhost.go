@@ -69,6 +69,10 @@ func notMocked(what, add string) *errs.Error {
 	return errs.New("not_mocked", "the test called "+what+" but did not mock it", "add: mock "+add)
 }
 
+var percent = regexp.MustCompile(`%[0-9a-fA-F]{2}`)
+
+func upperHex(s string) string { return percent.ReplaceAllStringFunc(s, strings.ToUpper) }
+
 // glob matches s against a pattern where * matches any run of characters, "/" included.
 func glob(pattern, s string) bool {
 	parts := strings.Split(pattern, "*")
@@ -114,7 +118,11 @@ func (h *MockHost) HTTP(_ context.Context, r host.HTTPRequest) (*host.HTTPRespon
 		}
 	}
 	at, sent := u.Host+strings.Join(parts, "/"), u.Host+u.EscapedPath()
-	m, ok := h.findBy(r.Method, at, func(pattern string) bool { return glob(pattern, at) || glob(pattern, sent) })
+	sent = upperHex(sent)
+	m, ok := h.findBy(r.Method, at, func(pattern string) bool {
+		pattern = upperHex(pattern) // %2f and %2F are the same
+		return glob(pattern, at) || glob(pattern, sent)
+	})
 	if !ok {
 		return nil, notMocked(r.Method+" "+at, fmt.Sprintf("%s %s = {...}", r.Method, strconv.Quote(at)))
 	}
