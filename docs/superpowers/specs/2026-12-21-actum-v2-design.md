@@ -142,7 +142,7 @@ test "an empty title is refused" {
 
 ### 5.2 The five rules
 
-1. A file is a list of **top-level blocks** with `{ }` **[user]**: `server`, `secret`, `setting`, `type`, `api`, `mcp`, `action`, `script`, `hook`, `schedule`, `webhook`, `test`, `use`.
+1. A file is a list of **top-level blocks** with `{ }` **[user]**: `server`, `secret`, `setting`, `type`, `api`, `mcp`, `llm`, `action`, `script`, `hook`, `schedule`, `webhook`, `test`, `use`.
 2. An action's body is **one chain**: `do { head.step().option().step() }` **[user]**. The value flowing along the chain is `_`. The last value is the output. There is no `return`, `let`, loop, `try`, pipe, lambda, ternary or user-defined function **[user]**.
 3. **UPPERCASE steps do things** (network, programs, store, model, clock, files, logging, failing). They are the only steps that are mocked in tests and the only steps that need permission. **lowercase steps are pure** transforms, or options **[call]**. No exceptions: the store write is `SAVE`, not `save` **[call]**.
 4. An **option** changes the step right before it: `GET(u).retry(2).timeout(5s)` **[user]**.
@@ -189,7 +189,7 @@ file      = { block } ;
 block     = "use" STRING
           | "secret" UPPER | "setting" UPPER [ "=" literal ]
           | "type" Pascal "=" type
-          | ("server"|"action"|"script"|"hook"|"api"|"mcp"|"schedule"|"webhook"|"test") STRING "{" body "}" ;
+          | ("server"|"action"|"script"|"hook"|"api"|"mcp"|"llm"|"schedule"|"webhook"|"test") STRING "{" body "}" ;
 body      = { (attr | fieldblock | doblock | nested | testline) [","|NL] } ;
 attr      = ident "=" ( expr | WORD ) ;               (* description = "...", timeout = 20s; WORD: a fixed enum word such as on = before_tool, fail = open *)
 nested    = ident [ STRING ] "{" body "}" ;           (* a2a { }, allow { } *)
@@ -243,6 +243,17 @@ testline  = "mock" mocktarget ( "=" expr | "fails" STRING ) | "call" chain | "ex
 
 - `retry` keeps v1's rules (v1 §5.11) **[grill]**: plain `retry` only for `GET`, `HEAD`, `OPTIONS` and `LLM`; `retry(n, safe)` also retries `POST/PUT/PATCH/DELETE` (with one `Idempotency-Key` on every try), `GRPC`, `TOOL` and `RUN`, where `safe` is the author's statement that the call can be repeated. Transient failures only, same backoff. `ASK` takes no retry: A2A does not promise that a repeated `messageId` is deduplicated, so a retry could run the remote task twice (anti-goal).
 - **LLM schema [grill]:** `LLM` asks for JSON when a schema is known: the type in the next `.check(T)`, skipping options, `.as` and `.tap`; or the action's output type when nothing but those follows it. A reply that still does not match after one automatic retry raises `llm_error`. Everywhere else a shape mismatch is `validation_error`.
+- **`LLM` models [user, 2026-12-23]:** a model is `vendor/name`, cut at the first `/`; without a `/` it is a Claude model. The model is `.model()` on the step, else `model` of the `server` block, else `ACTUM_MODEL`, else the Claude default. A name built at run time can reach only the vendors below and declared `llm` blocks, and each vendor gets only its own key.
+
+  | Prefix | Key | Address |
+  |---|---|---|
+  | `claude/`, or none | `ANTHROPIC_API_KEY` | Anthropic's API |
+  | `openai/` (ChatGPT's models) | `OPENAI_API_KEY` | OpenAI |
+  | `gemini/` | `GEMINI_API_KEY` | Google, in OpenAI's format |
+  | `ollama/` | none | `http://localhost:11434` |
+  | the name of an `llm` block | its `auth` | its `base`, in OpenAI's format |
+
+  `max_tokens` is 1024 for Claude when not written; the others get a limit only when it is.
 - `auth(SECRET)` sends `Authorization: Bearer <value>`; `auth(basic(U, P))` sends basic auth.
 - `raw()`: for HTTP, returns `{status, headers, body}` and never raises on status; for `ASK`, returns the whole A2A Task.
 - An option in the wrong place (after a pure step, or one that does not apply to the step before) is a check error naming the step it needs.
@@ -274,6 +285,7 @@ Only four constructs:
 ```actum
 server "helpdesk" {
   description = "Helpdesk tools"
+  model       = "openai/MODEL"  // the LLM model of the whole program (5.4)
   codemode    = true          // adds the run_script tool
   a2a {                       // serves /.well-known/agent-card.json and an A2A endpoint (5.12)
     action   = triage_ticket
@@ -281,10 +293,11 @@ server "helpdesk" {
     examples = ["My login is broken"]
   }
 }
-secret DESKLY_KEY             // from the environment, then .env; usable only in auth(), header(), env() and the auth attribute of api/mcp blocks
+secret DESKLY_KEY             // from the environment, then .env; usable only in auth(), header(), env() and the auth attribute of api/mcp/llm blocks
 setting WATCH_SKU = "sku-1"   // non-secret config; missing with no default = a startup error
 api "gh" { base = "https://api.github.com", auth = GITHUB_TOKEN, headers = {...}, timeout = 15s }
 mcp "files" { stdio = "npx -y some-server" }      // or http = "https://.../mcp", auth = KEY
+llm "groq" { base = "https://api.groq.com/openai/v1", auth = GROQ_KEY }   // any OpenAI-format service
 schedule "watch" { every = 30m, action = check_price }   // or at = "09:00 Asia/Jerusalem", cron = "0 9 * * 1"; with = {...}
 webhook "/form" { token = FORM_TOKEN, action = create_ticket }
 script "nightly" { do { ... } }    // not an MCP tool; callable by name; `actum run f.act nightly`
@@ -293,11 +306,12 @@ script "nightly" { do { ... } }    // not an MCP tool; callable by name; `actum 
 - **The `server` block** is the one-per-file switch that makes the file an MCP server (renamed from v1's `server` line; same meaning). It serves stdio by default and streamable HTTP with `--http`, exactly as v1 §5.15 **[user: no HTTP server code by hand]**.
 - **`action "x"`** needs `description`, an `input` block whose fields each carry a description string, and an `output` (`output { ... }` or `output = Type`). An action with no input leaves out `input`. Attributes `timeout = 20s` and `allow { }` sit on the action **[user: descriptions per tool and per input]**.
 - **`api "name"`** is a named base URL with its auth, headers and timeout. `GET(gh, "/repos/{input.repo}")` uses it. It replaces v1's hand-written client helpers.
+- **`llm "name"`** adds a model vendor that accepts OpenAI's chat format. `base` is required and must be `https://`, or `http://` on this computer; `auth` is an optional secret. The name may not be `claude`, `openai`, `gemini` or `ollama`.
 - **`schedule`, `webhook`**: v1 behaviour (v1 §5.13–5.14), now as blocks. Schedules run only under `serve --http`; webhooks require a token.
 - **`script "name"`** may have `input` and `output` blocks like an action (descriptions optional) **[call, grill 2]**. It is a reusable chain that is not an MCP tool: the v2 replacement for `fn` helpers and for v1 scripts. Its permissions are inferred like an action's. Code Mode cannot call scripts, only actions, so a script's effects cannot leak into the sandbox **[grill]**.
 - **One namespace:** actions, scripts and hooks share one set of names, and none may be named after a built-in step or option (`filter`, `retry`) **[grill 2]**.
 - **Calls are by named argument only:** `add_note(title: "a", body: "b")`.
-- **`use "./other.act"`** imports the other file's types, actions, scripts, `secret` and `setting` declarations, `api` and `mcp` blocks. Its `schedule`, `webhook`, `hook` and `test` blocks are ignored with a warning **[grill 2]**. Only the entry file's `server` block counts; a `server` block in a used file is ignored with a warning **[grill]**.
+- **`use "./other.act"`** imports the other file's types, actions, scripts, `secret` and `setting` declarations, `api`, `mcp` and `llm` blocks. Its `schedule`, `webhook`, `hook` and `test` blocks are ignored with a warning **[grill 2]**. Only the entry file's `server` block counts; a `server` block in a used file is ignored with a warning **[grill]**.
 - **`setting` without a default:** `actum check` passes; `serve` and `run` fail at start with `missing_setting` and the variable name **[grill]**.
 
 ### 5.7 Permissions, inferred

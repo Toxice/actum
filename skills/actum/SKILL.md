@@ -48,7 +48,7 @@ test "greet uses the name" {
 - One `do` block is one chain. No `let`, `if`, `return` or loops: name values with `.as(x)`, branch with `when`, repeat with `map`.
 - After a step, read a field with `.get("title")`, not `.title`.
 - Writes need `retry(n, safe)`; plain `retry(n)` is only for `GET`, `HEAD`, `OPTIONS` and `LLM`.
-- Secrets go only to `auth()`, `basic()`, a `header()` value, `env({...})` and an `api`/`mcp` `auth`.
+- Secrets go only to `auth()`, `basic()`, a `header()` value, `env({...})` and an `api`/`mcp`/`llm` `auth`.
 - A literal `{` in text or regex is `\{`.
 - Actions and scripts take named arguments only.
 

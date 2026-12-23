@@ -8,7 +8,7 @@ A small language for writing MCP servers and agent automations, with permissions
 
 AI agents write Actum programs, and other agents call them as tools. One `.act` file holds what would otherwise be an MCP SDK, an HTTP client, retry code, secret loading and a scheduler. The interpreter is a single Go binary.
 
-**Status:** v0.2.0, experimental. The v2 syntax replaces v1's and old `.act` files do not run. Anthropic is the only LLM provider. Licensed under [MIT](LICENSE). The licences of what the binary links are in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+**Status:** v0.2.0, experimental. The v2 syntax replaces v1's and old `.act` files do not run. The `LLM` step works with Claude, OpenAI, Gemini, Ollama and any service that speaks OpenAI's chat format ([LLM vendors](#llm-vendors)). Licensed under [MIT](LICENSE). The licences of what the binary links are in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 ## What it looks like
 
@@ -90,6 +90,41 @@ claude mcp add actum-notes -- /full/path/to/actum serve /full/path/to/examples/n
 
 To teach Claude Code to write Actum, copy [skills/actum](skills/actum/SKILL.md) into `~/.claude/skills/actum/`. For highlighting in VS Code, see [editors/vscode](editors/vscode/README.md).
 
+## LLM vendors
+
+```swift
+server "notes" { model = "openai/MODEL" }        // once, for the whole file
+
+secret GROQ_KEY
+llm "groq" {                                     // any other OpenAI-format service
+  base = "https://api.groq.com/openai/v1"
+  auth = GROQ_KEY
+}
+
+script "ask" {
+  input { q: str }
+  do {
+    [LLM("{input.q}"),                           // the server's model
+     LLM("{input.q}").model("gemini/MODEL"),     // only this step
+     LLM("{input.q}").model("groq/MODEL")]
+  }
+}
+```
+
+Write your vendor's model name in place of `MODEL`.
+
+| Prefix | Key | Notes |
+|---|---|---|
+| `claude/`, or none | `ANTHROPIC_API_KEY` | the default |
+| `openai/` | `OPENAI_API_KEY` | ChatGPT's models |
+| `gemini/` | `GEMINI_API_KEY` | through Google's OpenAI-compatible address, which Google calls beta |
+| `ollama/` | none | models on this computer, `http://localhost:11434` |
+| the name of an `llm` block | its `auth`, if any | `base` is `https://`, or `http://` on this computer |
+
+The model is `.model()` on the step, else `model` in the `server` block, else `ACTUM_MODEL`, else Claude Haiku.
+
+Except for Claude's format, the vendors have only been tested against fake servers so far.
+
 ## Commands
 
 ```text
@@ -138,7 +173,7 @@ In `actum test`, a mocked call is checked against the `.proto` file or the cache
 
 ## Limits to know
 
-- A `RUN` program and a stdio MCP server inherit the environment without declared secrets, webhook tokens, `ACTUM_TOKEN` and `ANTHROPIC_API_KEY`. Pass what a program needs with `.env({NAME: SECRET})`; an MCP server's own key must be a variable the file does not declare.
+- A `RUN` program and a stdio MCP server inherit the environment without declared secrets, webhook tokens, `ACTUM_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY`. Pass what a program needs with `.env({NAME: SECRET})`; an MCP server's own key must be a variable the file does not declare.
 - A secret header is not repeated on a redirect to another scheme, host or port.
 - A host written with `*`, and a literal path that climbs to a disk or share root, are never inferred: write `allow`.
 - `use` takes only `.act` files (at most 200, 1 MB each). `READ` and `WRITE` take regular files, not devices or pipes. One type may expand to at most 2000 fields.

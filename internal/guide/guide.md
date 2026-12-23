@@ -1,10 +1,10 @@
 # Actum guide
 
-Actum builds MCP tools for agents in `.act` files. After every edit run `actum check f.act`, apply each `fix`, then `actum test f.act`. Reference: `actum guide --full`.
+Actum builds MCP tools for agents in `.act` files. After each edit: `actum check f.act`, apply each `fix`, `actum test f.act`. Reference: `actum guide --full`.
 
 ## A file
 
-The blocks: `server secret setting type api mcp action script hook schedule webhook test use`. There are no variables, loops, `if`, `return`, lambdas or functions.
+The blocks: `server secret setting type api mcp llm action script hook schedule webhook test use`. No variables, loops, `if`, `return`, lambdas or functions.
 
 ```actum
 server "books" { description = "Find books and keep a reading list" }
@@ -56,10 +56,10 @@ test "saved books are counted" {
 }
 ```
 
-- An action needs `description`, `output` (`output = Type` or `output { name: type "desc" }`), one `do` block, and a description on every input. A default makes an input optional. Optional: `timeout = 20s` (default 60s, or longer step timeouts summed), `allow { }`.
-- `script "name" { do { } }` is a chain that is not a tool.
+- An action needs `description`, `output` (`output = Type` or `output { name: type "desc" }`), one `do` block, and a description on every input. A default makes an input optional. Also: `timeout = 20s` (default 60s, or longer step timeouts summed), `allow { }`.
+- `script "name" { do { } }` is a non-tool chain.
 - Names: actions, scripts and `FAIL` codes `snake_case`, types `PascalCase`, secrets and settings `UPPER_CASE`.
-- Calls to actions and scripts name every argument: `save_book(id: "a")`.
+- Action and script calls name every argument: `save_book(id: "a")`.
 - `use "./other.act"` imports another file's declarations (not its tests).
 
 ## Chains
@@ -67,15 +67,15 @@ test "saved books are counted" {
 A `do` body is one chain, `head.step().step()`. `_` is the value flowing along (first `input`); the last is the output.
 
 - A chain starts with a step, name, literal or `( )`; no step follows `( )`, use `then`. Operators (`+ - * / % == != < <= > >= and or not`) go inside `( )` or step arguments: `then(_ + 1)`.
-- A dot with `(...)` is the next step. A dot without is a field path, only on `_`, `input` or a name. After a step use `.get("a.b")`.
-- Name a value to reach it later: `.as(book)`, then `book.title`. Names of steps and options (`text`, `first`, `query`, `model`) are taken.
-- Arguments are explicit: `.then(save_book(id: _))`. Inside them `_` is the current value; in `map filter find any all sort_by`, the item.
-- `when(cond, X, cond2, Y, else: Z)` is the only branch. Without `else`, `_` passes on.
-- `map(X)` runs items in parallel when X does something outside; `.map(X).limit(4)` caps how many at once (default 8).
+- `.x(...)` is the next step; `.x` is a field path, only on `_`, `input` or a name. After a step use `.get("a.b")`.
+- `.as(book)` names a value: `book.title`. Step and option names (`text`, `first`, `query`, `model`) are taken.
+- Inside arguments (`.then(save_book(id: _))`) `_` is the current value; in `map filter find any all sort_by`, the item.
+- `when(cond, X, cond2, Y, else: Z)` is the only branch; without `else`, `_` passes.
+- `map(X)` runs items in parallel when X does something outside; `.map(X).limit(4)` caps them (default 8).
 
 ## Steps
 
-UPPERCASE steps do things; only they need mocks or permission:
+Only UPPERCASE steps do things and need mocks or permission:
 
 ```text
 GET HEAD OPTIONS DELETE (url)    POST PUT PATCH (url, body)    url may be: api_name, "/path"
@@ -86,7 +86,7 @@ NOW()  UUID()  LOG(msg)          FAIL(code, message, fix: "...")
 DENY(reason) CONFIRM(reason) REWRITE({...}) NOTE(text)         hooks only
 ```
 
-Options change the step before them:
+Options change the previous step:
 
 ```text
 retry(n)  retry(n, safe)  timeout(d)  auth(SECRET)  auth(basic(U, P))  header(name, value)
@@ -108,7 +108,7 @@ or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s
 - `catch` runs after retries and follows HTTP, `GRPC TOOL RUN LLM ASK READ WRITE`, an action call, `then` or `map`; in it `_` is `{code, message, fix, where, retryable}`.
 - `RUN` returns stdout text; failure raises `run_failed`.
 - `KV(k)...SAVE(k)` in one chain is atomic. Fetch first, then `KV`. A read in a called action or `map` item loses its lock too early (`lock_released_early`).
-- `TOOL` returns text unless the server sends structured content; use `.json()`. `LLM` needs `ANTHROPIC_API_KEY` and returns text, or a validated value when `check(T)` follows it, or it is the action's last step and `output` is not `str`.
+- `TOOL` returns text unless the server sends structured content; use `.json()`. `LLM` asks Claude (`ANTHROPIC_API_KEY`); `.model(m)` also takes `"openai/M"` (`OPENAI_API_KEY`), `"gemini/M"` (`GEMINI_API_KEY`), `"ollama/M"` (local) or `"llm_name/M"`. It returns text; a validated value if `check(T)` follows, or it ends an action whose `output` is not `str`.
 - `GRPC("grpcs://h:443/pkg.Service/Method", {...})`: schema from `actum types f.act --grpc grpcs://h:443` or `.proto(file)`. `grpc://` is localhost only.
 
 ## Values
@@ -120,7 +120,7 @@ or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s
 
 ## Secrets and permissions
 
-`secret X` comes from the environment or `.env`. It may appear only in `auth()`, `basic()`, a `header()` value, `env({...})` and the `auth` of `api`/`mcp`; elsewhere it is `secret_leak`.
+`secret X` comes from the environment or `.env`. It may appear only in `auth()`, `basic()`, a `header()` value, `env({...})` and the `auth` of `api`/`mcp`/`llm`; elsewhere it is `secret_leak`.
 
 Literal hosts, programs, paths and servers in the code give permission. A target built at run time needs `allow { net = ["*.x.com"], run = ["git"], read = ["./docs"] }` (also `write`, `mcp`) on the action, or it is `permission_denied`. `READ`/`WRITE` paths are relative to the file's folder; a path built at run time never reaches `.env`, `.actum` or a `.act` file unless `allow` names that file. `RUN` arguments are not path-checked.
 
@@ -130,8 +130,11 @@ Literal hosts, programs, paths and servers in the code give permission. A target
 server "ops" {
   description = "Nightly site check"
   codemode    = true // adds run_script
+  model       = "gemini/MODEL" // for every LLM step
 }
 secret HOOK_TOKEN
+secret GROQ_KEY
+llm "groq" { base = "https://api.groq.com/openai/v1", auth = GROQ_KEY } // any OpenAI-format API
 setting SITE = "example.com" // no default = required at start
 mcp "files" { stdio = "npx -y some-mcp-server" } // or http = "https://.../mcp"
 
@@ -152,7 +155,7 @@ schedule "daily" { at = "07:00 UTC", action = nightly } // or every = 30m, cron 
 webhook "/check" { token = HOOK_TOKEN, action = check_site } // POST /hooks/check
 ```
 
-Schedules and webhooks run actions under `serve --http`. `a2a { action = name, version = "1.0.0" }` inside `server` also lets other agents call one action.
+Schedules and webhooks need `serve --http`. `a2a { action = name, version = "1.0.0" }` inside `server` also lets other agents call one action.
 
 ## Hooks (guard Claude Code)
 
@@ -176,7 +179,7 @@ test "guard" {
 
 ## Tests
 
-Lines are `mock`, `call X`, `expect cond` and `expect X fails "code"`. Mock `GET "host/path*"` (each verb), `TOOL "server/tool"`, `RUN "prog"`, `ASK "host"`, `GRPC "host/pkg.Service/Method"`, `LLM`, `READ "path"`, `WRITE "path"`, `KV "key"`, `secret X`, `setting X`, `NOW` and `UUID` (`UUID` may take a list), with `= value` or `fails "code"` (`WRITE` may have neither). Unmocked outside calls fail `not_mocked`. Each test's store starts empty.
+Lines: `mock`, `call X`, `expect cond`, `expect X fails "code"`. Mock `GET "host/path*"` (each verb), `TOOL "server/tool"`, `RUN "prog"`, `ASK "host"`, `GRPC "host/pkg.Service/Method"`, `LLM`, `READ "path"`, `WRITE "path"`, `KV "key"`, `secret X`, `setting X`, `NOW` and `UUID` (`UUID` may take a list), with `= value` or `fails "code"` (`WRITE` may have neither). Unmocked outside calls fail `not_mocked`. Test stores start empty.
 
 ## Common mistakes
 
@@ -185,7 +188,7 @@ Lines are `mock`, `call X`, `expect cond` and `expect X fails "code"`. Mock `GET
 - `"token {KEY}"` → `.auth(KEY)` (Bearer) or `.header("X-Key", KEY)`.
 - Literal `{` in text or regex → `\{`; double each regex backslash: `"^\\d\{4}$"`.
 - `when(_.name, ..)` → `when(_.name != null, ..)`.
-- Only `header` (new name each) and `catch("code", X)` (new code each, plus one `catch(X)`) repeat on a step.
+- Only `header` (new names) and `catch("code", X)` (new codes, plus one `catch(X)`) repeat.
 - `map(GET(_)).retry(2)` → `map(GET(_).retry(2))`.
 - Free text in a URL → `.query({q: input.q})`.
 - Outer value inside `map`: `.as(x)` first.
