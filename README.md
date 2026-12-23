@@ -123,7 +123,7 @@ Write your vendor's model name in place of `MODEL`.
 
 The model is `.model()` on the step, else `model` in the `server` block, else `ACTUM_MODEL`, else Claude Haiku.
 
-Except for Claude's format, the vendors have only been tested against fake servers so far.
+Tried live so far: Gemini (2026-12-23). OpenAI, Ollama and other services have only been tested against fake servers.
 
 ## Commands
 
