@@ -589,6 +589,11 @@ func TestGrammarConstructMatching(t *testing.T) {
 		{`a == b`, `==`, "keyword.operator.comparison.actum"},
 		{`a + b`, `+`, "keyword.operator.arithmetic.actum"},
 		{`auth = GITHUB_TOKEN`, `GITHUB_TOKEN`, "variable.other.constant.actum"},
+		{`llm "groq" { base = "https://h/v1", auth = GROQ_KEY }`, `llm`, "keyword.declaration.llm.actum"},
+		{`llm "groq" { base = "https://h/v1", auth = GROQ_KEY }`, `base`, attr},
+		{`llm "groq" { base = "https://h/v1", auth = GROQ_KEY }`, `auth`, attr},
+		{`llm "groq" { base = "https://h/v1", auth = GROQ_KEY }`, `GROQ_KEY`, "variable.other.constant.actum"},
+		{`server "s" { model = "openai/m" }`, `model`, attr},
 	}
 	for _, tc := range cases {
 		check(t, eng, tc.src, tc.word, tc.scope)

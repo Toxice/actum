@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -392,5 +393,38 @@ func TestWebhookExample(t *testing.T) {
 	}
 	if code, _ := post(t, base+"/hooks/orders", "tok", `{"id":"o3"}`); code != 400 {
 		t.Fatalf("a body missing a field got %d, want 400", code)
+	}
+}
+
+// TestLLMVendorThroughBinary runs a file whose server model points at an llm block: the answer comes back, and
+// the key is nowhere in the output, also when the vendor repeats it.
+func TestLLMVendorThroughBinary(t *testing.T) {
+	const key = "vendor-test-key-4711"
+	var model string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q struct{ Model string }
+		json.NewDecoder(r.Body).Decode(&q)
+		model = q.Model
+		reply, _ := json.Marshal("you sent " + r.Header.Get("Authorization"))
+		fmt.Fprintf(w, `{"choices":[{"message":{"content":%s},"finish_reason":"stop"}]}`, reply)
+	}))
+	defer srv.Close()
+	file := filepath.Join(t.TempDir(), "vendor.act")
+	text := `server "v" { model = "local/some-org/some-model" }
+secret LOCAL_KEY
+llm "local" { base = "` + srv.URL + `/v1", auth = LOCAL_KEY }
+script "hi" { do { LLM("hello") } }
+`
+	if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "run", file, "hi")
+	cmd.Env = cleanEnv("LOCAL_KEY=" + key)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "you sent Bearer ***") || strings.Contains(string(out), key) || model != "some-org/some-model" {
+		t.Fatalf("model %q, output %s", model, out)
 	}
 }
