@@ -48,6 +48,27 @@ That file is an MCP server with one tool. The `api` block holds the address, key
 - retries transient failures up to 3 times, sending the same `Idempotency-Key` each time (whether that prevents a duplicate depends on the API honoring the key);
 - cannot put `NOTION_KEY` in a string, log, result or prompt: `actum check` rejects that with `secret_leak`.
 
+Steps run from left to right, joined by dots. The first step has no dot, because nothing comes before it. `_` is the value so far; inside `map` it is one item:
+
+```swift
+api "hn" { base = "https://hacker-news.firebaseio.com/v0" }
+
+action "top_stories" {
+  description = "The best-scored stories on the Hacker News front page."
+  input { limit: int = 5 "How many stories" }
+  output = list<{title: str, score: int}>
+  do {
+    GET("/topstories.json").retry(2)
+      .take(30)
+      .map(GET("/item/{_}.json").retry(2))
+      .sort_by(_.score).reverse()
+      .take(input.limit)
+  }
+}
+```
+
+It needs no key. Save it as `news.act` and run `actum run news.act top_stories limit=3`.
+
 ## How it works
 
 | You need | In Actum |
