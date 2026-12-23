@@ -121,3 +121,37 @@ func TestChatUnreachable(t *testing.T) {
 		t.Fatalf("%+v", err)
 	}
 }
+
+func TestChatContentShapes(t *testing.T) {
+	msg := func(content, rest string) string {
+		return `{"choices":[{"message":{"content":` + content + `}` + rest + `}]}`
+	}
+	schema := map[string]any{"type": "object"}
+	fenced := `"` + "```json\\n{\\\"a\\\":1}\\n```" + `"`
+	for _, c := range []struct {
+		name, reply string
+		schema      map[string]any
+		out, msg    string
+		status      int
+	}{
+		{"filtered", msg(`null`, `,"finish_reason":"content_filter"`), nil, "", "the content filter of groq stopped the answer", 200},
+		{"filtered with partial text", msg(`"Hel"`, `,"finish_reason":"content_filter"`), nil, "", "the content filter of groq", 200},
+		{"parts", msg(`[{"type":"text","text":"Hel"},{"type":"thinking","text":"x"},{"type":"text","text":"lo"}]`, ""), nil, "Hello", "", 200},
+		{"a shape that is not text", msg(`{"a":1}`, ""), nil, "", "answered with no text", 200},
+		{"a body that is not an object", `["x"]`, nil, "", "answered with no text", 200},
+		{"error on 200", `{"error":{"message":"quota used up"}}`, nil, "", "quota used up", 200},
+		{"error array", `[{"error":{"code":400,"message":"API key not valid"}}]`, nil, "", "groq answered 400: API key not valid", 400},
+		{"fence", msg(fenced, ""), schema, `{"a":1}`, "", 200},
+		{"bare fence", msg(`"`+"```\\n{}\\n```"+`"`, ""), schema, `{}`, "", 200},
+		{"fence without a schema", msg(fenced, ""), nil, "```json\n{\"a\":1}\n```", "", 200},
+	} {
+		base, _ := chatServer(t, c.status, c.reply)
+		out, err := callChat(t, LLMRequest{Vendor: "groq", Base: base, Model: "m", Prompt: "p", Schema: c.schema})
+		switch {
+		case c.msg == "" && (err != nil || out != c.out):
+			t.Errorf("%s: %q %v", c.name, out, err)
+		case c.msg != "" && (out != "" || err == nil || err.Code != "llm_error" || !strings.Contains(err.Message, c.msg) || strings.Contains(err.Message, "not JSON")):
+			t.Errorf("%s: %q %+v", c.name, out, err)
+		}
+	}
+}

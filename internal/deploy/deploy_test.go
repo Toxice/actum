@@ -262,3 +262,18 @@ func TestUpReportsFailure(t *testing.T) {
 		t.Fatalf("want railway_failed with a fix, got %v", err)
 	}
 }
+
+func TestVariablesListTheServerModelKey(t *testing.T) {
+	for model, want := range map[string]string{
+		"openai/m": "ACTUM_TOKEN,OPENAI_API_KEY", "claude-x": "ACTUM_TOKEN,ANTHROPIC_API_KEY", "ollama/m": "ACTUM_TOKEN", "": "ACTUM_TOKEN",
+	} {
+		p := &program.Program{Server: &ast.Server{Model: model}}
+		if got := strings.Join(Variables(p), ","); got != want {
+			t.Errorf("%q: %s, want %s", model, got, want)
+		}
+	}
+	p := &program.Program{Server: &ast.Server{Model: "gemini/m"}, Secrets: map[string]bool{"GEMINI_API_KEY": true}}
+	if got := strings.Join(Variables(p), ","); got != "ACTUM_TOKEN,GEMINI_API_KEY" {
+		t.Errorf("declared too: %s", got)
+	}
+}

@@ -69,9 +69,9 @@ A `do` body is one chain, `head.step().step()`. `_` is the value flowing along (
 - A chain starts with a step, name, literal or `( )`; no step follows `( )`, use `then`. Operators (`+ - * / % == != < <= > >= and or not`) go inside `( )` or step arguments: `then(_ + 1)`.
 - `.x(...)` is the next step; `.x` is a field path, only on `_`, `input` or a name. After a step use `.get("a.b")`.
 - `.as(book)` names a value: `book.title`. Step and option names (`text`, `first`, `query`, `model`) are taken.
-- Inside arguments (`.then(save_book(id: _))`) `_` is the current value; in `map filter find any all sort_by`, the item.
+- Arguments are explicit: `.then(save_book(id: _))`. Inside them `_` is the current value; in `map filter find any all sort_by`, the item.
 - `when(cond, X, cond2, Y, else: Z)` is the only branch; without `else`, `_` passes.
-- `map(X)` runs items in parallel when X does something outside; `.map(X).limit(4)` caps them (default 8).
+- `map(X)` runs items in parallel when X does something outside; `.map(X).limit(4)` caps how many at once (default 8).
 
 ## Steps
 
@@ -106,9 +106,9 @@ or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s
 - HTTP sends a record or list as JSON, parses JSON answers, and raises `http_error` on non-2xx. `raw()` returns `{status, headers, body}` and does not raise.
 - `retry(n)` adds n tries, for temporary failures only. Plain, it is only for `GET HEAD OPTIONS LLM`. Anything that writes, action calls included, needs `retry(n, safe)`; HTTP writes then send one `Idempotency-Key`.
 - `catch` runs after retries and follows HTTP, `GRPC TOOL RUN LLM ASK READ WRITE`, an action call, `then` or `map`; in it `_` is `{code, message, fix, where, retryable}`.
-- `RUN` returns stdout text; failure raises `run_failed`.
+- `RUN` returns stdout text, or raises `run_failed`.
 - `KV(k)...SAVE(k)` in one chain is atomic. Fetch first, then `KV`. A read in a called action or `map` item loses its lock too early (`lock_released_early`).
-- `TOOL` returns text unless the server sends structured content; use `.json()`. `LLM` asks Claude (`ANTHROPIC_API_KEY`); `.model(m)` also takes `"openai/M"` (`OPENAI_API_KEY`), `"gemini/M"` (`GEMINI_API_KEY`), `"ollama/M"` (local) or `"llm_name/M"`. It returns text; a validated value if `check(T)` follows, or it ends an action whose `output` is not `str`.
+- `TOOL` returns text unless the server sends structured content; use `.json()`. `LLM` asks Claude (`ANTHROPIC_API_KEY`); `.model(m)` also takes `"openai/M"` (`OPENAI_API_KEY`), `"gemini/M"` (`GEMINI_API_KEY`), `"ollama/M"` (local) or `"groq/M"` (an `llm` block's name). It returns text; a validated value if `check(T)` follows, or it ends an action whose `output` is not `str`.
 - `GRPC("grpcs://h:443/pkg.Service/Method", {...})`: schema from `actum types f.act --grpc grpcs://h:443` or `.proto(file)`. `grpc://` is localhost only.
 
 ## Values
@@ -122,7 +122,7 @@ or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s
 
 `secret X` comes from the environment or `.env`. It may appear only in `auth()`, `basic()`, a `header()` value, `env({...})` and the `auth` of `api`/`mcp`/`llm`; elsewhere it is `secret_leak`.
 
-Literal hosts, programs, paths and servers in the code give permission. A target built at run time needs `allow { net = ["*.x.com"], run = ["git"], read = ["./docs"] }` (also `write`, `mcp`) on the action, or it is `permission_denied`. `READ`/`WRITE` paths are relative to the file's folder; a path built at run time never reaches `.env`, `.actum` or a `.act` file unless `allow` names that file. `RUN` arguments are not path-checked.
+Literal hosts, programs, paths and servers give permission. A target built at run time needs `allow { net = ["*.x.com"], run = ["git"], read = ["./docs"] }` (also `write`, `mcp`) on the action, or it is `permission_denied`. `READ`/`WRITE` paths are relative to the file's folder; a path built at run time never reaches `.env`, `.actum` or a `.act` file unless `allow` names that file. `RUN` arguments are not path-checked.
 
 ## Server, triggers, settings
 
@@ -130,7 +130,7 @@ Literal hosts, programs, paths and servers in the code give permission. A target
 server "ops" {
   description = "Nightly site check"
   codemode    = true // adds run_script
-  model       = "gemini/MODEL" // for every LLM step
+  model       = "gemini/MODEL" // every LLM step
 }
 secret HOOK_TOKEN
 secret GROQ_KEY

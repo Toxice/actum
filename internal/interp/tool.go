@@ -47,7 +47,7 @@ func (f *frame) callTool(s *ast.Step, target string, args any) (any, *errs.Error
 		return nil, err
 	}
 	// the Host interface only carries the server's name, so its address and token go in the context
-	srv := host.MCPServer{Kind: d.Kind, Target: d.Target, Hide: f.rt.Prog.SecretEnv()}
+	srv := host.MCPServer{Kind: d.Kind, Target: d.Target, Hide: f.rt.Prog.MCPEnv()}
 	if d.Auth != "" {
 		tok, err := f.rt.secret(d.Auth)
 		if err != nil {
