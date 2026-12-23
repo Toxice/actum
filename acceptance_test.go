@@ -252,8 +252,8 @@ func TestNotesServesOverStdio(t *testing.T) {
 		t.Fatal(err)
 	}
 	sort.Strings(schema.Required)
-	if strings.Join(schema.Required, ",") != "body,title" {
-		t.Fatalf("required: %v, want title and body", schema.Required)
+	if strings.Join(schema.Required, ",") != "body,page,title" {
+		t.Fatalf("required: %v, want page, title and body", schema.Required)
 	}
 	if out, _ := json.Marshal(add.OutputSchema); !strings.Contains(string(out), `"id"`) {
 		t.Fatalf("outputSchema: %s", out)

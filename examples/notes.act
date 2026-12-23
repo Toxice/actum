@@ -1,16 +1,21 @@
 server "notes" { description = "Notes tools for agents" }
 
 secret NOTION_KEY
+api "notion" { base = "https://api.notion.com/v1", auth = NOTION_KEY, headers = {"Notion-Version": "2026-12-01"} }
 
 action "add_note" {
   description = "Save a note to Notion. Returns the new note's id."
   input {
+    page:  str "Id of the Notion page to put it under"
     title: str "Note title"
     body:  str "Note text"
   }
   output { id: str "Notion page id" }
   timeout = 20s
-  do { POST("https://api.notion.com/v1/pages", input).auth(NOTION_KEY).retry(3, safe) }
+  do { POST(notion, "/pages", {
+    parent: {page_id: input.page}, markdown: input.body,
+    properties: {title: [{text: {content: input.title}}]}
+  }).retry(3, safe) }
 }
 
 action "preview_note" {
@@ -25,14 +30,14 @@ action "preview_note" {
 
 test "add_note returns the new id" {
   mock secret NOTION_KEY = "test"
-  mock POST "api.notion.com/*" = {id: "p1"}
-  expect add_note(title: "a", body: "b").get("id") == "p1"
+  mock POST "api.notion.com/v1/pages" = {id: "p1"}
+  expect add_note(page: "x", title: "a", body: "b").get("id") == "p1"
 }
 
 test "add_note reports a Notion failure" {
   mock secret NOTION_KEY = "test"
-  mock POST "api.notion.com/*" fails "http_error"
-  expect add_note(title: "a", body: "b") fails "http_error"
+  mock POST "api.notion.com/v1/pages" fails "http_error"
+  expect add_note(page: "x", title: "a", body: "b") fails "http_error"
 }
 
 test "preview_note joins title and body" {
