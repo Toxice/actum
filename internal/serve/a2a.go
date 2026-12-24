@@ -21,17 +21,19 @@ import (
 	"github.com/toxice/actum/internal/value"
 )
 
-// The JSON-RPC and A2A error codes this server answers with.
+// The JSON-RPC and A2A error codes this server and its backends answer with.
 const (
-	rpcParse       = -32700
-	rpcRequest     = -32600
-	rpcMethod      = -32601
-	rpcParams      = -32602
-	rpcNoTask      = -32001
-	rpcNoPush      = -32003
-	rpcUnsupported = -32004
-	rpcContent     = -32005
-	rpcVersion     = -32009
+	rpcParse         = -32700
+	rpcRequest       = -32600
+	rpcMethod        = -32601
+	RPCParams        = -32602
+	RPCNoTask        = -32001
+	RPCNotCancelable = -32002
+	rpcNoPush        = -32003
+	RPCUnsupported   = -32004
+	rpcContent       = -32005
+	rpcVersion       = -32009
+	RPCInternal      = -32603
 )
 
 // agentCard serves the card, without a token. The interface URL is the address the client reached, so it is
@@ -62,16 +64,23 @@ func A2AHandler(rt *interp.Runtime, b Backend, maxBody int64) http.Handler {
 			}
 			writeJSON(rt, w, status, b)
 		}
-		refuse := func(code int, msg string) { answer(http.StatusOK, "error", RPCError{code, msg}) }
+		refuse := func(code int, msg string) { answer(http.StatusOK, "error", RPCError{Code: code, Message: msg}) }
+		failed := func(e *RPCError) { // a backend's refusal
+			status := e.Status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			answer(status, "error", e)
+		}
 
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")
-			answer(http.StatusMethodNotAllowed, "error", RPCError{rpcRequest, "send a POST"})
+			answer(http.StatusMethodNotAllowed, "error", RPCError{Code: rpcRequest, Message: "send a POST"})
 			return
 		}
 		// a web page can POST text/plain to localhost unasked, but not application/json
 		if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct != "application/json" {
-			answer(http.StatusUnsupportedMediaType, "error", RPCError{rpcContent, "send Content-Type: application/json"})
+			answer(http.StatusUnsupportedMediaType, "error", RPCError{Code: rpcContent, Message: "send Content-Type: application/json"})
 			return
 		}
 		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
@@ -81,7 +90,7 @@ func A2AHandler(rt *interp.Runtime, b Backend, maxBody int64) http.Handler {
 			if errors.As(err, &tooBig) {
 				status = http.StatusRequestEntityTooLarge
 			}
-			answer(status, "error", RPCError{rpcRequest, fmt.Sprintf("the request body is cut off or larger than %g MB", float64(maxBody)/(1<<20))})
+			answer(status, "error", RPCError{Code: rpcRequest, Message: fmt.Sprintf("the request body is cut off or larger than %g MB", float64(maxBody)/(1<<20))})
 			return
 		}
 		if !json.Valid(raw) {
@@ -127,14 +136,14 @@ func A2AHandler(rt *interp.Runtime, b Backend, maxBody int64) http.Handler {
 			var m *a2a.Message
 			err := json.Unmarshal(req.Params, &p)
 			if err == nil && !a2a.OneContent(p.Message, old) {
-				refuse(rpcParams, "each part holds one of text, data, raw, url or file; in 0.3 its kind names which")
+				refuse(RPCParams, "each part holds one of text, data, raw, url or file; in 0.3 its kind names which")
 				return
 			}
 			if old {
 				p.Message = a2a.MessageFrom03(p.Message, true)
 			}
 			if err != nil || json.Unmarshal(p.Message, &m) != nil || m == nil {
-				refuse(rpcParams, "params needs a message with parts")
+				refuse(RPCParams, "params needs a message with parts")
 				return
 			}
 			var conf struct {
@@ -149,7 +158,7 @@ func A2AHandler(rt *interp.Runtime, b Backend, maxBody int64) http.Handler {
 			t, bad := b.Send(r, *m, now)
 			switch {
 			case bad != nil:
-				refuse(bad.Code, bad.Message)
+				failed(bad)
 			case old:
 				answer(http.StatusOK, "result", a2a.TaskToV03(t))
 			default:
@@ -158,12 +167,12 @@ func A2AHandler(rt *interp.Runtime, b Backend, maxBody int64) http.Handler {
 		case "GetTask", "tasks/get":
 			var p struct{ ID string }
 			if json.Unmarshal(req.Params, &p) != nil || p.ID == "" {
-				refuse(rpcParams, "params needs the task id")
+				refuse(RPCParams, "params needs the task id")
 				return
 			}
 			t, ok := b.Get(p.ID)
 			if !ok {
-				refuse(rpcNoTask, "there is no task with this id")
+				refuse(RPCNoTask, "there is no task with this id")
 				return
 			}
 			task(t)
@@ -172,12 +181,12 @@ func A2AHandler(rt *interp.Runtime, b Backend, maxBody int64) http.Handler {
 			_ = json.Unmarshal(req.Params, &p) // without an id the backend finds no task
 			t, bad := b.Cancel(p.ID)
 			if bad != nil {
-				refuse(bad.Code, bad.Message)
+				failed(bad)
 				return
 			}
 			task(t)
 		case "SendStreamingMessage", "SubscribeToTask", "message/stream", "tasks/resubscribe":
-			refuse(rpcUnsupported, "this agent does not stream")
+			refuse(RPCUnsupported, "this agent does not stream")
 		case "CreateTaskPushNotificationConfig", "GetTaskPushNotificationConfig", "ListTaskPushNotificationConfigs", "DeleteTaskPushNotificationConfig",
 			"tasks/pushNotificationConfig/set", "tasks/pushNotificationConfig/get", "tasks/pushNotificationConfig/list", "tasks/pushNotificationConfig/delete":
 			refuse(rpcNoPush, "this agent sends no push notifications")
@@ -195,7 +204,7 @@ func MessageArgs(rt *interp.Runtime, a *ast.Action, parts []a2a.Part) (*value.Ob
 	for _, p := range parts {
 		switch {
 		case p.Raw != "" || p.URL != "" || p.File != nil:
-			return nil, &RPCError{rpcContent, "this agent takes text or data parts only"}
+			return nil, &RPCError{Code: rpcContent, Message: "this agent takes text or data parts only"}
 		case len(p.Data) > 0:
 			data = append(data, p.Data)
 		case p.Text != nil:
@@ -207,13 +216,13 @@ func MessageArgs(rt *interp.Runtime, a *ast.Action, parts []a2a.Part) (*value.Ob
 		v, err := value.Unmarshal(data[0])
 		o, ok := v.(*value.Object)
 		if err != nil || !ok {
-			return nil, &RPCError{rpcParams, "the data part must be a JSON object keyed by input name"}
+			return nil, &RPCError{Code: RPCParams, Message: "the data part must be a JSON object keyed by input name"}
 		}
 		return o, nil
 	case len(data) > 1:
-		return nil, &RPCError{rpcParams, "send one data part"}
+		return nil, &RPCError{Code: RPCParams, Message: "send one data part"}
 	case text == nil:
-		return nil, &RPCError{rpcParams, "the message has no text or data part"}
+		return nil, &RPCError{Code: RPCParams, Message: "the message has no text or data part"}
 	}
 	var str, fields []string
 	required := 0
@@ -241,7 +250,7 @@ func MessageArgs(rt *interp.Runtime, a *ast.Action, parts []a2a.Part) (*value.Ob
 		optional := rt.Prog.IsOptional(in)
 		return in.Name == str[0] && in.Default == nil && !optional
 	}) {
-		return nil, &RPCError{rpcParams, "text cannot be mapped to " + a.Name + "; send a data part with " + strings.Join(fields, ", ")}
+		return nil, &RPCError{Code: RPCParams, Message: "text cannot be mapped to " + a.Name + "; send a data part with " + strings.Join(fields, ", ")}
 	}
 	o := value.NewObject()
 	o.Set(str[0], strings.Join(text, "\n"))

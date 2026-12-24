@@ -20,6 +20,7 @@ import (
 type RPCError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	Status  int    `json:"-"` // the HTTP status of the answer; 0 is 200
 }
 
 // Backend runs and keeps the tasks of one action, for one caller.
@@ -90,7 +91,7 @@ func newMemBackend(c *calls) *memBackend {
 
 func (m *memBackend) Send(r *http.Request, msg a2a.Message, _ bool) (a2a.Task, *RPCError) {
 	if msg.TaskID != "" {
-		return a2a.Task{}, &RPCError{rpcUnsupported, "a task here is finished when it is returned; send a new message without taskId"}
+		return a2a.Task{}, &RPCError{Code: RPCUnsupported, Message: "a task here is finished when it is returned; send a new message without taskId"}
 	}
 	args, bad := MessageArgs(m.c.rt, m.action, msg.Parts)
 	if bad != nil {
@@ -101,7 +102,7 @@ func (m *memBackend) Send(r *http.Request, msg a2a.Message, _ bool) (a2a.Task, *
 	task = Finish(m.c.rt, task, v, e)
 	b, err := json.Marshal(task)
 	if err != nil {
-		return a2a.Task{}, &RPCError{-32603, "cannot encode the task"}
+		return a2a.Task{}, &RPCError{Code: RPCInternal, Message: "cannot encode the task"}
 	}
 	m.kept.put(task.ID, b)
 	return task, nil
@@ -114,7 +115,7 @@ func (m *memBackend) Get(id string) (a2a.Task, bool) {
 }
 
 func (m *memBackend) Cancel(string) (a2a.Task, *RPCError) {
-	return a2a.Task{}, &RPCError{rpcUnsupported, "a task here is finished when it is returned, so there is nothing to cancel"}
+	return a2a.Task{}, &RPCError{Code: RPCUnsupported, Message: "a task here is finished when it is returned, so there is nothing to cancel"}
 }
 
 const (
