@@ -1,0 +1,41 @@
+server "calendar" {
+  description = "Keeps our events and says whether a day is free"
+  a2a {
+    actions = [ask_calendar, add_event]
+    version = "1.0.0"
+  }
+}
+
+type Event = {day: str, title: str}
+
+// The day is text as YYYY-MM-DD, so that a friend can send it as plain text.
+action "ask_calendar" {
+  description = "Says whether a day has events booked."
+  input { text: str "The day to check, as YYYY-MM-DD" }
+  output = str
+  do {
+    KV("events", []).as(events)
+      .then(events.filter(_.day == input.text).len()).as(booked)
+      .when(booked == 0, "{caller}: free on {input.text}.", else: "{caller}: busy on {input.text}, {booked} event(s).")
+  }
+}
+
+action "add_event" {
+  description = "Books an event on a day."
+  input { event: Event "The event to book" }
+  output { count: int "Events on the calendar now" }
+  do {
+    KV("events", []).append(input.event).SAVE("events").then({count: _.len()})
+  }
+}
+
+test "a day with no events is free" {
+  mock caller = "dana"
+  expect ask_calendar(text: "2026-12-29") == "dana: free on 2026-12-29."
+}
+
+test "a booked day is busy" {
+  expect add_event(event: {day: "2026-12-29", title: "Dentist"}) == {count: 1}
+  expect ask_calendar(text: "2026-12-29") == "local: busy on 2026-12-29, 1 event(s)."
+  expect ask_calendar(text: "2026-12-30") == "local: free on 2026-12-30."
+}
