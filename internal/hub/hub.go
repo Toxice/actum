@@ -1,8 +1,34 @@
 package hub
 
+// Run puts the parts together: the files, the two listeners, and the stop (design 5.1).
+
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/toxice/actum/internal/check"
+	"github.com/toxice/actum/internal/disk"
+	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/actum/internal/interp"
+	"github.com/toxice/actum/internal/peers"
+	"github.com/toxice/actum/internal/program"
 )
 
 // Hub is what the routes share.
@@ -22,4 +48,394 @@ type Hub struct {
 	asking   map[string]bool
 	wakeOnce sync.Once
 	wakeUp   chan struct{}
+
+	// the control page's side
+	logins *Logins
+	port   int
+	key    string // the control key, in control.json while we run
+	seenMu sync.Mutex
+	seen   time.Time // when a signed-in page last asked for the state
+}
+
+const (
+	defaultPort = 7717
+	headerWait  = 10 * time.Second
+	idleWait    = 2 * time.Minute
+	headerBytes = 16 << 10
+	firstWait   = 3 * time.Second // for a first hub that is still starting
+)
+
+// The whole stop takes stopLimit at most, whatever hangs; of it the agents get agentsStop, as a drain takes 5
+// seconds and 1 more when it cancels. Vars so that a test can shorten them.
+var agentsStop, stopLimit = 6 * time.Second, 7500 * time.Millisecond
+
+// bodyWait is how long a request may take to arrive; a var so that a test can shorten it.
+var bodyWait = 30 * time.Second
+
+// Options of Run. Port is the control page's, and the door has the next one; 0 is 7717.
+type Options struct {
+	Files []string
+	Port  int
+	Open  bool
+	Out   io.Writer
+}
+
+// Run serves the hub until ctx ends. With a hub already running for this folder, it gives that one's page.
+func Run(ctx context.Context, o Options) *errs.Error {
+	if o.Out == nil {
+		o.Out = io.Discard
+	}
+	if o.Port == 0 {
+		o.Port = defaultPort
+	}
+	if o.Port < 1 || o.Port > 65534 {
+		return errs.New("validation_error", "the port cannot be "+strconv.Itoa(o.Port), "choose --port from 1 to 65534: the next one is used too")
+	}
+	given, e := actFiles(o.Files)
+	if e != nil {
+		return e
+	}
+	dir, err := peers.Dir()
+	if err == nil {
+		err = os.MkdirAll(dir, 0o700)
+	}
+	var lock *os.File
+	if err == nil {
+		lock, err = os.OpenFile(filepath.Join(dir, "hub.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	}
+	if err != nil {
+		return errs.New("internal_error", "the hub folder cannot be used: "+err.Error(), "check that it can be written, or set ACTUM_HUB_DIR")
+	}
+	defer lock.Close()
+	free, err := disk.TryLock(lock)
+	if err != nil {
+		return errs.New("internal_error", "the hub folder cannot be locked: "+err.Error(), "set ACTUM_HUB_DIR to a folder on this computer's own disk")
+	}
+	if !free {
+		return second(dir, o)
+	}
+	defer disk.Unlock(lock)
+	control := filepath.Join(dir, "control.json")
+	if err := os.Remove(control); err != nil && !errors.Is(err, fs.ErrNotExist) { // of a hub that crashed
+		return errs.New("internal_error", control+" cannot be removed: "+err.Error(), "delete it, then start again")
+	}
+	ctl, doorLn, e := listen(o.Port)
+	if e != nil {
+		return e
+	}
+	defer ctl.Close()
+	defer doorLn.Close()
+
+	h := &Hub{dir: dir, port: o.Port, key: token(), now: time.Now, address: "http://127.0.0.1:" + strconv.Itoa(o.Port+1)}
+	h.watched = h.pageOpen
+	if e := h.open(given); e != nil {
+		return e
+	}
+	served := false
+	defer func() {
+		if !served { // after stop, an agent that hangs must not be waited for again
+			h.agents.Close()
+		}
+	}()
+
+	data, err := json.Marshal(controlFile{o.Port, h.key})
+	if err == nil {
+		err = disk.Replace(control, data, 0o600)
+	}
+	if err != nil {
+		return errs.New("internal_error", control+" cannot be saved: "+err.Error(), "check that the hub folder can be written")
+	}
+	defer os.Remove(control)
+
+	page, door := server(h.control()), server(h.door())
+	failed := make(chan error, 2)
+	go func() { failed <- page.Serve(ctl) }()
+	go func() { failed <- door.Serve(doorLn) }()
+	following, stopFollowing := context.WithCancel(ctx)
+	followed := make(chan struct{})
+	go func() { defer close(followed); h.follow(following) }()
+
+	served = true
+	h.report(o)
+	var broke error
+	select {
+	case <-ctx.Done():
+	case broke = <-failed:
+	}
+	stopFollowing()
+	h.stop(page, door, doorLn, followed)
+	if broke != nil {
+		return errs.New("internal_error", "the hub stopped serving: "+broke.Error(), "start it again: actum hub")
+	}
+	return nil
+}
+
+// open reads the hub folder and loads the agents.
+func (h *Hub) open(given []string) *errs.Error {
+	var err error
+	if h.book, err = OpenBook(h.dir, h.now); err != nil {
+		return asError(err)
+	}
+	if h.tasks, err = OpenTasks(h.dir, h.now); err != nil {
+		return asError(err)
+	}
+	if h.activity, err = OpenActivity(h.dir); err != nil {
+		return asError(err)
+	}
+	if h.logins, err = OpenLogins(h.dir, h.now); err != nil {
+		return asError(err)
+	}
+	files := given
+	if len(files) == 0 {
+		files = h.book.Files()
+	}
+	if len(files) == 0 {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return asError(err)
+		}
+		var e *errs.Error
+		if files, e = actFiles([]string{cwd}); e != nil {
+			return e
+		}
+		if len(files) == 0 {
+			return errs.New("not_found", "no .act file with a server block in "+cwd, "name your agents' files or their folder, for example: actum hub planner.act")
+		}
+	}
+	if e := h.book.SetFiles(files); e != nil {
+		return e
+	}
+	h.agents = NewAgents(files, openFile)
+	h.agents.forget, h.agents.drain = h.book.Forget, h.tasks.Drain
+	h.agents.forgetRemoved()
+	conns, _, _ := h.book.Snapshot()
+	h.tasks.Forget(func(conn string) bool {
+		return !slices.ContainsFunc(conns, func(c Connection) bool { return c.Name == conn })
+	})
+	return nil
+}
+
+var serverBlock = regexp.MustCompile(`(?m)^\x{feff}?\s*server\s+"`)
+
+// actFiles is the given paths, absolute, with each folder replaced by its .act files that have a server block.
+// The text is searched rather than parsed, so that a file with errors is listed as broken and not left out.
+func actFiles(paths []string) ([]string, *errs.Error) {
+	missing := func(err error) *errs.Error {
+		return errs.New("not_found", "cannot read "+err.Error(), "give .act files or folders that exist")
+	}
+	var out []string
+	for _, p := range paths {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return nil, missing(err)
+		}
+		info, err := os.Stat(abs)
+		if err != nil {
+			return nil, missing(err)
+		}
+		if !info.IsDir() {
+			out = append(out, abs)
+			continue
+		}
+		entries, err := os.ReadDir(abs)
+		if err != nil {
+			return nil, missing(err)
+		}
+		for _, f := range entries {
+			if f.IsDir() || !strings.EqualFold(filepath.Ext(f.Name()), ".act") {
+				continue
+			}
+			file := filepath.Join(abs, f.Name())
+			if src, err := os.ReadFile(file); err != nil || serverBlock.Match(src) { // unreadable: listed as broken
+				out = append(out, file)
+			}
+		}
+	}
+	return out, nil
+}
+
+// openFile loads one file as `actum serve` does: checked, with its own .env, host and data folder.
+func openFile(file string) (*interp.Runtime, string, []*errs.Error) {
+	p, list := program.Load(file)
+	if len(list) == 0 {
+		list = check.Check(p)
+	}
+	if slices.ContainsFunc(list, func(e *errs.Error) bool { return !e.Warning }) {
+		return nil, "", list
+	}
+	h, data, err := host.ForDir(p.Dir)
+	if err != nil {
+		return nil, "", []*errs.Error{asError(err)}
+	}
+	return interp.New(p, h), data, nil
+}
+
+// listen takes both ports, on this computer only.
+func listen(port int) (control, door net.Listener, e *errs.Error) {
+	one := func(p int) (net.Listener, *errs.Error) {
+		l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(p))
+		if err == nil {
+			return l, nil
+		}
+		message := "port " + strconv.Itoa(p) + " cannot be used: " + err.Error()
+		if p == port && isHub(p) {
+			message = "port " + strconv.Itoa(p) + " is used by another hub; its page is http://127.0.0.1:" + strconv.Itoa(p)
+		}
+		return nil, errs.New("port_in_use", message, "stop the program that uses it, or pick another pair with --port N (the hub uses N and N+1)")
+	}
+	if control, e = one(port); e != nil {
+		return nil, nil, e
+	}
+	if door, e = one(port + 1); e != nil {
+		control.Close()
+		return nil, nil, e
+	}
+	return control, door, nil
+}
+
+// noRedirect is a client for this computer: no proxy, and a key is never carried on to another address.
+func noRedirect(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// isHub says whether the program on the port answers as a hub's page does.
+func isHub(port int) bool {
+	resp, err := noRedirect(time.Second).Get("http://127.0.0.1:" + strconv.Itoa(port) + "/")
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.Header.Get("Actum-Hub") != ""
+}
+
+// second is what `actum hub` does when a hub runs already: it asks that one for a login link.
+func second(dir string, o Options) *errs.Error {
+	var link string
+	var e *errs.Error
+	for end := time.Now().Add(firstWait); ; time.Sleep(50 * time.Millisecond) {
+		var c *Client
+		if c, e = Dial(dir); e == nil {
+			link, e = c.Login()
+		}
+		if e == nil {
+			break
+		}
+		if time.Now().After(end) {
+			return errs.New("already_running", "a hub runs for "+dir+" but does not answer: "+e.Message, "stop it, then start again")
+		}
+	}
+	io.WriteString(o.Out, "The hub runs already.\nHub: "+link+"\n")
+	if len(o.Files) > 0 {
+		io.WriteString(o.Out, "The files you named were not added. To add them, stop the running hub and start it with them.\n")
+	}
+	openPage(o, link)
+	return nil
+}
+
+// openBrowser is a variable so that no test opens one.
+var openBrowser = func(link string) error {
+	name, args := "xdg-open", []string{link}
+	switch runtime.GOOS {
+	case "windows":
+		name, args = "rundll32", []string{"url.dll,FileProtocolHandler", link}
+	case "darwin":
+		name = "open"
+	}
+	c := exec.Command(name, args...)
+	if err := c.Start(); err != nil {
+		return err
+	}
+	go c.Wait()
+	return nil
+}
+
+func openPage(o Options, link string) {
+	if o.Open {
+		if err := openBrowser(link); err != nil {
+			io.WriteString(o.Out, "No browser could be opened; open the link yourself.\n")
+		}
+	}
+}
+
+// report prints the start of a hub as design 3 shows it, and opens the page.
+func (h *Hub) report(o Options) {
+	link := h.loginLink()
+	var names []string
+	var broken strings.Builder
+	for _, a := range h.agents.List() {
+		if a.Status != "broken" {
+			names = append(names, a.Name)
+			continue
+		}
+		broken.WriteString("Broken: " + a.Name)
+		if len(a.Problems) > 0 {
+			p := a.Problems[0]
+			broken.WriteString(": " + p.Error() + " (fix: " + p.Fix + ")")
+		}
+		broken.WriteString("\n")
+	}
+	if len(names) == 0 {
+		names = []string{"none"}
+	}
+	opens := ""
+	if o.Open {
+		opens = "   (opens in your browser)"
+	}
+	io.WriteString(o.Out, "Hub: "+link+opens+"\nAgents: "+strings.Join(names, ", ")+"\n"+broken.String()+"Outside: closed.\n")
+	openPage(o, link)
+}
+
+// server is an http.Server with the limits both listeners need. ReadTimeout ends a slow body; net/http lifts
+// it once the body is read, so an action that takes longer is not cut (TestServerLimits).
+func server(handler http.Handler) *http.Server {
+	return &http.Server{Handler: handler, DisableGeneralOptionsHandler: true, ReadHeaderTimeout: headerWait, ReadTimeout: bodyWait,
+		IdleTimeout: idleWait, MaxHeaderBytes: headerBytes, ErrorLog: log.New(quiet{os.Stderr}, "", log.LstdFlags)}
+}
+
+// quiet is the servers' error log without the text of a panic, which could hold anything, a key too.
+type quiet struct{ w io.Writer }
+
+func (q quiet) Write(p []byte) (int, error) {
+	line := string(p)
+	if at := strings.Index(line, "panic serving"); at >= 0 {
+		_, stack, _ := strings.Cut(line, "\ngoroutine ")
+		line = "a request failed inside the hub (panic)\ngoroutine " + stack
+	}
+	_, err := io.WriteString(q.w, line)
+	return len(p), err
+}
+
+// stop ends the door, then every agent at once, the tasks and the control page, within stopLimit.
+func (h *Hub) stop(page, door *http.Server, doorLn net.Listener, followed <-chan struct{}) {
+	limit, cancel := context.WithTimeout(context.Background(), stopLimit)
+	defer cancel()
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		doorLn.Close() // no new caller from here on
+		answered := make(chan struct{})
+		go func() { defer close(answered); _ = door.Shutdown(limit) }()
+		stopped := make(chan struct{})
+		go func() { defer close(stopped); h.agents.Close() }()
+		select {
+		case <-stopped:
+		case <-time.After(agentsStop):
+		}
+		h.tasks.Close(0)
+		<-followed
+		short, cancel := context.WithTimeout(limit, 500*time.Millisecond)
+		defer cancel()
+		select {
+		case <-answered: // the callers that waited have their tasks
+		case <-short.Done():
+		}
+		_ = page.Shutdown(short)
+	}()
+	select {
+	case <-gone:
+	case <-limit.Done():
+		log.Print("the hub did not stop in time; it ends now")
+	}
+	door.Close()
+	page.Close()
 }
