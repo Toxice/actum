@@ -45,7 +45,6 @@ func TestURLValuesStayOnePiece(t *testing.T) {
 		{lit("a#b%c d") + `.as(v).then(GET("/i/{v}"))`, "/base/i/a%23b%25c%20d"},
 		{lit("שלום") + `.as(v).then(GET("/i/{v}"))`, "/base/i/%D7%A9%D7%9C%D7%95%D7%9D"},
 		{lit("%2e%2e") + `.as(v).then(GET("/i/{v}"))`, "/base/i/%252e%252e"},
-		{lit("") + `.as(v).then(GET("/i/{v}"))`, "/base/i/"},
 		{lit("...") + `.as(v).then(GET("/i/{v}"))`, "/base/i/..."},
 		{`then(7).as(v).then(GET("/i/{v}"))`, "/base/i/7"},
 		{lit("/evil.com") + `.as(v).then(GET("/{v}"))`, "/base/%2Fevil.com"},
@@ -95,7 +94,7 @@ func TestURLDotSegmentIsRefused(t *testing.T) {
 		`"..".as(v).then(GET("` + srv.URL + `/i/{v}"))`,
 	} {
 		err := callErr(t, realRT(t, api+web(srv, "", chain), nil))
-		if err.Code != "validation_error" || !strings.Contains(err.Fix, "+") {
+		if err.Code != "validation_error" || err.Fix != "pass a name or an id without . or .." {
 			t.Errorf("%s: %+v", chain, err)
 		}
 	}
@@ -155,24 +154,65 @@ func TestURLFolderStepInAValueIsRefused(t *testing.T) {
 	}
 }
 
-// The refusal's fix, followed to the letter, runs.
-func TestURLDotFixRuns(t *testing.T) {
+// An empty value that leaves a path segment empty would call another address, such as the whole list.
+func TestURLEmptySegmentIsRefused(t *testing.T) {
 	srv, sent := uriServer(t)
 	api := fmt.Sprintf("api \"a\" { base = \"%s/base\" }\n", srv.URL)
-	for _, c := range []struct{ step, fix, allow, want string }{
-		{`GET("/i/{v}")`, `GET(a, "/files/" + input.path)`, "", "/base/files/d/e"},
-		{`GET(a, "/i/{v}")`, `GET(a, "/files/" + input.path)`, "", "/base/files/d/e"},
-		{`GET("` + srv.URL + `/i/{v}")`, `GET("` + srv.URL + `/files/" + input.path)`, `allow { net = ["127.0.0.1"] }`, "/files/d/e"},
-		{`POST("` + srv.URL + `/i/{v}", {})`, `POST("` + srv.URL + `/files/" + input.path, ...)`, `allow { net = ["127.0.0.1"] }`, "/files/d/e"},
+	for _, chain := range []string{
+		`"".as(v).then(DELETE("/items/{v}"))`,
+		`"".as(v).then(GET("/items/{v}/notes"))`,
+		`"".as(v).then(GET("/items/{v}?x=1"))`,
+		`"".as(v).then(GET("/items/{v}#f"))`,
+		`"".as(v).then(GET("/items/{v}{v}"))`,
+		`"".as(v).then(GET(a, "/items/{v}"))`,
+		`"".as(v).then(GET(a, "/items/" + "{v}"))`,
+		`"".as(v).then(GET("/{v}"))`,
+		`"".as(v).then(GET("` + srv.URL + `/items/{v}"))`,
+		`"".as(v).then(DELETE("/items/{v};x=1"))`,
+		`"".as(v).then(HEAD("/items/{v}"))`,
+		`"".as(v).then(OPTIONS("/items/{v}"))`,
+		`"".as(v).then(POST("/items/{v}", {}))`,
+		`"".as(v).then(PUT("/items/{v}", {}))`,
+		`"".as(v).then(PATCH("/items/{v}", {}))`,
 	} {
-		err := callErr(t, realRT(t, api+web(srv, "", `"..".as(v).then(`+c.step+`)`), nil))
-		if !strings.Contains(err.Fix, c.fix) || !strings.Contains(err.Fix, c.allow) {
-			t.Errorf("%s: fix %q lacks %q %q", c.step, err.Fix, c.fix, c.allow)
+		err := callErr(t, realRT(t, api+web(srv, `allow { net = ["127.0.0.1"] }`, chain), nil))
+		if err.Code != "validation_error" || !strings.Contains(err.Message, "is empty") || !strings.Contains(err.Message, "/") ||
+			strings.Contains(err.Message, "?x=1") || err.Fix != "pass a value that is not empty" {
+			t.Errorf("%s: %+v", chain, err)
 		}
-		src := api + "action \"t\" { description = \"d\", input { path: str \"p\" }, output = any, " + c.allow + "\n do { " + strings.Replace(c.fix, "...", "{}", 1) + " } }\n"
-		call(t, realRT(t, src, nil), "t", `{"path": "d/e"}`)
+	}
+	if got := sent(); len(got) != 0 {
+		t.Errorf("sent %q", got)
+	}
+}
+
+// A password written in the url stays out of the message.
+func TestURLEmptySegmentMessageHidesUserinfo(t *testing.T) {
+	err := callErr(t, realRT(t, web(jsonServer(t), "", `"".as(v).then(GET("http://user:PASS@127.0.0.1:1/items/{v}"))`), nil))
+	if err.Code != "validation_error" || !strings.Contains(err.Message, `"/items/"`) || strings.Contains(err.Message, "PASS") || strings.Contains(err.Message, "user") {
+		t.Errorf("%+v", err)
+	}
+}
+
+// Only a segment that a value left empty is refused.
+func TestURLEmptyValueElsewhereIsSent(t *testing.T) {
+	srv, sent := uriServer(t)
+	api := fmt.Sprintf("api \"a\" { base = \"%s/base\" }\n", srv.URL)
+	for _, c := range []struct{ chain, want string }{
+		{`"".as(v).then(GET("/items{v}"))`, "/base/items"},
+		{`"".as(v).then(GET("/items/x{v}"))`, "/base/items/x"},
+		{`"".as(v).then(GET("/items?q={v}"))`, "/base/items?q="},
+		{`"".as(v).then(GET("/items/?q={v}"))`, "/base/items/?q="},
+		{`"".as(v).then(GET("/items#{v}"))`, "/base/items"},
+		{`"1".as(v).then(GET("/items//{v}/"))`, "/base/items//1/"},
+		{`"1".as(v).then(GET("/items/;{v}"))`, "/base/items/;1"},
+		{`"".as(v).then(GET("/items/;x={v}"))`, "/base/items/;x="},
+		{`"".as(v).then(GET(a, "/files/" + v))`, "/base/files/"},
+		{lit(srv.URL+"/r") + `.as(b).then("".as(v).then(GET("{v}{b}")))`, "/r"},
+	} {
+		call(t, realRT(t, api+web(srv, `allow { net = ["127.0.0.1"] }`, c.chain), nil), "t", "")
 		if got := sent(); len(got) != 1 || got[0] != c.want {
-			t.Errorf("%s: sent %q, want %q", c.fix, got, c.want)
+			t.Errorf("%s: sent %q, want %q", c.chain, got, c.want)
 		}
 	}
 }

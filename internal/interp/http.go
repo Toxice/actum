@@ -236,8 +236,9 @@ func climbs(v string) bool {
 	return strings.ContainsAny(v, `/\;`) && slices.ContainsFunc(strings.FieldsFunc(v, func(r rune) bool { return r == '/' || r == '\\' }), isDot)
 }
 
-// dotSegment finds a filled-in value, or a path segment holding one, that a server would read as a folder step.
-func dotSegment(target string, filled []span) (string, bool) {
+// badSegment finds a filled-in value, or a path segment holding one, that would send the call to another address:
+// one a server reads as a folder step (seg is the text), or a segment name a value left empty (seg is "").
+func badSegment(target string, filled []span) (string, bool) {
 	for _, s := range filled {
 		if s.climbs {
 			return target[s.from:s.to], true
@@ -250,30 +251,16 @@ func dotSegment(target string, filled []span) (string, bool) {
 	for _, seg := range strings.Split(target, "/") {
 		to := from + len(seg)
 		read := strings.ReplaceAll(strings.ToLower(seg), "%2e", ".")
+		// emptied: no name before any ";", and an empty value stood where the name starts
+		if (seg == "" || seg[0] == ';') && slices.Contains(filled, span{from: from, to: from}) {
+			return "", true
+		}
 		if isDot(read) && slices.ContainsFunc(filled, func(s span) bool { return s.from >= from && s.to <= to }) {
 			return seg, true
 		}
 		from = to + 1
 	}
 	return "", false
-}
-
-// folderFix shows the way to pass a path on purpose, in a form that runs: through the step's api block, else to
-// the same host with the allow line that a joined url needs.
-func (f *frame) folderFix(verb string, body bool, api *ast.API, target string) string {
-	const say = "pass a name or an id without . or ..; to pass a path on purpose, join it with +, as in "
-	rest := ")"
-	if body {
-		rest = ", ...)"
-	}
-	if api != nil {
-		return say + verb + "(" + api.Name + `, "/files/" + input.path` + rest
-	}
-	origin, host := "https://api.example.com", "api.example.com"
-	if u, err := url.Parse(target); err == nil && u.Host != "" {
-		origin, host = u.Scheme+"://"+u.Host, u.Hostname()
-	}
-	return f.allowFix(say + verb + "(" + strconv.Quote(f.short(origin, 200)+"/files/") + " + input.path" + rest + ` with allow { net = [` + strconv.Quote(host) + `] } on the action`)
 }
 
 // keepEscapes percent-encodes what url would not keep as written in a path, such as a space. Else url writes the
@@ -332,8 +319,18 @@ func (f *frame) build(s *ast.Step) (*request, *errs.Error) {
 	if !ok {
 		return nil, errs.New("type_error", s.Name+" needs the url as a str, got "+typeOf(first), "pass a str")
 	}
-	if seg, dot := dotSegment(target, filled); dot {
-		return nil, errs.New("validation_error", "a value put into the url would be read as a folder step: "+strconv.Quote(f.short(seg, 80)), f.folderFix(s.Name, len(args) > 1, api, target))
+	if seg, bad := badSegment(target, filled); bad {
+		if seg == "" {
+			path := target // only the path is quoted: a full url may hold a password, a query a token
+			if i := strings.IndexAny(path, "?#"); i >= 0 {
+				path = path[:i]
+			}
+			if _, rest, full := strings.Cut(path, "://"); full {
+				path = rest[max(strings.IndexByte(rest, '/'), 0):]
+			}
+			return nil, errs.New("validation_error", "a value put into the url is empty, so the call would go to another address: "+strconv.Quote(f.short(path, 80)), "pass a value that is not empty")
+		}
+		return nil, errs.New("validation_error", "a value put into the url would be read as a folder step: "+strconv.Quote(f.short(seg, 80)), "pass a name or an id without . or ..")
 	}
 	if api != nil {
 		// the path may not move the call to another host
