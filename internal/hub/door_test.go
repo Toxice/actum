@@ -25,8 +25,9 @@ const doorProg = `server "cook" {
   description = "Cooks secretly"
   a2a { actions = [echo, hi, slow], version = "1.0.0" }
 }
+secret KEY
 action "echo" {
-  description = "Gives back what it got."
+  description = "Gives back what it got. s3cr3t-key"
   input { q: str = "x" "Q" }
   output = str
   do { input.q }
@@ -215,7 +216,8 @@ func answerOf(t *testing.T, br *bufio.Reader) reply {
 	t.Helper()
 	r, err := http.ReadResponse(br, nil)
 	if err != nil {
-		t.Fatal(err)
+		t.Error(err)
+		return reply{}
 	}
 	b, _ := io.ReadAll(r.Body)
 	return reply{r.StatusCode, r.Header, string(b)}
@@ -284,8 +286,14 @@ func TestDoorOffers(t *testing.T) {
 	d := newDoorRig(t)
 	key, nothing := d.connected("dana", 0, "echo"), d.connected("yoav", 0)
 	r := d.do("GET", "/offers", key, "")
-	if r.status != 200 || !strings.HasPrefix(r.body, `{"actions":[{"agent":"cook","action":"echo","description":"Gives back what it got.","input":{`) || strings.Contains(r.body, "Says hi") {
+	if r.status != 200 || !strings.HasPrefix(r.body, `{"actions":[{"agent":"cook","action":"echo","description":"Gives back what it got. ***","input":{`) || strings.Contains(r.body, "Says hi") {
 		t.Error(r)
+	}
+	full := d.do("GET", "/agents/cook/echo/.well-known/agent-card.json", key, "")
+	for _, body := range []string{r.body, full.body} {
+		if strings.Contains(body, "s3cr3t-key") || !strings.Contains(body, "got. ***") {
+			t.Error(body)
+		}
 	}
 	if r := d.do("GET", "/offers", nothing, ""); r.body != `{"actions":[]}`+"\n" {
 		t.Error(r)
@@ -341,17 +349,17 @@ func TestDoorBodySize(t *testing.T) {
 }
 
 // held starts a request whose body is not sent yet. It has its place once the server asks for the body.
-func (d *doorRig) held(key string) (finish func() reply) {
+func (d *doorRig) held(path, key, body string) (finish func() reply) {
 	d.t.Helper()
 	c, br := d.dial()
-	io.WriteString(c, "POST /agents/cook/echo HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer "+key+"\r\nContent-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: "+strconv.Itoa(len(sendBody))+"\r\n\r\n")
+	io.WriteString(c, "POST "+path+" HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer "+key+"\r\nContent-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: "+strconv.Itoa(len(body))+"\r\n\r\n")
 	for _, want := range []string{"HTTP/1.1 100 Continue\r\n", "\r\n"} {
 		if line, err := br.ReadString('\n'); err != nil || line != want {
 			d.t.Fatal(line, err)
 		}
 	}
 	return func() reply {
-		io.WriteString(c, sendBody)
+		io.WriteString(c, body)
 		return answerOf(d.t, br)
 	}
 }
@@ -365,7 +373,7 @@ func TestDoorRequestsInProgress(t *testing.T) {
 	}
 	var all []func() reply
 	for range 16 {
-		all = append(all, d.held(keys[0]))
+		all = append(all, d.held("/agents/cook/echo", keys[0], sendBody))
 	}
 	if r := d.do("GET", "/offers", keys[0], ""); r.status != 429 || r.header.Get("Retry-After") == "" || !strings.HasPrefix(r.body, `{"error":`) {
 		t.Error(r)
@@ -375,7 +383,7 @@ func TestDoorRequestsInProgress(t *testing.T) {
 	}
 	for _, k := range keys[1:4] {
 		for range 16 {
-			all = append(all, d.held(k))
+			all = append(all, d.held("/agents/cook/echo", k, sendBody))
 		}
 	}
 	if r := d.do("GET", "/offers", keys[4], ""); r.status != 429 {
@@ -399,7 +407,7 @@ func TestDoorLooksAgain(t *testing.T) {
 		"gone":   func(c string) { d.hub.book.Remove(c) },
 		"reload": func(string) { d.hub.agents.Reload("cook") },
 	} {
-		finish := d.held(d.connected(name, 0, "echo"))
+		finish := d.held("/agents/cook/echo", d.connected(name, 0, "echo"), sendBody)
 		take(name)
 		if r := finish(); r.status != 401 || d.hub.tasks.Running("") != 0 {
 			t.Error(name, r)
@@ -453,13 +461,49 @@ func TestDoorConnect(t *testing.T) {
 		}
 	}
 	d.clock.add(500 * time.Millisecond)
-	for _, b := range []string{body(code, "k3"), body(good, "k2"), ""} {
+	for _, b := range []string{body(code, "k3"), body(good, "k2") + strings.Repeat(" ", 16<<10), `{"invite":"` + good + `"}`, ""} {
 		if r := d.do("POST", "/connect", "", b); r.status != 429 || r.header.Get("Retry-After") != "60" {
 			t.Fatal(r)
 		}
 	}
-	d.clock.add(time.Minute)
+	// a stranger's failures must not keep a friend out
 	if r := d.do("POST", "/connect", "", body(good, "k2")); r.status != 202 {
+		t.Fatal(r)
+	}
+	d.clock.add(time.Minute)
+	if r := d.do("POST", "/connect", "", body(code, "k3")); r.status != 403 {
+		t.Error(r)
+	}
+}
+
+// Requests that are all on their way in at once are counted one by one.
+func TestDoorConnectAtOnce(t *testing.T) {
+	t.Parallel()
+	d := newDoorRig(t)
+	var all []func() reply
+	for range 40 {
+		all = append(all, d.held("/connect", "", `{"invite":"no","key_hash":"`+fingerprint("k")+`"}`))
+	}
+	got := make(chan int, len(all))
+	for _, finish := range all {
+		go func() { got <- finish().status }()
+	}
+	count := map[int]int{}
+	for range all {
+		count[<-got]++
+	}
+	if count[403] != 30 || count[429] != 10 {
+		t.Error(count)
+	}
+}
+
+func TestDoorConnectCannotSave(t *testing.T) {
+	t.Parallel()
+	d := newDoorRig(t)
+	code := invited(t, d.hub.book, "dana")
+	d.hub.book.path = filepath.Join(d.dir, "no", "such", "hub.json")
+	r := d.do("POST", "/connect", "", `{"invite":"`+code+`","key_hash":"`+fingerprint("k")+`"}`)
+	if r.status != 500 || r.body != `{"error":{"code":"internal_error","message":"the request cannot be filed","fix":"tell the owner of this hub"}}`+"\n" {
 		t.Error(r)
 	}
 }
@@ -485,5 +529,118 @@ func TestDoorAsk(t *testing.T) {
 	}
 	if _, err := ask(host.AskRequest{Peer: "me/cook/hi", Text: "hello"}); err == nil || !strings.HasPrefix(err.Error(), "peer_refused") {
 		t.Error(err)
+	}
+}
+
+// A friend's key is their own choice: a short one must not choose what the log hides.
+func TestDoorShortKeyIsNotHidden(t *testing.T) {
+	t.Parallel()
+	d := newDoorRig(t)
+	id, _, e := d.hub.book.Ask(invited(t, d.hub.book, "dana"), "", "", fingerprint("e"), "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e := d.hub.book.Confirm(id, []string{"cook/echo"}, 0); e != nil {
+		t.Fatal(e)
+	}
+	d.do("POST", "/agents/cook/echo", "e", sendBody)
+	wait(t, func() bool { return len(d.hub.activity.Last(1)) == 1 })
+	if got := d.hub.activity.Last(1)[0].Text; got != "hello" {
+		t.Error(got)
+	}
+}
+
+// A call that is refused because others are running has run nothing, so it costs nothing.
+func TestDoorBusy(t *testing.T) {
+	t.Parallel()
+	d := newDoorRig(t)
+	key := d.connected("dana", 5, "slow", "echo")
+	async := strings.Replace(sendBody, `"params":{`, `"params":{"configuration":{"returnImmediately":true},`, 1)
+	for range 4 {
+		if r := d.do("POST", "/agents/cook/slow", key, async); r.status != 200 {
+			t.Fatal(r)
+		}
+	}
+	for range 6 {
+		if r := d.do("POST", "/agents/cook/echo", key, sendBody); r.status != 429 || r.header.Get("Retry-After") != "2" || !strings.Contains(r.body, "running") {
+			t.Fatal(r)
+		}
+	}
+	close(d.g.h.release)
+	wait(t, func() bool { return d.hub.tasks.Running("") == 0 })
+	if r := d.do("POST", "/agents/cook/echo", key, sendBody); r.status != 200 {
+		t.Error(r)
+	}
+}
+
+// The tests that use this are not parallel.
+func shortWrite(t *testing.T, d time.Duration) {
+	old := writeWait
+	writeWait = d
+	t.Cleanup(func() { writeWait = old }) // after the server of the test has closed
+}
+
+func TestDoorUnreadAnswerGivesThePlaceBack(t *testing.T) {
+	shortWrite(t, time.Second)
+	d := newDoorRig(t)
+	d.s.Close()
+	d.s = httptest.NewUnstartedServer(d.hub.door())
+	d.s.Config.ConnState = func(c net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			c.(*net.TCPConn).SetWriteBuffer(4 << 10) // else the system takes megabytes by itself
+		}
+	}
+	d.s.Start()
+	t.Cleanup(d.s.Close)
+	key := d.connected("dana", 100, "echo")
+	r := d.do("POST", "/agents/cook/echo", key, strings.Replace(sendBody, "hello", strings.Repeat("a", 1000<<10), 1))
+	var out struct{ Result struct{ Task a2a.Task } }
+	if r.status != 200 || json.Unmarshal([]byte(r.body), &out) != nil {
+		t.Fatal(r.status)
+	}
+	get := `{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"` + out.Result.Task.ID + `"}}`
+	for range heldPerConn {
+		c, _ := d.dial()
+		c.(*net.TCPConn).SetReadBuffer(4 << 10)
+		io.WriteString(c, "POST /agents/cook/echo HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer "+key+"\r\nContent-Type: application/json\r\nContent-Length: "+strconv.Itoa(len(get))+"\r\n\r\n"+get)
+	}
+	wait(t, func() bool { return d.do("GET", "/offers", key, "").status == 429 })
+	wait(t, func() bool { return d.do("GET", "/offers", key, "").status == 200 })
+}
+
+func TestDoorWriteWaitIsPerAnswer(t *testing.T) {
+	shortWrite(t, 200*time.Millisecond)
+	d := newDoorRig(t)
+	key := d.connected("dana", 0, "echo", "slow")
+
+	// waiting for a slow action is not writing
+	slow := make(chan reply, 1)
+	go func() { slow <- d.do("POST", "/agents/cook/slow", key, sendBody) }()
+	<-d.g.h.in
+	time.Sleep(2 * writeWait)
+	close(d.g.h.release)
+	if r := <-slow; r.status != 200 || !strings.Contains(r.body, "COMPLETED") {
+		t.Error(r)
+	}
+
+	// and the next answer on the same socket has its own time, also the server's "100 Continue"
+	c, br := d.dial()
+	head := "POST /agents/cook/echo HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " + key + "\r\nContent-Type: application/json\r\nContent-Length: " + strconv.Itoa(len(sendBody)) + "\r\n"
+	for range 2 {
+		io.WriteString(c, head+"\r\n"+sendBody)
+		if r := answerOf(t, br); r.status != 200 {
+			t.Fatal(r)
+		}
+		time.Sleep(2 * writeWait)
+	}
+	io.WriteString(c, head+"Expect: 100-continue\r\n\r\n")
+	for _, want := range []string{"HTTP/1.1 100 Continue\r\n", "\r\n"} {
+		if line, err := br.ReadString('\n'); err != nil || line != want {
+			t.Fatal(line, err)
+		}
+	}
+	io.WriteString(c, sendBody)
+	if r := answerOf(t, br); r.status != 200 {
+		t.Error(r)
 	}
 }

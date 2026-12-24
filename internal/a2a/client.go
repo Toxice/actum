@@ -20,6 +20,11 @@ import (
 
 const (
 	maxBody   = 10 << 20 // as for HTTP
+	pollFails = 5        // checks on a task that may fail in a row
+)
+
+// The pauses between checks on a task; vars so that a test can shorten them.
+var (
 	firstPoll = 500 * time.Millisecond
 	maxPoll   = 5 * time.Second
 )
@@ -226,6 +231,8 @@ func Ask(ctx context.Context, do Doer, r Request) (any, error) {
 		return output(r, one.Message, m.Parts)
 	}
 	raw := one.Task
+	last := &lastTry{Doer: s.do}
+	s.do = last // from here a request that fails may be sent again: it only reads
 	for wait := firstPoll; ; wait = min(wait*2, maxPoll) {
 		var t Task
 		if json.Unmarshal(raw, &t) != nil {
@@ -247,15 +254,60 @@ func Ask(ctx context.Context, do Doer, r Request) (any, error) {
 		if t.ID == "" {
 			return nil, s.odd()
 		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(wait):
-		}
-		if raw, err = s.getTask(ctx, t.ID); err != nil {
-			return nil, err
+		pause := wait
+		for failed := 1; ; failed++ {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(pause):
+			}
+			if raw, err = s.getTask(ctx, t.ID); err == nil {
+				break
+			}
+			if ctx.Err() != nil || !last.passing || failed == pollFails {
+				return nil, err
+			}
+			wait = min(wait*2, maxPoll)
+			pause = max(wait, last.after)
 		}
 	}
+}
+
+// lastTry notes whether the last request failed in a way that may pass: the network, or a status that says so.
+type lastTry struct {
+	Doer
+	passing bool
+	after   time.Duration // the Retry-After of that answer, at most maxPoll
+}
+
+func (l *lastTry) Do(req *http.Request) (*http.Response, error) {
+	resp, err := l.Doer.Do(req)
+	l.passing, l.after = err != nil, 0
+	if err != nil {
+		return resp, err
+	}
+	switch resp.StatusCode {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		l.passing = true
+		n, _ := strconv.ParseUint(resp.Header.Get("Retry-After"), 10, 64) // too long a number gives the largest
+		l.after = min(time.Duration(min(n, 3600))*time.Second, maxPoll)
+	case http.StatusOK:
+		resp.Body = &tryBody{resp.Body, l} // it can still break off on the way
+	}
+	return resp, nil
+}
+
+type tryBody struct {
+	io.ReadCloser
+	of *lastTry
+}
+
+func (b *tryBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		b.of.passing = true
+	}
+	return n, err
 }
 
 func present(b json.RawMessage) bool { return len(b) > 0 && string(b) != "null" }
