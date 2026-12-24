@@ -586,6 +586,8 @@ func TestGrammarConstructMatching(t *testing.T) {
 		{`.auth(basic(U, P))`, `basic`, "support.function.builtin.actum"},
 		{`task.id`, `id`, "variable.other.property.actum"},
 		{`.when(_ == "", x)`, `_`, "variable.language.actum"},
+		{`{from: caller}`, `caller`, "variable.language.actum"},
+		{`input.caller`, `caller`, "variable.other.property.actum"},
 		{`a == b`, `==`, "keyword.operator.comparison.actum"},
 		{`a + b`, `+`, "keyword.operator.arithmetic.actum"},
 		{`auth = GITHUB_TOKEN`, `GITHUB_TOKEN`, "variable.other.constant.actum"},

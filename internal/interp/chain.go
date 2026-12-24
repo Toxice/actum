@@ -130,6 +130,13 @@ func (f *frame) chain(c *ast.Chain) (any, *errs.Error) {
 	return v, err
 }
 
+type callerKey struct{}
+
+// WithCaller says who is asking: what `caller` is in every action, script and test line run with this context.
+func WithCaller(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, callerKey{}, name)
+}
+
 func (f *frame) ref(r *ast.Ref) (any, *errs.Error) {
 	v, named := f.names.lookup(r.Name)
 	switch {
@@ -146,6 +153,13 @@ func (f *frame) ref(r *ast.Ref) (any, *errs.Error) {
 	case !f.codemode && f.rt.Prog.Secrets[r.Name]:
 		return nil, errs.New("secret_leak", "the secret "+r.Name+" would become a value that can be read",
 			"name it only in auth("+r.Name+"), basic(), header(name, "+r.Name+"), env({KEY: "+r.Name+"}) or the auth of an api or mcp block")
+	case r.Name == "caller" && !f.codemode && (f.act == nil || f.act.Kind != "hook"):
+		var ok bool
+		if v, ok = f.ctx.Value(callerKey{}).(string); !ok {
+			v = "local"
+		}
+	case r.Name == "caller":
+		return nil, errs.New("unknown_name", "there is no caller in a hook or a Code Mode script", "only actions, scripts and tests have a caller; call an action that reads it")
 	default:
 		return nil, errs.New("unknown_name", "unknown name "+r.Name, "name a value with .as("+r.Name+") before you use it")
 	}

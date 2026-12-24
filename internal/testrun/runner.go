@@ -72,14 +72,20 @@ func runTest(p *program.Program, t *ast.Test) (Result, *MockHost) {
 
 // run applies every mock of the test, then runs its call and expect lines in order.
 func run(ctx context.Context, rt *interp.Runtime, h *MockHost, t *ast.Test) *errs.Error {
-	// secrets, settings, NOW and UUID go first, so the values of the other mocks may use them
+	// secrets, settings, NOW, UUID and caller go first, so the values of the other mocks may use them
 	first := func(l ast.TestLine) bool {
-		return slices.Contains([]string{"secret", "setting", "NOW", "UUID"}, l.Target)
+		return slices.Contains([]string{"secret", "setting", "NOW", "UUID", "caller"}, l.Target)
 	}
 	for _, early := range []bool{true, false} {
 		for _, l := range t.Lines {
 			if l.Kind == "mock" && first(l) == early {
-				if err := applyMock(ctx, rt, h, l); err != nil {
+				if l.Target == "caller" { // not the host's: it travels in the context of every later line
+					name, err := mockCaller(ctx, rt, l)
+					if err != nil {
+						return err
+					}
+					ctx = interp.WithCaller(ctx, name)
+				} else if err := applyMock(ctx, rt, h, l); err != nil {
 					return err
 				}
 			}
@@ -98,6 +104,21 @@ func run(ctx context.Context, rt *interp.Runtime, h *MockHost, t *ast.Test) *err
 		}
 	}
 	return nil
+}
+
+func mockCaller(ctx context.Context, rt *interp.Runtime, l ast.TestLine) (string, *errs.Error) {
+	var v any
+	if l.HasValue {
+		var err *errs.Error
+		if v, err = rt.TestLine(ctx, l.X); err != nil {
+			return "", err
+		}
+	}
+	name, ok := v.(string)
+	if !ok {
+		return "", errs.At(l.Pos, "type_error", "mock caller needs text", `write mock caller = "dana"`)
+	}
+	return name, nil
 }
 
 const expectFix = "check the values the condition compares; LOG() them to see what they are"

@@ -132,6 +132,8 @@ func (c *checker) ref(r *ast.Ref, e env) types.Type {
 		return types.Any
 	case c.p.Settings[r.Name] != nil:
 		t = settingType(c.p.Settings[r.Name])
+	case r.Name == "caller" && c.in != "hook" && c.in != "config":
+		t = types.Str
 	default:
 		c.unknownRef(r, e.sc)
 		return types.Any
@@ -159,6 +161,8 @@ func settingType(s *ast.Setting) types.Type {
 func (c *checker) unknownRef(r *ast.Ref, sc *scope) {
 	var fix string
 	switch a := c.p.Actions[r.Name]; {
+	case r.Name == "caller":
+		fix = "only actions, scripts and tests have a caller, not a hook or an api block; a script they call has one"
 	case a != nil:
 		fix = "call it with its arguments: " + c.example(a)
 	case c.p.APIs[r.Name] != nil:
@@ -488,7 +492,7 @@ func (c *checker) builtin(s *ast.Step, spec steps.Spec, e env, isHead bool) type
 
 func (c *checker) known(name string, sc *scope) bool {
 	_, named := sc.lookup(name)
-	return name == "_" || name == "input" || named || c.p.Secrets[name] || c.p.Settings[name] != nil
+	return name == "_" || name == "input" || name == "caller" || named || c.p.Secrets[name] || c.p.Settings[name] != nil
 }
 
 // toolTarget checks what the text of a TOOL target already says (design 5.4).
@@ -539,7 +543,7 @@ func (c *checker) as(s *ast.Step, e env) {
 	_, isStep := steps.Lookup(r.Name)
 	_, taken := e.sc.names[r.Name]
 	switch {
-	case isStep || r.Name == "_" || r.Name == "input" || c.p.Actions[r.Name] != nil || c.p.APIs[r.Name] != nil ||
+	case isStep || r.Name == "_" || r.Name == "input" || r.Name == "caller" || c.p.Actions[r.Name] != nil || c.p.APIs[r.Name] != nil ||
 		c.p.Secrets[r.Name] || c.p.Settings[r.Name] != nil:
 		c.add(r.Pos, "bad_name", r.Name+" already means something else", "choose another name")
 		return
