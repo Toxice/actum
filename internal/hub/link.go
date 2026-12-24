@@ -1,0 +1,400 @@
+package hub
+
+// Our side of connecting to another person's hub (design 6.1): send the request, wait until they confirm, then keep
+// the key for ASK. The other hub is not trusted: its texts are never shown or kept.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/user"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/toxice/actum/internal/a2a"
+	"github.com/toxice/actum/internal/disk"
+	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/peers"
+)
+
+const (
+	linkWait   = 15 * time.Second // for one request to another hub
+	linkAnswer = 16 << 10
+)
+
+// How often a waiting request is asked about, with a page open and without; vars so that a test can shorten them.
+var (
+	watchedPause = 3 * time.Second
+	idlePause    = time.Minute
+)
+
+// Pending is a connection we asked for. State: waiting, refused, failed.
+type Pending struct {
+	Name, URL, State string
+	Asked            time.Time
+}
+
+// pending is one entry of pending.json. Key and Wait are erased once the answer is no.
+type pending struct {
+	Name    string    `json:"name"`
+	Address string    `json:"address"`
+	ID      string    `json:"id"`
+	Wait    string    `json:"wait,omitempty"`
+	Key     string    `json:"key,omitempty"`
+	State   string    `json:"state"`
+	Asked   time.Time `json:"asked"`
+}
+
+func (h *Hub) pendingPath() string { return filepath.Join(h.dir, "pending.json") }
+
+// loadPending reads pending.json. Only a missing file is empty: a damaged one must not be written over.
+func (h *Hub) loadPending() ([]pending, *errs.Error) {
+	var list []pending
+	b, err := os.ReadFile(h.pendingPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &list)
+	}
+	if err != nil {
+		return nil, errs.New("internal_error", h.pendingPath()+" cannot be read: "+err.Error(), "repair "+h.pendingPath()+", or delete it and connect again")
+	}
+	return list, nil
+}
+
+func (h *Hub) savePending(list []pending) *errs.Error {
+	b, err := json.Marshal(list)
+	if err == nil {
+		err = disk.Replace(h.pendingPath(), b, 0o600)
+	}
+	if err != nil {
+		return errs.New("internal_error", h.pendingPath()+" cannot be saved: "+err.Error(), "check that its folder can be written, then try again")
+	}
+	return nil
+}
+
+// Pending is what we asked for and do not have yet. A damaged file shows as nothing; Connect and follow report it.
+func (h *Hub) Pending() []Pending {
+	h.links.Lock()
+	defer h.links.Unlock()
+	list, _ := h.loadPending()
+	var out []Pending
+	for _, p := range list {
+		out = append(out, Pending{p.Name, p.Address, p.State, p.Asked})
+	}
+	return out
+}
+
+// forgetPending stops asking, or clears a refused or failed entry.
+func (h *Hub) forgetPending(name string) *errs.Error {
+	h.links.Lock()
+	defer h.links.Unlock()
+	list, e := h.loadPending()
+	if e != nil {
+		return e
+	}
+	i := slices.IndexFunc(list, func(p pending) bool { return p.Name == name })
+	if i < 0 {
+		return errs.New("not_found", "no request is named "+strconv.Quote(name), "reload the list of requests")
+	}
+	return h.savePending(slices.Delete(list, i, i+1))
+}
+
+// parseLink reads "<origin>/connect#<code>". Its error does not repeat the link, which holds the invite.
+func parseLink(link string) (origin, code string, e *errs.Error) {
+	before, code, _ := strings.Cut(strings.TrimSpace(link), "#")
+	origin, ok := strings.CutSuffix(before, "/connect")
+	clean, bad := checkAddress(origin)
+	if !ok || bad != nil || clean == "" || !strings.EqualFold(clean, origin) || !ourCode.MatchString(code) {
+		return "", "", errs.New("validation_error", "this is not a link to connect",
+			"paste the whole link you were sent, for example https://friend.example.com/connect# and then its code")
+	}
+	return clean, code, nil
+}
+
+func loopback(host string) bool {
+	host = strings.TrimSuffix(host, ".")
+	ip := net.ParseIP(host)
+	return strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback()
+}
+
+func onThisComputer(address string) bool {
+	u, err := url.Parse(address)
+	return err == nil && loopback(u.Hostname())
+}
+
+// usable says whether the hub at theirs can use our address: an address of this computer means nothing elsewhere.
+func usable(ours, theirs string) bool {
+	return ours != "" && (!onThisComputer(ours) || onThisComputer(theirs))
+}
+
+// plainName is s as Book.Ask accepts a name.
+func plainName(s string) string {
+	r := []rune(strings.Map(func(r rune) rune {
+		if r == unicode.ReplacementChar || unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return -1
+		}
+		return r
+	}, s))
+	return string(r[:min(len(r), 100)])
+}
+
+// accountName is the computer account's display name, else its user name (without a Windows domain).
+func accountName() string {
+	u, err := user.Current()
+	if err != nil {
+		return ""
+	}
+	if n := plainName(u.Name); n != "" {
+		return n
+	}
+	return plainName(u.Username[strings.LastIndex(u.Username, `\`)+1:])
+}
+
+func inUse(name string) *errs.Error {
+	return errs.New("duplicate_name", "the name "+strconv.Quote(name)+" is in use", "choose another name, or remove that connection or request first")
+}
+
+// reserve takes name for one Connect, so that no lock is held while the other hub answers.
+func (h *Hub) reserve(name string) *errs.Error {
+	h.links.Lock()
+	defer h.links.Unlock()
+	list, e := h.loadPending()
+	if e != nil {
+		return e
+	}
+	reach, err := peers.List(h.dir)
+	if errors.As(err, &e) {
+		return e
+	}
+	if h.asking[name] || slices.ContainsFunc(list, func(p pending) bool { return p.Name == name }) ||
+		slices.ContainsFunc(reach, func(r peers.Reach) bool { return r.Name == name }) {
+		return inUse(name)
+	}
+	if h.asking == nil {
+		h.asking = map[string]bool{}
+	}
+	h.asking[name] = true
+	return nil
+}
+
+func unreachable() *errs.Error {
+	return errs.New("a2a_error", "the other hub cannot be reached", "check that their hub is running and open, then try again")
+}
+
+// toHub sends one request and reads at most linkAnswer of the answer as JSON into out, when the status is want.
+func toHub(ctx context.Context, method, target, bearer string, body []byte, want int, out any) (status int, err error) {
+	ctx, cancel := context.WithTimeout(ctx, linkWait)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
+	if err != nil {
+		return 0, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	resp, err := a2a.NoRedirect.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != want {
+		return resp.StatusCode, nil
+	}
+	return want, json.NewDecoder(io.LimitReader(resp.Body, linkAnswer)).Decode(out)
+}
+
+// Connect asks the hub behind link to let us in, and remembers it as name until they answer. With invite, they can
+// ask to reach us back.
+func (h *Hub) Connect(link, name string, invite bool) *errs.Error {
+	if e := CheckName(name); e != nil {
+		return e
+	}
+	origin, code, e := parseLink(link)
+	if e != nil {
+		return e
+	}
+	if e := h.reserve(name); e != nil {
+		return e
+	}
+	defer func() {
+		h.links.Lock()
+		delete(h.asking, name)
+		h.links.Unlock()
+	}()
+
+	key := token()
+	form := joinForm{Invite: code, Name: h.myName, KeyHash: hash(key)}
+	if form.Name == "" {
+		form.Name = accountName()
+	}
+	if usable(h.address, origin) {
+		form.Address = h.address
+		if invite {
+			back, e := h.book.Invite(name)
+			if e != nil && e.Code != "duplicate_name" { // the name is in the book: they reach us, or ask to
+				return e
+			}
+			form.BackInvite = back
+		}
+	}
+	body, err := json.Marshal(form)
+	if err != nil {
+		return errs.New("internal_error", "the request cannot be written", "try again")
+	}
+	var got struct{ ID, Wait string }
+	status, err := toHub(context.Background(), "POST", origin+"/connect", "", body, http.StatusAccepted, &got)
+	switch {
+	case status == 0:
+		return unreachable()
+	case status == http.StatusForbidden:
+		return errs.New("bad_invite", "this invite cannot be used", "ask them for a new link: it works once, for 24 hours")
+	case status == http.StatusTooManyRequests:
+		return errs.New("too_many_requests", "the other hub takes no requests right now", "wait a minute and try again")
+	case status == http.StatusBadRequest:
+		return errs.New("validation_error", "the other hub did not accept the request", "check that both hubs are up to date")
+	case status != http.StatusAccepted || err != nil || !ourCode.MatchString(got.ID) || !ourCode.MatchString(got.Wait):
+		return errs.New("a2a_error", "the address does not answer as a hub (status "+strconv.Itoa(status)+")", "check the link with them, then try again")
+	}
+
+	h.links.Lock()
+	defer h.links.Unlock()
+	list, e := h.loadPending()
+	if e != nil {
+		return e
+	}
+	if e := h.savePending(append(list, pending{name, origin, got.ID, got.Wait, key, "waiting", h.now()})); e != nil {
+		return e
+	}
+	select {
+	case h.wake() <- struct{}{}:
+	default: // follow is already told
+	}
+	return nil
+}
+
+// confirm makes a waiting request a connection; with back, it then asks to reach them with the invite they sent.
+func (h *Hub) confirm(id string, allowed []string, perHour int, back bool) *errs.Error {
+	// taken before Confirm, which erases the invite; a request that is not waiting is left for Confirm to report
+	var r Request
+	_, requests, _ := h.book.Snapshot()
+	for _, q := range requests {
+		if q.ID == id && q.State == "waiting" {
+			r = q
+		}
+	}
+	if back && r.ID != "" {
+		if r.BackInvite == "" || r.Address == "" {
+			return errs.New("validation_error", "they sent no way to reach them", "confirm without \"Also ask to reach\", or ask them for a link")
+		}
+		if onThisComputer(r.Address) && !onThisComputer(h.address) {
+			return errs.New("validation_error", "the address they sent is one of this computer", "confirm without \"Also ask to reach\", or ask them for a link")
+		}
+	}
+	c, e := h.book.Confirm(id, allowed, perHour)
+	if e != nil || !back {
+		return e
+	}
+	if e := h.Connect(r.Address+"/connect#"+r.BackInvite, c.Name, false); e != nil {
+		return errs.New(e.Code, c.Name+" is connected and may reach you, but asking to reach them failed: "+e.Message,
+			"ask them for a link and connect with it; "+e.Fix)
+	}
+	return nil
+}
+
+func (h *Hub) wake() chan struct{} {
+	h.wakeOnce.Do(func() { h.wakeUp = make(chan struct{}, 1) })
+	return h.wakeUp
+}
+
+// follow asks about the waiting requests until ctx ends.
+func (h *Hub) follow(ctx context.Context) {
+	tick := time.NewTicker(watchedPause)
+	defer tick.Stop()
+	var last time.Time
+	for due := true; ; {
+		if due {
+			last = time.Now()
+			h.askAll(ctx)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-h.wake():
+			due = true
+		case <-tick.C:
+			due = h.watched != nil && h.watched() || time.Since(last) >= idlePause
+		}
+	}
+}
+
+// askAll asks once about every waiting request.
+func (h *Hub) askAll(ctx context.Context) {
+	h.links.Lock()
+	list, e := h.loadPending()
+	h.links.Unlock()
+	if e != nil {
+		log.Print(e)
+		return
+	}
+	for _, p := range list {
+		if p.State != "waiting" || ctx.Err() != nil {
+			continue
+		}
+		state := "failed"
+		if h.now().Sub(p.Asked) <= requestLife {
+			var got struct{ State string }
+			status, err := toHub(ctx, "GET", p.Address+"/connect/status?id="+url.QueryEscape(p.ID), p.Wait, nil, http.StatusOK, &got)
+			switch {
+			case status == http.StatusUnauthorized: // they no longer know the request
+			case status == http.StatusOK && err == nil && (got.State == "confirmed" || got.State == "refused"):
+				state = got.State
+			default:
+				continue // ask again later
+			}
+		}
+		if e := h.settle(p.ID, state); e != nil {
+			log.Print(e)
+		}
+	}
+}
+
+// settle keeps the answer to the request id: confirmed, refused or failed.
+func (h *Hub) settle(id, state string) *errs.Error {
+	h.links.Lock()
+	defer h.links.Unlock()
+	list, e := h.loadPending()
+	if e != nil {
+		return e
+	}
+	i := slices.IndexFunc(list, func(p pending) bool { return p.ID == id && p.State == "waiting" })
+	if i < 0 { // forgotten while we asked
+		return nil
+	}
+	if p := &list[i]; state != "confirmed" {
+		p.State, p.Key, p.Wait = state, "", ""
+	} else {
+		// first the key, then the entry goes: a crash between the two loses nothing
+		if err := peers.Put(h.dir, peers.Reach{Name: p.Name, URL: p.Address, Key: p.Key}); err != nil {
+			return errs.New("internal_error", "the key of "+p.Name+" cannot be saved: "+err.Error(), "check that the hub folder can be written")
+		}
+		list = slices.Delete(list, i, i+1)
+	}
+	return h.savePending(list)
+}

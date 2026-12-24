@@ -229,8 +229,7 @@ func checkAddress(address string) (string, *errs.Error) {
 			return "", bad
 		}
 	}
-	local := strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback()
-	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
+	if u.Scheme != "https" && !(u.Scheme == "http" && loopback(host)) {
 		return "", bad
 	}
 	return u.Scheme + "://" + u.Host, nil
