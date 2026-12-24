@@ -14,6 +14,11 @@ func Short() string {
 // Full is the whole language reference.
 func Full() string { return read("full.md", "The full Actum reference is not bundled in this build.") }
 
+// Agents is the guide for programs that offer actions to other agents, or ask them (`actum guide --agents`).
+func Agents() string {
+	return read("agents.md", "The agents' guide is not bundled in this build. See docs/superpowers/specs/ in the source repository.")
+}
+
 func read(name, fallback string) string {
 	b, err := files.ReadFile(name)
 	if err != nil {

@@ -156,7 +156,7 @@ schedule "daily" { at = "07:00 UTC", action = nightly } // or every = 30m, cron 
 webhook "/check" { token = HOOK_TOKEN, action = check_site } // POST /hooks/check
 ```
 
-Schedules and webhooks need `serve --http`. `a2a { action = name, version = "1.0.0" }` inside `server` lets agents call one action.
+Schedules and webhooks need `serve --http`. `a2a { actions = [...] }` inside `server` offers actions to other agents: read `actum guide --agents`.
 
 ## Hooks (guard Claude Code)
 

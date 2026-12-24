@@ -27,7 +27,7 @@ const usage = `usage: actum <command> [args]
   deploy file.act [--json]
   hook file.act name            (reads the harness's event on stdin)
   hooks print file.act [--target claude-code]
-  guide [--full]
+  guide [--full | --agents]
   hub [file.act | folder ...] [--port N] [--no-browser] [--terminal]
   hub --install [--desktop] [--at-login] [files] | --uninstall    the icon that starts it
   connect <link> --as <name>    (needs a running hub)

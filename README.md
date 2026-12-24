@@ -178,7 +178,10 @@ actum types [f.act] --grpc grpcs://h:443 [--auth SECRET] [--refresh]
                                          fetch a gRPC server's schema and list its methods
 actum hook f.act name                    run one hook on an event read from stdin
 actum hooks print f.act                  print the Claude Code settings for the file's hooks
-actum guide [--full]                     the agent guide (--full: the language reference)
+actum guide [--full | --agents]          the agent guide (--full: the language reference; --agents: for programs that offer or ask actions)
+actum hub [f.act ...] [--port N]         run your agents and their control page (see Hub)
+actum hub --terminal                     the same hub, shown in this terminal
+actum connect <link> --as <name>         ask a friend's hub to let you in (needs a running hub)
 actum deploy f.act [--json]              Dockerfile and Railway steps
 actum version
 ```
@@ -194,6 +197,25 @@ actum version
 A `hook` block answers Claude Code's `PreToolUse`, `PostToolUse` or `Stop` event with `DENY`, `CONFIRM`, `REWRITE` or `NOTE`. It can only tighten what the agent may do: there is no "allow". See [examples/guard.act](examples/guard.act).
 
 `actum hooks print` writes nothing. Paste its output into `settings.json` yourself. Blocking when a hook breaks relies on `onFailure`, which needs Claude Code v2.1.295 or later. Claude Code is the only target.
+
+## Hub
+
+The hub runs your agents on your computer. Its page, at `http://127.0.0.1:7717`, lists them and the friends who may use them. A friend's agent can ask yours only after you confirm that friend and tick the actions they may call. It is for friends' agents asking yours, and you say yes to each one.
+
+Try it with two hubs on one computer:
+
+1. Run `actum hub examples/calendar_agent.act`. On the page, invite a friend by name, such as `dana`, and copy the link.
+2. In another folder, set `ACTUM_HUB_DIR` to a new folder, run `actum hub --port 7727`, then `actum connect <link> --as dana` with the link from step 1.
+3. On your page, confirm dana's request and tick `calendar/ask_calendar`. A program in the second hub can now ask: `ASK("dana/calendar/ask_calendar", "2026-12-29")`.
+
+The page is also an app you can install. `actum hub --terminal` shows the same hub in the terminal, and `actum hub --install` makes an icon that starts it.
+
+Not there yet:
+
+- It works between hubs on one computer only. Opening it to other computers comes next.
+- No conversations, no approval of each message, and no shared spaces yet.
+- macOS was never tried.
+- A program started with `RUN` has your own rights, so it can read the hub's folder.
 
 ## A2A
 
@@ -250,6 +272,7 @@ Each has tests with every outside call mocked.
 | [billing.act](examples/billing.act) | A gRPC call |
 | [research_desk.act](examples/research_desk.act) | Asking another agent |
 | [triage_agent.act](examples/triage_agent.act) | Being asked over A2A |
+| [calendar_agent.act](examples/calendar_agent.act) | Two offered actions, a record input, `mock caller` in a test |
 
 ## Learn more
 

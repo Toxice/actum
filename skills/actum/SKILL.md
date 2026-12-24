@@ -16,6 +16,8 @@ Actum is a small language for agent tools, with a Go interpreter. One `.act` fil
 5. **`actum test f.act`** until green.
 6. **Run it:** `actum serve f.act` (MCP over stdio), `actum serve f.act --http :8080` (HTTP, schedules, webhooks, A2A), or `actum run f.act name --args '{"a":1}'`.
 
+When the program offers actions to other agents or asks them (`a2a { actions = [...] }`, `ASK("connection/agent/action")`, `caller`, `actum hub`), also read `actum guide --agents` before writing it. Its rules for text from other agents apply.
+
 Register with Claude Code: `claude mcp add NAME -- /abs/path/actum serve /abs/path/f.act`. This changes the user's config: give the command and let the user run or approve it. The same applies to `actum hooks print`: the user pastes the settings, you do not.
 
 ## Shape of a tool with its test
