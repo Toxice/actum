@@ -70,6 +70,7 @@ type state struct {
 	Invites     []invite     `json:"invites"`
 	Requests    []Request    `json:"requests"`
 	Connections []Connection `json:"connections"`
+	Files       []string     `json:"files,omitempty"` // the .act files of the hub
 }
 
 // Book is hub.json and the calls of the last hour. It is safe for concurrent use.
@@ -111,7 +112,7 @@ func (b *Book) change(f func(s *state, now time.Time) *errs.Error) *errs.Error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
-	s := state{slices.Clone(b.s.Invites), slices.Clone(b.s.Requests), slices.Clone(b.s.Connections)}
+	s := state{slices.Clone(b.s.Invites), slices.Clone(b.s.Requests), slices.Clone(b.s.Connections), slices.Clone(b.s.Files)}
 	for i := range s.Connections {
 		s.Connections[i] = s.Connections[i].clone()
 	}
@@ -129,6 +130,21 @@ func (b *Book) change(f func(s *state, now time.Time) *errs.Error) *errs.Error {
 	}
 	b.s = s
 	return nil
+}
+
+// Files is the .act files the hub had last time.
+func (b *Book) Files() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.s.Files)
+}
+
+// SetFiles replaces that list.
+func (b *Book) SetFiles(files []string) *errs.Error {
+	return b.change(func(s *state, _ time.Time) *errs.Error {
+		s.Files = slices.Clone(files)
+		return nil
+	})
 }
 
 func (c Connection) clone() Connection {

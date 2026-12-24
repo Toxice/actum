@@ -28,6 +28,8 @@ const usage = `usage: actum <command> [args]
   hook file.act name            (reads the harness's event on stdin)
   hooks print file.act [--target claude-code]
   guide [--full]
+  hub [file.act | folder ...] [--port N] [--no-browser]
+  connect <link> --as <name>    (needs a running hub)
   version`
 
 func main() { os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -57,6 +59,10 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 		return cmdHook(rest, os.Stdin, stdout, stderr)
 	case "hooks":
 		return cmdHooks(rest, stdout, stderr)
+	case "hub":
+		return cmdHub(rest, stdout, stderr)
+	case "connect":
+		return cmdConnect(rest, stdout, stderr)
 	case "guide":
 		return cmdGuide(rest, stdout, stderr)
 	case "version":

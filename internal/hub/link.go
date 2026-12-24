@@ -142,14 +142,17 @@ func usable(ours, theirs string) bool {
 }
 
 // plainName is s as Book.Ask accepts a name.
-func plainName(s string) string {
+func plainName(s string) string { return plain(s, 100) }
+
+// plain is s without control and direction characters, at most most long.
+func plain(s string, most int) string {
 	r := []rune(strings.Map(func(r rune) rune {
 		if r == unicode.ReplacementChar || unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
 			return -1
 		}
 		return r
 	}, s))
-	return string(r[:min(len(r), 100)])
+	return string(r[:min(len(r), most)])
 }
 
 // accountName is the computer account's display name, else its user name (without a Windows domain).
@@ -195,8 +198,8 @@ func unreachable() *errs.Error {
 	return errs.New("a2a_error", "the other hub cannot be reached", "check that their hub is running and open, then try again")
 }
 
-// toHub sends one request and reads at most linkAnswer of the answer as JSON into out, when the status is want.
-func toHub(ctx context.Context, method, target, bearer string, body []byte, want int, out any) (status int, err error) {
+// toHub sends one request and reads at most `most` bytes of the answer as JSON into out, when the status is want.
+func toHub(ctx context.Context, method, target, bearer string, body []byte, want int, most int64, out any) (status int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, linkWait)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
@@ -217,7 +220,7 @@ func toHub(ctx context.Context, method, target, bearer string, body []byte, want
 	if resp.StatusCode != want {
 		return resp.StatusCode, nil
 	}
-	return want, json.NewDecoder(io.LimitReader(resp.Body, linkAnswer)).Decode(out)
+	return want, json.NewDecoder(io.LimitReader(resp.Body, most)).Decode(out)
 }
 
 // Connect asks the hub behind link to let us in, and remembers it as name until they answer. With invite, they can
@@ -259,7 +262,7 @@ func (h *Hub) Connect(link, name string, invite bool) *errs.Error {
 		return errs.New("internal_error", "the request cannot be written", "try again")
 	}
 	var got struct{ ID, Wait string }
-	status, err := toHub(context.Background(), "POST", origin+"/connect", "", body, http.StatusAccepted, &got)
+	status, err := toHub(context.Background(), "POST", origin+"/connect", "", body, http.StatusAccepted, linkAnswer, &got)
 	switch {
 	case status == 0:
 		return unreachable()
@@ -360,7 +363,7 @@ func (h *Hub) askAll(ctx context.Context) {
 		state := "failed"
 		if h.now().Sub(p.Asked) <= requestLife {
 			var got struct{ State string }
-			status, err := toHub(ctx, "GET", p.Address+"/connect/status?id="+url.QueryEscape(p.ID), p.Wait, nil, http.StatusOK, &got)
+			status, err := toHub(ctx, "GET", p.Address+"/connect/status?id="+url.QueryEscape(p.ID), p.Wait, nil, http.StatusOK, linkAnswer, &got)
 			switch {
 			case status == http.StatusUnauthorized: // they no longer know the request
 			case status == http.StatusOK && err == nil && (got.State == "confirmed" || got.State == "refused"):

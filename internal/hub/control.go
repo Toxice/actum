@@ -1,0 +1,515 @@
+package hub
+
+// The control routes: the user's own page and commands (design 5.2, 5.3). An agent's own program can reach
+// them too, so being on this computer is not enough: every call of /api brings a key, and never in a cookie.
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/peers"
+)
+
+const (
+	controlBody = 1 << 20
+	offersBody  = 1 << 20
+	offersMost  = 500
+	descMost    = 500 // characters of another hub's description
+	pageFresh   = 10 * time.Second
+	eventsShown = 50
+)
+
+//go:embed page
+var page embed.FS
+
+// by name, as the types of this computer's registry can be wrong, and nosniff holds the browser to them
+var pageTypes = map[string]string{
+	".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+	".webmanifest": "application/manifest+json", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon",
+}
+
+// State is what GET /api/state answers: what the page shows, and nothing secret.
+type State struct {
+	Door        string        `json:"door"`
+	Agents      []AgentState  `json:"agents"`
+	Connections []Connected   `json:"connections"`
+	Requests    []Waiting     `json:"requests"`
+	Pending     []PendingLink `json:"pending"`
+	Reach       []Reachable   `json:"reach"`
+	Events      []Event       `json:"events"` // newest first
+}
+
+type AgentState struct {
+	Name     string        `json:"name"`
+	File     string        `json:"file"`
+	Status   string        `json:"status"` // running, stopped, broken
+	Problems []*errs.Error `json:"problems"`
+	Actions  []ActionState `json:"actions"`
+}
+
+type ActionState struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+type Connected struct {
+	Name    string    `json:"name"`
+	Address string    `json:"address"`
+	Other   bool      `json:"other"`
+	Allowed []string  `json:"allowed"`
+	PerHour int       `json:"per_hour"`
+	Used    int       `json:"used"` // calls in the last hour
+	Paused  bool      `json:"paused"`
+	Since   time.Time `json:"since"`
+}
+
+type Waiting struct {
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	SaidName   string    `json:"said_name"`
+	Address    string    `json:"address"`
+	BackInvite bool      `json:"back_invite"` // they sent a way to reach them
+	Asked      time.Time `json:"asked"`
+}
+
+type PendingLink struct {
+	Name    string    `json:"name"`
+	Address string    `json:"address"`
+	State   string    `json:"state"` // waiting, refused, failed
+	Asked   time.Time `json:"asked"`
+}
+
+type Reachable struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
+}
+
+// Invitation is what POST /api/invites answers: a link, or for an agent that is not Actum a key and where to use it.
+type Invitation struct {
+	Link      string    `json:"link,omitempty"`
+	Key       string    `json:"key,omitempty"`
+	Addresses []Address `json:"addresses,omitempty"`
+}
+
+type Address struct {
+	Agent  string `json:"agent"`
+	Action string `json:"action"`
+	URL    string `json:"url"`
+}
+
+// Change is the body of PATCH /api/connections/{name}: what is absent stays.
+type Change struct {
+	Allowed *[]string `json:"allowed,omitempty"`
+	PerHour *int      `json:"per_hour,omitempty"`
+	Paused  *bool     `json:"paused,omitempty"`
+}
+
+// RemoteOffer is an action another hub lets us call.
+type RemoteOffer struct {
+	Agent       string `json:"agent"`
+	Action      string `json:"action"`
+	Description string `json:"description"`
+}
+
+type inviteForm struct {
+	Name    string   `json:"name"`
+	Other   bool     `json:"other"`
+	Actions []string `json:"actions"`
+}
+
+type connectForm struct {
+	Link string `json:"link"`
+	Name string `json:"name"`
+	Back bool   `json:"back"`
+}
+
+type confirmForm struct {
+	Allowed []string `json:"allowed"`
+	PerHour int      `json:"per_hour"`
+	Back    bool     `json:"back"`
+}
+
+type tradeForm struct {
+	Code   string `json:"code"`
+	Device string `json:"device"`
+}
+
+func (h *Hub) origin() string { return "http://127.0.0.1:" + strconv.Itoa(h.port) }
+
+func (h *Hub) loginLink() string { return h.origin() + "/#login=" + h.logins.Link() }
+
+// pageOpen says whether a signed-in page asked for the state a moment ago.
+func (h *Hub) pageOpen() bool {
+	h.seenMu.Lock()
+	defer h.seenMu.Unlock()
+	return !h.seen.IsZero() && h.now().Sub(h.seen) < pageFresh
+}
+
+// control is the handler of the control page's listener.
+func (h *Hub) control() http.Handler {
+	mux := http.NewServeMux()
+	// keyed is a route behind a login or the control key. Each route has its own check, so no spelling of a
+	// path can reach one without it.
+	keyed := func(pattern string, f http.HandlerFunc) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			control := h.hasControlKey(r)
+			if !control && !h.logins.Valid(r.Header.Get("X-Actum-Login")) {
+				refuse(w, http.StatusUnauthorized, "unauthorized", "not signed in", "open the page with a new link: run actum hub")
+				return
+			}
+			changes := r.Method != http.MethodGet && r.Method != http.MethodHead
+			if !h.originOK(w, r, changes && !control) {
+				return
+			}
+			f(w, r)
+		})
+	}
+
+	mux.HandleFunc("POST /api/login/trade", func(w http.ResponseWriter, r *http.Request) {
+		if !h.originOK(w, r, true) {
+			return
+		}
+		var f tradeForm
+		if !body(w, r, &f) {
+			return
+		}
+		login, e := h.logins.Trade(f.Code, f.Device)
+		respond(w, map[string]string{"login": login}, e)
+	})
+	keyed("POST /api/login", func(w http.ResponseWriter, r *http.Request) {
+		if !h.hasControlKey(r) {
+			refuse(w, http.StatusUnauthorized, "unauthorized", "a page cannot make a login link", "run actum hub")
+			return
+		}
+		respond(w, map[string]string{"link": h.loginLink()}, nil)
+	})
+	keyed("GET /api/logins", func(w http.ResponseWriter, _ *http.Request) {
+		respond(w, map[string]any{"logins": h.logins.List()}, nil)
+	})
+	keyed("DELETE /api/logins/{id}", func(w http.ResponseWriter, r *http.Request) {
+		respond(w, done, h.logins.End(r.PathValue("id")))
+	})
+	keyed("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
+		if !h.hasControlKey(r) {
+			h.seenMu.Lock()
+			h.seen = h.now()
+			h.seenMu.Unlock()
+		}
+		s, e := h.state()
+		respond(w, s, e)
+	})
+	keyed("POST /api/agents/{name}/{op}", func(w http.ResponseWriter, r *http.Request) {
+		op := map[string]func(string) *errs.Error{"start": h.agents.Start, "stop": h.agents.Stop, "reload": h.agents.Reload}[r.PathValue("op")]
+		if op == nil {
+			nothingHere(w)
+			return
+		}
+		respond(w, done, op(r.PathValue("name")))
+	})
+	keyed("POST /api/invites", func(w http.ResponseWriter, r *http.Request) {
+		var f inviteForm
+		if body(w, r, &f) {
+			got, e := h.invite(f)
+			respond(w, got, e)
+		}
+	})
+	keyed("POST /api/connect", func(w http.ResponseWriter, r *http.Request) {
+		var f connectForm
+		if body(w, r, &f) {
+			respond(w, done, h.Connect(f.Link, f.Name, f.Back))
+		}
+	})
+	keyed("POST /api/requests/{id}/confirm", func(w http.ResponseWriter, r *http.Request) {
+		var f confirmForm
+		if !body(w, r, &f) {
+			return
+		}
+		e := h.offered(f.Allowed)
+		if e == nil {
+			e = h.confirm(r.PathValue("id"), f.Allowed, f.PerHour, f.Back)
+		}
+		respond(w, done, e)
+	})
+	keyed("POST /api/requests/{id}/refuse", func(w http.ResponseWriter, r *http.Request) {
+		respond(w, done, h.book.Refuse(r.PathValue("id")))
+	})
+	keyed("PATCH /api/connections/{name}", func(w http.ResponseWriter, r *http.Request) {
+		var f Change
+		if !body(w, r, &f) {
+			return
+		}
+		var e *errs.Error
+		if f.Allowed != nil {
+			e = h.offered(*f.Allowed)
+		}
+		if e == nil {
+			e = h.book.Update(r.PathValue("name"), f.Allowed, f.PerHour, f.Paused)
+		}
+		respond(w, done, e)
+	})
+	keyed("DELETE /api/connections/{name}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		e := h.book.Remove(name)
+		if e == nil {
+			h.tasks.Forget(func(conn string) bool { return conn == name })
+		}
+		respond(w, done, e)
+	})
+	keyed("DELETE /api/reach/{name}", func(w http.ResponseWriter, r *http.Request) {
+		_, e := peers.Find(h.dir, r.PathValue("name"))
+		if e == nil {
+			if err := peers.Drop(h.dir, r.PathValue("name")); err != nil {
+				e = asError(err)
+			}
+		}
+		respond(w, done, e)
+	})
+	keyed("DELETE /api/pending/{name}", func(w http.ResponseWriter, r *http.Request) {
+		respond(w, done, h.forgetPending(r.PathValue("name")))
+	})
+	keyed("GET /api/reach/{name}/offers", func(w http.ResponseWriter, r *http.Request) {
+		offers, e := h.remoteOffers(r.Context(), r.PathValue("name"))
+		respond(w, map[string]any{"actions": offers}, e)
+	})
+	keyed("/api/", func(w http.ResponseWriter, _ *http.Request) { nothingHere(w) })
+	mux.HandleFunc("/", h.pageFile)
+
+	host := "127.0.0.1:" + strconv.Itoa(h.port)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header := w.Header()
+		header.Set("Cache-Control", "no-store")
+		header.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+		header.Set("X-Content-Type-Options", "nosniff")
+		header.Set("Referrer-Policy", "no-referrer")
+		header.Set("Actum-Hub", "1") // so that a second hub can tell what has its port
+		// one origin, and no name of someone else's that points here
+		if r.Host != host {
+			if r.Host == "localhost:"+strconv.Itoa(h.port) && r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/") {
+				to := h.origin() + r.URL.EscapedPath()
+				if r.URL.RawQuery != "" {
+					to += "?" + r.URL.RawQuery
+				}
+				http.Redirect(w, r, to, http.StatusTemporaryRedirect)
+				return
+			}
+			refuse(w, http.StatusForbidden, "forbidden_host", "this page answers only as "+host, "open "+h.origin())
+			return
+		}
+		// the mux would redirect a path that is not clean; an escaped slash is part of a name and stays
+		if p := r.URL.EscapedPath(); !path.IsAbs(p) || path.Clean(p) != p && p != "/api/" {
+			nothingHere(w)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (h *Hub) hasControlKey(r *http.Request) bool {
+	key := r.Header.Get("X-Actum-Hub")
+	return key != "" && same(key, h.key)
+}
+
+// originOK refuses a page of another origin; with must, also a request that does not say where it is from.
+func (h *Hub) originOK(w http.ResponseWriter, r *http.Request, must bool) bool {
+	got := r.Header.Values("Origin")
+	if len(got) == 0 && !must || len(got) == 1 && got[0] == h.origin() {
+		return true
+	}
+	refuse(w, http.StatusForbidden, "forbidden_origin", "this request is not from the hub's own page", "use the page at "+h.origin())
+	return false
+}
+
+func nothingHere(w http.ResponseWriter) {
+	refuse(w, http.StatusNotFound, "not_found", "there is nothing here", "check the address")
+}
+
+var done = struct{}{}
+
+// respond answers v, or e with the status that fits its code. 401 stays for our own key: the page signs out on it.
+func respond(w http.ResponseWriter, v any, e *errs.Error) {
+	if e == nil {
+		answer(w, http.StatusOK, v)
+		return
+	}
+	status := http.StatusBadRequest
+	switch e.Code {
+	case "bad_code":
+		status = http.StatusForbidden
+	case "not_found", "unknown_peer":
+		status = http.StatusNotFound
+	case "duplicate_name", "already_running":
+		status = http.StatusConflict
+	case "too_many_requests":
+		status = http.StatusTooManyRequests
+	case "internal_error":
+		status = http.StatusInternalServerError
+	case "a2a_error":
+		status = http.StatusBadGateway
+	}
+	refuse(w, status, e.Code, e.Message, e.Fix)
+}
+
+// body reads a JSON body of at most 1 MB into v, or answers why not.
+func body(w http.ResponseWriter, r *http.Request, v any) bool {
+	if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct == "application/json" {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, controlBody))
+		if err == nil && json.Unmarshal(raw, v) == nil {
+			return true
+		}
+	}
+	respond(w, nil, errs.New("validation_error", "the request is not usable", "send a JSON object of at most 1 MB as application/json"))
+	return false
+}
+
+// pageFile serves the files of page/. They hold no data, so they need no login.
+func (h *Hub) pageFile(w http.ResponseWriter, r *http.Request) {
+	if !h.originOK(w, r, false) {
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		refuse(w, http.StatusMethodNotAllowed, "bad_request", "the page is only read", "use GET")
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/")
+	if name == "" {
+		name = "index.html"
+	}
+	data, err := page.ReadFile("page/" + name)
+	if err != nil {
+		nothingHere(w)
+		return
+	}
+	if t := pageTypes[path.Ext(name)]; t != "" {
+		w.Header().Set("Content-Type", t)
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(data) // the caller has gone
+}
+
+func (h *Hub) state() (State, *errs.Error) {
+	s := State{Door: h.address, Agents: []AgentState{}, Connections: []Connected{}, Requests: []Waiting{}, Pending: []PendingLink{},
+		Reach: []Reachable{}, Events: h.activity.Last(eventsShown)}
+	if s.Events == nil {
+		s.Events = []Event{}
+	}
+	for _, a := range h.agents.List() {
+		actions := []ActionState{}
+		for _, o := range a.Actions {
+			actions = append(actions, ActionState{o.Action, o.Description})
+		}
+		s.Agents = append(s.Agents, AgentState{a.Name, a.File, a.Status, append([]*errs.Error{}, a.Problems...), actions})
+	}
+	conns, requests, used := h.book.Snapshot()
+	for _, c := range conns {
+		s.Connections = append(s.Connections, Connected{c.Name, c.Address, c.Other, append([]string{}, c.Allowed...), c.PerHour, used[c.Name], c.Paused, c.Since})
+	}
+	for _, r := range requests {
+		if r.State == "waiting" {
+			s.Requests = append(s.Requests, Waiting{r.ID, r.Name, r.SaidName, r.Address, r.BackInvite != "", r.Asked})
+		}
+	}
+	for _, p := range h.Pending() {
+		s.Pending = append(s.Pending, PendingLink{p.Name, p.URL, p.State, p.Asked})
+	}
+	reach, err := peers.List(h.dir)
+	if err != nil {
+		return State{}, asError(err)
+	}
+	for _, r := range reach {
+		s.Reach = append(s.Reach, Reachable{r.Name, r.URL})
+	}
+	return s, nil
+}
+
+func asError(err error) *errs.Error {
+	var e *errs.Error
+	if errors.As(err, &e) {
+		return e
+	}
+	return errs.New("internal_error", err.Error(), "check that the hub folder can be written, then try again")
+}
+
+// offered refuses a tick for an action that no agent offers.
+func (h *Hub) offered(ticks []string) *errs.Error {
+	agents := h.agents.List()
+	for _, t := range ticks {
+		if !slices.ContainsFunc(agents, func(a Agent) bool {
+			return slices.ContainsFunc(a.Actions, func(o Offer) bool { return o.Agent+"/"+o.Action == t })
+		}) {
+			return errs.New("validation_error", "no agent offers "+strconv.Quote(t), "reload the list of agents and choose from their actions")
+		}
+	}
+	return nil
+}
+
+func (h *Hub) invite(f inviteForm) (Invitation, *errs.Error) {
+	if e := h.offered(f.Actions); e != nil {
+		return Invitation{}, e
+	}
+	if !f.Other {
+		if len(f.Actions) > 0 {
+			return Invitation{}, errs.New("validation_error", "a link carries no actions", "choose them when you confirm their request")
+		}
+		code, e := h.book.Invite(f.Name)
+		if e != nil {
+			return Invitation{}, e
+		}
+		return Invitation{Link: h.address + "/connect#" + code}, nil
+	}
+	key, e := h.book.AddOther(f.Name)
+	if e != nil {
+		return Invitation{}, e
+	}
+	if e := h.book.Update(f.Name, &f.Actions, nil, nil); e != nil {
+		_ = h.book.Remove(f.Name) // its key was never shown; the first error says why
+		return Invitation{}, e
+	}
+	got := Invitation{Key: key}
+	for _, t := range f.Actions {
+		agent, action, _ := strings.Cut(t, "/")
+		got.Addresses = append(got.Addresses, Address{agent, action, h.address + "/agents/" + agent + "/" + action})
+	}
+	return got, nil
+}
+
+// remoteOffers asks the hub of name what we may call there. It is not trusted: only three fields are taken,
+// cleaned and cut, and none of its error texts.
+func (h *Hub) remoteOffers(ctx context.Context, name string) ([]RemoteOffer, *errs.Error) {
+	r, e := peers.Find(h.dir, name)
+	if e != nil {
+		return nil, e
+	}
+	var got struct{ Actions []RemoteOffer }
+	status, err := toHub(ctx, "GET", r.URL+"/offers", r.Key, nil, http.StatusOK, offersBody, &got)
+	switch {
+	case status == 0:
+		return nil, unreachable()
+	case status == http.StatusUnauthorized:
+		return nil, errs.New("a2a_error", name+" no longer accepts our key", "forget them, then ask for a new link and connect again")
+	case status != http.StatusOK || err != nil:
+		return nil, errs.New("a2a_error", name+" does not answer as a hub (status "+strconv.Itoa(status)+")", "check that both hubs are up to date")
+	}
+	out := []RemoteOffer{}
+	for _, o := range got.Actions {
+		if len(out) < offersMost && errs.Snake.MatchString(o.Agent) && errs.Snake.MatchString(o.Action) && len(o.Agent) <= 100 && len(o.Action) <= 100 {
+			words := strings.Join(strings.FieldsFunc(o.Description, unicode.IsSpace), " ")
+			if r.Key != "" { // they could echo our key back to us
+				words = strings.ReplaceAll(words, r.Key, "***")
+			}
+			out = append(out, RemoteOffer{o.Agent, o.Action, plain(words, descMost)})
+		}
+	}
+	return out, nil
+}

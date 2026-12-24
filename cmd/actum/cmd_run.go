@@ -6,8 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/toxice/actum/internal/errs"
@@ -71,17 +69,14 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// realHost is the host of a program in dir: its .env, and its store in ACTUM_DATA_DIR or .actum.
+// realHost is host.ForDir for a command: it prints what is wrong.
 func realHost(dir string, asJSON bool, stderr io.Writer) (h host.Host, dataDir string, ok bool) {
-	dotenv, err := host.LoadDotEnv(filepath.Join(dir, ".env"))
+	h, dataDir, err := host.ForDir(dir)
 	if err != nil {
 		printErrs(stderr, []*errs.Error{asErr(err)}, nil, asJSON)
 		return nil, "", false
 	}
-	if dataDir = os.Getenv("ACTUM_DATA_DIR"); dataDir == "" {
-		dataDir = filepath.Join(dir, ".actum")
-	}
-	return host.NewReal(dataDir, dotenv), dataDir, true
+	return h, dataDir, true
 }
 
 // buildArgs merges the --args JSON object with key=value pairs; a value that is valid JSON is parsed, else it is a string.

@@ -70,8 +70,9 @@ type Agents struct {
 	drainWait time.Duration
 
 	// Tasks asks Runtime under its own lock, so forget and drain are never called under mu.
-	mu  sync.Mutex
-	all []*loaded // fixed once NewAgents returns
+	mu     sync.Mutex
+	all    []*loaded // fixed once NewAgents returns
+	closed bool      // no agent starts any more
 }
 
 // NewAgents loads and starts every file. A file that cannot run is listed as broken, under its file name.
@@ -156,6 +157,9 @@ func (a *Agents) Start(name string) *errs.Error {
 		return e
 	}
 	defer l.op.Unlock()
+	if a.stopping() {
+		return errStopping()
+	}
 	if l.status == "running" {
 		return nil
 	}
@@ -170,6 +174,9 @@ func (a *Agents) Reload(name string) *errs.Error {
 		return e
 	}
 	defer l.op.Unlock()
+	if a.stopping() {
+		return errStopping()
+	}
 	return a.load(l, l.status != "stopped")
 }
 
@@ -182,6 +189,32 @@ func (a *Agents) Stop(name string) *errs.Error {
 	defer l.op.Unlock()
 	a.halt(l)
 	return nil
+}
+
+// Close stops every agent at the same time; none starts after it.
+func (a *Agents) Close() {
+	a.mu.Lock()
+	a.closed = true
+	a.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, l := range a.all {
+		wg.Go(func() {
+			l.op.Lock()
+			defer l.op.Unlock()
+			a.halt(l)
+		})
+	}
+	wg.Wait()
+}
+
+func (a *Agents) stopping() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.closed
+}
+
+func errStopping() *errs.Error {
+	return errs.New("internal_error", "the hub is stopping", "start it again: actum hub")
 }
 
 // halt stops l if it runs. The caller holds l.op.

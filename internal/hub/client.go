@@ -1,0 +1,186 @@
+package hub
+
+// The control routes for Go: the commands now, a terminal screen later.
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"github.com/toxice/actum/internal/disk"
+	"github.com/toxice/actum/internal/errs"
+)
+
+const clientWait = 45 * time.Second // connect and confirm ask another hub, which may take 15 seconds each
+
+// controlFile is control.json, there while a hub runs.
+type controlFile struct {
+	Port int    `json:"port"`
+	Key  string `json:"key"`
+}
+
+// Client talks to the running hub with its control key.
+type Client struct {
+	base, key string
+	http      *http.Client
+}
+
+func notRunning() *errs.Error {
+	return errs.New("hub_not_running", "no hub is running", "start it: actum hub")
+}
+
+// Dial finds the hub of the folder dir. control.json is believed only while a hub holds the lock: after a
+// crash another program may have its port, and must not be sent the key.
+func Dial(dir string) (*Client, *errs.Error) {
+	lock, err := os.OpenFile(filepath.Join(dir, "hub.lock"), os.O_RDWR, 0o600)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, notRunning()
+	}
+	if err != nil {
+		return nil, asError(err)
+	}
+	defer lock.Close()
+	// shortcut: a hub that starts in the instant we hold the lock takes it for another hub; the user starts it again
+	free, err := disk.TryLock(lock)
+	if err != nil {
+		return nil, asError(err)
+	}
+	if free {
+		disk.Unlock(lock)
+		return nil, notRunning()
+	}
+	var f controlFile
+	data, err := os.ReadFile(filepath.Join(dir, "control.json"))
+	if err != nil || json.Unmarshal(data, &f) != nil || f.Key == "" {
+		return nil, notRunning()
+	}
+	return &Client{"http://127.0.0.1:" + strconv.Itoa(f.Port), f.Key, noRedirect(clientWait)}, nil
+}
+
+// call sends in, when it is not nil, and reads the answer into out, when it is not nil.
+func (c *Client) call(method, path string, in, out any) *errs.Error {
+	var send io.Reader
+	if in != nil {
+		data, err := json.Marshal(in)
+		if err != nil {
+			return asError(err)
+		}
+		send = bytes.NewReader(data)
+	}
+	req, err := http.NewRequest(method, c.base+path, send)
+	if err != nil {
+		return asError(err)
+	}
+	req.Header.Set("X-Actum-Hub", c.key)
+	req.Header.Set("Origin", c.base) // only /api/login/trade needs it
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return errs.New("hub_not_running", "the hub does not answer: "+err.Error(), "start it again: actum hub")
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err == nil && resp.StatusCode == http.StatusOK {
+		if out == nil {
+			return nil
+		}
+		err = json.Unmarshal(data, out)
+		if err == nil {
+			return nil
+		}
+	}
+	var got struct{ Error *errs.Error }
+	if json.Unmarshal(data, &got) == nil && got.Error != nil {
+		return got.Error
+	}
+	return errs.New("internal_error", "the hub's answer cannot be read (status "+strconv.Itoa(resp.StatusCode)+")", "check that the hub and this command are the same version")
+}
+
+// Login is a new link to the page.
+func (c *Client) Login() (string, *errs.Error) {
+	var got struct{ Link string }
+	e := c.call("POST", "/api/login", nil, &got)
+	return got.Link, e
+}
+
+// Trade gives a login for a link's code.
+func (c *Client) Trade(code, device string) (string, *errs.Error) {
+	var got struct{ Login string }
+	e := c.call("POST", "/api/login/trade", tradeForm{code, device}, &got)
+	return got.Login, e
+}
+
+func (c *Client) Logins() ([]Login, *errs.Error) {
+	var got struct{ Logins []Login }
+	e := c.call("GET", "/api/logins", nil, &got)
+	return got.Logins, e
+}
+
+func (c *Client) EndLogin(id string) *errs.Error {
+	return c.call("DELETE", "/api/logins/"+url.PathEscape(id), nil, nil)
+}
+
+func (c *Client) State() (State, *errs.Error) {
+	var s State
+	e := c.call("GET", "/api/state", nil, &s)
+	return s, e
+}
+
+// Agent does op, which is start, stop or reload.
+func (c *Client) Agent(name, op string) *errs.Error {
+	return c.call("POST", "/api/agents/"+url.PathEscape(name)+"/"+url.PathEscape(op), nil, nil)
+}
+
+func (c *Client) Invite(name string, other bool, actions []string) (Invitation, *errs.Error) {
+	var got Invitation
+	e := c.call("POST", "/api/invites", inviteForm{name, other, actions}, &got)
+	return got, e
+}
+
+// Connect asks the hub behind link to let us in, as name here; with back they may ask to reach us.
+func (c *Client) Connect(link, name string, back bool) *errs.Error {
+	return c.call("POST", "/api/connect", connectForm{link, name, back}, nil)
+}
+
+func (c *Client) Confirm(id string, allowed []string, perHour int, back bool) *errs.Error {
+	return c.call("POST", "/api/requests/"+url.PathEscape(id)+"/confirm", confirmForm{allowed, perHour, back}, nil)
+}
+
+func (c *Client) Refuse(id string) *errs.Error {
+	return c.call("POST", "/api/requests/"+url.PathEscape(id)+"/refuse", nil, nil)
+}
+
+func (c *Client) Update(name string, change Change) *errs.Error {
+	return c.call("PATCH", "/api/connections/"+url.PathEscape(name), change, nil)
+}
+
+func (c *Client) Remove(name string) *errs.Error {
+	return c.call("DELETE", "/api/connections/"+url.PathEscape(name), nil, nil)
+}
+
+// Forget drops an agent we can reach.
+func (c *Client) Forget(name string) *errs.Error {
+	return c.call("DELETE", "/api/reach/"+url.PathEscape(name), nil, nil)
+}
+
+// Offers is what the agent we can reach lets us call.
+func (c *Client) Offers(name string) ([]RemoteOffer, *errs.Error) {
+	var got struct{ Actions []RemoteOffer }
+	e := c.call("GET", "/api/reach/"+url.PathEscape(name)+"/offers", nil, &got)
+	return got.Actions, e
+}
+
+// ForgetPending stops asking to connect.
+func (c *Client) ForgetPending(name string) *errs.Error {
+	return c.call("DELETE", "/api/pending/"+url.PathEscape(name), nil, nil)
+}

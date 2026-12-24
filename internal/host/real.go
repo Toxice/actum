@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -27,6 +28,18 @@ type Real struct {
 // NewReal makes the real host. dataDir holds store.json; dotenv holds the values of the .env file.
 func NewReal(dataDir string, dotenv map[string]string) Host {
 	return &Real{dataDir: dataDir, dotenv: dotenv, store: &fileStore{dir: dataDir}}
+}
+
+// ForDir is the real host of a program in dir: its .env, and its store in ACTUM_DATA_DIR or dir/.actum.
+func ForDir(dir string) (h Host, dataDir string, err error) {
+	dotenv, err := LoadDotEnv(filepath.Join(dir, ".env"))
+	if err != nil {
+		return nil, "", err
+	}
+	if dataDir = os.Getenv("ACTUM_DATA_DIR"); dataDir == "" {
+		dataDir = filepath.Join(dir, ".actum")
+	}
+	return NewReal(dataDir, dotenv), dataDir, nil
 }
 
 func (r *Real) Store() Store   { return r.store }
