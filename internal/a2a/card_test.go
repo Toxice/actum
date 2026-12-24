@@ -13,7 +13,7 @@ func TestBuildCard(t *testing.T) {
 	if len(errList) > 0 {
 		t.Fatal(errList[0])
 	}
-	b, _ := json.Marshal(BuildCard(p, "https://h.example", true))
+	b, _ := json.Marshal(BuildCard(p, "triage", "https://h.example/a2a", true))
 	want := `{"name":"triage_agent","description":"Sorts support messages into a queue and an urgency",` +
 		`"supportedInterfaces":[{"url":"https://h.example/a2a","protocolBinding":"JSONRPC","protocolVersion":"1.0"},` +
 		`{"url":"https://h.example/a2a","protocolBinding":"JSONRPC","protocolVersion":"0.3"}],"version":"1.0.0",` +
@@ -27,7 +27,7 @@ func TestBuildCard(t *testing.T) {
 	if string(b) != want {
 		t.Errorf("card:\n got %s\nwant %s", b, want)
 	}
-	if b, _ := json.Marshal(BuildCard(p, "http://h", false)); strings.Contains(string(b), "securit") {
+	if b, _ := json.Marshal(BuildCard(p, "triage", "http://h/a2a", false)); strings.Contains(string(b), "securit") {
 		t.Errorf("no token, but a security scheme: %s", b)
 	}
 }

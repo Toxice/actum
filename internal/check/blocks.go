@@ -79,10 +79,21 @@ func (c *checker) blocks() {
 	}
 	if s := p.Server; s != nil && s.A2A != nil {
 		a := s.A2A
-		if a.Action == "" {
+		switch {
+		case a.Actions == nil:
 			c.add(a.Pos, "bad_block", "a2a has no action", "add action = the_action_to_run")
-		} else {
-			c.target(a.Pos, "a2a", a.Action)
+		case len(a.Actions) == 0:
+			c.add(a.Pos, "bad_block", "a2a has an empty list of actions", "write actions = [the_action_to_run]")
+		}
+		for i, name := range a.Actions {
+			if slices.Contains(a.Actions[:i], name) {
+				c.add(a.Pos, "bad_block", "a2a lists "+name+" twice", "list "+name+" once")
+				continue
+			}
+			c.target(a.Pos, "a2a", name)
+		}
+		if a.Turns < 1 || a.Turns > 200 {
+			c.add(a.Pos, "bad_block", "a2a has turns = "+strconv.Itoa(a.Turns), "write a number from 1 to 200")
 		}
 		if a.Version == "" {
 			c.add(a.Pos, "bad_block", "a2a has no version", `add version = "1.0.0"`)

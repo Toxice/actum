@@ -3,6 +3,7 @@ package parser
 import (
 	"bytes"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -237,6 +238,40 @@ func (p *parser) strList(name lexer.Token) []string {
 	return out
 }
 
+// nameList is [a, b]: names, not strings, on one line or several.
+func (p *parser) nameList(name lexer.Token) []string {
+	p.assign(name)
+	fix := "write " + name.Text + " = [first_action, second_action]"
+	if t := p.peek(); t.Kind != lexer.LBrack {
+		p.fail(t.Pos, name.Text+" needs a list of names, found "+describe(t), fix)
+	}
+	p.next()
+	out := []string{}
+	for {
+		p.skipNewlines()
+		if p.accept(lexer.RBrack) {
+			return out
+		}
+		out = append(out, p.name("an action name", fix).Text)
+		p.skipNewlines()
+		if !p.accept(lexer.Comma) && !p.is(lexer.RBrack) {
+			p.fail(p.peek().Pos, "expected ',' or ']' in "+name.Text+", found "+describe(p.peek()), fix)
+		}
+	}
+}
+
+// turns reads a2a's turns; the checker holds it to its range.
+func (p *parser) turns(name lexer.Token) int {
+	p.assign(name)
+	t := p.peek()
+	n, err := strconv.Atoi(t.Text)
+	if t.Kind != lexer.Int || err != nil {
+		p.badBlock(t.Pos, "turns is not a whole number", "write turns = 20, a number from 1 to 200")
+	}
+	p.next()
+	return n
+}
+
 // literal parses a constant: a string, number, bool, null, duration, list or record of constants.
 func (p *parser) literal() ast.Expr {
 	x := p.expr()
@@ -293,11 +328,15 @@ func (p *parser) server(pos errs.Pos) *ast.Server {
 			}
 			s.CodeMode = p.next().Kind == lexer.True
 		case "a2a":
-			a := &ast.A2A{Pos: t.Pos}
-			p.attrs("a2a", []string{"action", "version", "tags", "examples"}, func(t lexer.Token) {
+			a := &ast.A2A{Pos: t.Pos, Turns: 20}
+			seen := p.attrs("a2a", []string{"action", "actions", "version", "turns", "tags", "examples"}, func(t lexer.Token) {
 				switch t.Text {
 				case "action":
-					a.Action = p.ref(t, "an action name")
+					a.Actions = []string{p.ref(t, "an action name")}
+				case "actions":
+					a.Actions = p.nameList(t)
+				case "turns":
+					a.Turns = p.turns(t)
 				case "version":
 					a.Version = p.str(t)
 				case "tags":
@@ -306,6 +345,9 @@ func (p *parser) server(pos errs.Pos) *ast.Server {
 					a.Examples = p.strList(t)
 				}
 			})
+			if seen["action"] && seen["actions"] {
+				p.badBlock(t.Pos, "a2a has both action and actions", "keep actions")
+			}
 			s.A2A = a
 		}
 	})

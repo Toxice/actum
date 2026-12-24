@@ -15,7 +15,7 @@ func (p *Program) SecretEnv() []string {
 // MCPEnv is what a stdio MCP server does not inherit. It keeps the OpenAI and Gemini keys, which a server may
 // need as its own, unless the program declares one as a secret or a webhook token.
 func (p *Program) MCPEnv() []string {
-	names := []string{"ACTUM_TOKEN", "ANTHROPIC_API_KEY"}
+	names := []string{"ACTUM_TOKEN", "ACTUM_A2A_TOKEN", "ANTHROPIC_API_KEY"}
 	for _, w := range p.Webhooks {
 		if w.Token != "" {
 			names = append(names, w.Token)

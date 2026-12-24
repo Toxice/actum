@@ -594,6 +594,8 @@ func TestGrammarConstructMatching(t *testing.T) {
 		{`llm "groq" { base = "https://h/v1", auth = GROQ_KEY }`, `auth`, attr},
 		{`llm "groq" { base = "https://h/v1", auth = GROQ_KEY }`, `GROQ_KEY`, "variable.other.constant.actum"},
 		{`server "s" { model = "openai/m" }`, `model`, attr},
+		{`  actions = [ask, book]`, `actions`, attr},
+		{`  turns   = 20`, `turns`, attr},
 	}
 	for _, tc := range cases {
 		check(t, eng, tc.src, tc.word, tc.scope)

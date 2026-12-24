@@ -14,7 +14,10 @@ import (
 	"github.com/toxice/actum/internal/mcpserve"
 )
 
-const tokenEnv = "ACTUM_TOKEN"
+const (
+	tokenEnv    = "ACTUM_TOKEN"
+	a2aTokenEnv = "ACTUM_A2A_TOKEN" // when set, /a2a takes it and not ACTUM_TOKEN
+)
 
 var shutdownLimit = 5 * time.Second // a var so a test can shorten it
 
@@ -48,8 +51,14 @@ func build(_ context.Context, rt *interp.Runtime, addr, dataDir string) (http.Ha
 	if token == "" && !local {
 		return nil, nil, errs.New("missing_secret", tokenEnv+" is not set, and "+addr+" is not a local address", "set "+tokenEnv+" in the environment or in .env, or listen on localhost: --http 127.0.0.1:8080")
 	}
-	if token != "" {
-		rt.Secrets[tokenEnv] = token // so every response and log hides it
+	a2aToken, _ := rt.Host.Getenv(a2aTokenEnv)
+	for name, v := range map[string]string{tokenEnv: token, a2aTokenEnv: a2aToken} {
+		if v != "" {
+			rt.Secrets[name] = v // so every response and log hides it
+		}
+	}
+	if s := rt.Prog.Server; s != nil && s.A2A != nil && len(s.A2A.Actions) > 1 {
+		return nil, nil, errs.At(s.A2A.Pos, "needs_hub", "a2a lists several actions, and serve offers only one", "run: actum hub <file>")
 	}
 	if e := rt.CheckSettings(); e != nil {
 		return nil, nil, e
@@ -66,19 +75,25 @@ func build(_ context.Context, rt *interp.Runtime, addr, dataDir string) (http.Ha
 	}
 	mux := http.NewServeMux()
 	// guard is for the routes with no token of their own; webhooks have one
-	guard := func(h http.Handler) http.Handler { return requireToken(rt, token, h) }
-	if token == "" {
-		guard = func(h http.Handler) http.Handler { return requireLoopbackHost(rt, h) }
-	}
-	mux.Handle("/mcp", guard(mcpserve.HTTPHandler(mcpserve.Build(rt), token != "")))
-	mux.Handle("/hooks/", hooks(sc.calls, rt.Prog.Webhooks))
-	if s := rt.Prog.Server; s != nil && s.A2A != nil && rt.Prog.Actions[s.A2A.Action] != nil {
-		var card http.Handler = agentCard(rt, token != "") // public when there is a token: clients read it first
+	guard := func(h http.Handler, name, token string) http.Handler {
 		if token == "" {
+			return requireLoopbackHost(rt, h)
+		}
+		return requireToken(rt, name, token, h)
+	}
+	mux.Handle("/mcp", guard(mcpserve.HTTPHandler(mcpserve.Build(rt), token != ""), tokenEnv, token))
+	mux.Handle("/hooks/", hooks(sc.calls, rt.Prog.Webhooks))
+	if s := rt.Prog.Server; s != nil && s.A2A != nil && len(s.A2A.Actions) == 1 && rt.Prog.Actions[s.A2A.Actions[0]] != nil {
+		name, own := a2aTokenEnv, a2aToken
+		if own == "" {
+			name, own = tokenEnv, token
+		}
+		var card http.Handler = agentCard(rt, own != "") // public when there is a token: clients read it first
+		if own == "" {
 			card = requireLoopbackHost(rt, card)
 		}
 		mux.Handle("GET /.well-known/agent-card.json", card)
-		mux.Handle("/a2a", guard(a2aEndpoint(sc.calls)))
+		mux.Handle("/a2a", guard(a2aEndpoint(sc.calls), name, own))
 	}
 	var health http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -91,15 +106,12 @@ func build(_ context.Context, rt *interp.Runtime, addr, dataDir string) (http.Ha
 	return mux, sc, nil
 }
 
-// requireToken demands the bearer token when one is set; an empty token lets everyone in (localhost only).
-func requireToken(rt *interp.Runtime, token string, next http.Handler) http.Handler {
-	if token == "" {
-		return next
-	}
+// requireToken demands the bearer token; name is the variable that holds it, for the fix text.
+func requireToken(rt *interp.Runtime, name, token string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !tokenOK(bearer(r, false), token) {
 			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeErr(rt, w, http.StatusUnauthorized, errs.New("unauthorized", "missing or wrong token", "send Authorization: Bearer $"+tokenEnv))
+			writeErr(rt, w, http.StatusUnauthorized, errs.New("unauthorized", "missing or wrong token", "send Authorization: Bearer $"+name))
 			return
 		}
 		next.ServeHTTP(w, r)

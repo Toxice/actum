@@ -49,7 +49,7 @@ func cleanEnv(extra ...string) []string {
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(k) {
-		case "ACTUM_TOKEN", "ACTUM_DATA_DIR", "ACTUM_MODEL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY":
+		case "ACTUM_TOKEN", "ACTUM_A2A_TOKEN", "ACTUM_DATA_DIR", "ACTUM_MODEL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY":
 			continue
 		}
 		env = append(env, kv)

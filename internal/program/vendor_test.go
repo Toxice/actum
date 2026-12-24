@@ -65,7 +65,7 @@ func TestLLMBlockNames(t *testing.T) {
 func TestSecretEnvHidesEveryLLMKey(t *testing.T) {
 	p, _ := load(t, map[string]string{"a.act": "secret K\n"})
 	got := p.SecretEnv()
-	for _, n := range []string{"ACTUM_TOKEN", "K", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"} {
+	for _, n := range []string{"ACTUM_TOKEN", "ACTUM_A2A_TOKEN", "K", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"} {
 		if !slices.Contains(got, n) {
 			t.Errorf("%s missing from %v", n, got)
 		}
