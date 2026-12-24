@@ -1,19 +1,17 @@
 package serve
 
-// The A2A server of design 5.12: the card, and JSON-RPC at POST /a2a in versions 1.0 and 0.3. It runs the
-// a2a block's action and nothing else. It is here, not in package a2a, because the interpreter's host imports that package.
+// The A2A server of design 5.12: the card, and JSON-RPC at POST /a2a in versions 1.0 and 0.3. The tasks are
+// a Backend's. It is here, not in package a2a, because the interpreter's host imports that package.
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/toxice/actum/internal/a2a"
 	"github.com/toxice/actum/internal/ast"
@@ -36,42 +34,6 @@ const (
 	rpcVersion     = -32009
 )
 
-const (
-	keptTasks = 1000
-	keptBytes = 100 << 20
-)
-
-type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
-
-// tasks remembers the finished tasks for GetTask.
-// shortcut: they are in memory and lost on restart; keep them in the store if a client needs them later.
-type tasks struct {
-	mu    sync.Mutex
-	byID  map[string][]byte
-	order []string
-	size  int
-}
-
-func (t *tasks) put(id string, task []byte) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.byID[id], t.order, t.size = task, append(t.order, id), t.size+len(task)
-	for len(t.order) > keptTasks || t.size > keptBytes && len(t.order) > 1 {
-		t.size -= len(t.byID[t.order[0]])
-		delete(t.byID, t.order[0])
-		t.order = t.order[1:]
-	}
-}
-
-func (t *tasks) get(id string) []byte {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.byID[id]
-}
-
 // agentCard serves the card, without a token. The interface URL is the address the client reached, so it is
 // right behind a proxy too.
 func agentCard(rt *interp.Runtime, needsToken bool) http.HandlerFunc {
@@ -89,10 +51,8 @@ func agentCard(rt *interp.Runtime, needsToken bool) http.HandlerFunc {
 	}
 }
 
-func a2aEndpoint(c *calls) http.Handler {
-	rt := c.rt
-	action := rt.Prog.Actions[rt.Prog.Server.A2A.Actions[0]] // build refuses a longer list
-	kept := &tasks{byID: map[string][]byte{}}
+// A2AHandler answers A2A requests of at most maxBody bytes; b runs and keeps the tasks.
+func A2AHandler(rt *interp.Runtime, b Backend, maxBody int64) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var id json.RawMessage // echoed; null until the request is read
 		answer := func(status int, key string, v any) {
@@ -102,16 +62,16 @@ func a2aEndpoint(c *calls) http.Handler {
 			}
 			writeJSON(rt, w, status, b)
 		}
-		refuse := func(code int, msg string) { answer(http.StatusOK, "error", rpcError{code, msg}) }
+		refuse := func(code int, msg string) { answer(http.StatusOK, "error", RPCError{code, msg}) }
 
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")
-			answer(http.StatusMethodNotAllowed, "error", rpcError{rpcRequest, "send a POST"})
+			answer(http.StatusMethodNotAllowed, "error", RPCError{rpcRequest, "send a POST"})
 			return
 		}
 		// a web page can POST text/plain to localhost unasked, but not application/json
 		if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct != "application/json" {
-			answer(http.StatusUnsupportedMediaType, "error", rpcError{rpcContent, "send Content-Type: application/json"})
+			answer(http.StatusUnsupportedMediaType, "error", RPCError{rpcContent, "send Content-Type: application/json"})
 			return
 		}
 		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
@@ -121,7 +81,7 @@ func a2aEndpoint(c *calls) http.Handler {
 			if errors.As(err, &tooBig) {
 				status = http.StatusRequestEntityTooLarge
 			}
-			answer(status, "error", rpcError{rpcRequest, "the request body is cut off or larger than 10 MB"})
+			answer(status, "error", RPCError{rpcRequest, fmt.Sprintf("the request body is cut off or larger than %g MB", float64(maxBody)/(1<<20))})
 			return
 		}
 		if !json.Valid(raw) {
@@ -154,9 +114,16 @@ func a2aEndpoint(c *calls) http.Handler {
 			refuse(rpcVersion, "this method is A2A 1.0; send A2A-Version: 1.0 or none")
 			return
 		}
+		task := func(t a2a.Task) { // a task by itself, as GetTask and CancelTask answer
+			if old {
+				answer(http.StatusOK, "result", a2a.TaskToV03(t))
+				return
+			}
+			answer(http.StatusOK, "result", t)
+		}
 		switch req.Method {
 		case "SendMessage", "message/send":
-			var p struct{ Message json.RawMessage }
+			var p struct{ Message, Configuration json.RawMessage }
 			var m *a2a.Message
 			err := json.Unmarshal(req.Params, &p)
 			if err == nil && !a2a.OneContent(p.Message, old) {
@@ -170,49 +137,45 @@ func a2aEndpoint(c *calls) http.Handler {
 				refuse(rpcParams, "params needs a message with parts")
 				return
 			}
-			if m.TaskID != "" {
-				refuse(rpcUnsupported, "a task here is finished when it is returned; send a new message without taskId")
-				return
+			var conf struct {
+				ReturnImmediately bool  // 1.0
+				Blocking          *bool // 0.3
 			}
-			args, bad := messageArgs(rt, action, m.Parts)
-			if bad != nil {
-				refuse(bad.Code, bad.Message)
-				return
-			}
-			task := runTask(c, r, action.Name, args, m.ContextID)
-			b, err := json.Marshal(task)
-			if err != nil {
-				refuse(-32603, "cannot encode the task")
-				return
-			}
-			kept.put(task.ID, b)
+			_ = json.Unmarshal(p.Configuration, &conf) // one that cannot be read asks for nothing
+			now := conf.ReturnImmediately
 			if old {
-				answer(http.StatusOK, "result", a2a.TaskToV03(task))
-				return
+				now = conf.Blocking != nil && !*conf.Blocking
 			}
-			answer(http.StatusOK, "result", map[string]json.RawMessage{"task": b})
+			t, bad := b.Send(r, *m, now)
+			switch {
+			case bad != nil:
+				refuse(bad.Code, bad.Message)
+			case old:
+				answer(http.StatusOK, "result", a2a.TaskToV03(t))
+			default:
+				answer(http.StatusOK, "result", map[string]a2a.Task{"task": t})
+			}
 		case "GetTask", "tasks/get":
 			var p struct{ ID string }
 			if json.Unmarshal(req.Params, &p) != nil || p.ID == "" {
 				refuse(rpcParams, "params needs the task id")
 				return
 			}
-			b := kept.get(p.ID)
-			if b == nil {
+			t, ok := b.Get(p.ID)
+			if !ok {
 				refuse(rpcNoTask, "there is no task with this id")
 				return
 			}
-			var task a2a.Task
-			switch {
-			case !old:
-				answer(http.StatusOK, "result", json.RawMessage(b))
-			case json.Unmarshal(b, &task) != nil:
-				refuse(-32603, "cannot read the task")
-			default:
-				answer(http.StatusOK, "result", a2a.TaskToV03(task))
-			}
+			task(t)
 		case "CancelTask", "tasks/cancel":
-			refuse(rpcUnsupported, "a task here is finished when it is returned, so there is nothing to cancel")
+			var p struct{ ID string }
+			_ = json.Unmarshal(req.Params, &p) // without an id the backend finds no task
+			t, bad := b.Cancel(p.ID)
+			if bad != nil {
+				refuse(bad.Code, bad.Message)
+				return
+			}
+			task(t)
 		case "SendStreamingMessage", "SubscribeToTask", "message/stream", "tasks/resubscribe":
 			refuse(rpcUnsupported, "this agent does not stream")
 		case "CreateTaskPushNotificationConfig", "GetTaskPushNotificationConfig", "ListTaskPushNotificationConfigs", "DeleteTaskPushNotificationConfig",
@@ -224,15 +187,15 @@ func a2aEndpoint(c *calls) http.Handler {
 	})
 }
 
-// messageArgs maps the parts to the action's inputs: a data part by field name, else the text to the single
+// MessageArgs maps the parts to the action's inputs: a data part by field name, else the text to the single
 // str input. Call then validates them as it does a tool's.
-func messageArgs(rt *interp.Runtime, a *ast.Action, parts []a2a.Part) (*value.Object, *rpcError) {
+func MessageArgs(rt *interp.Runtime, a *ast.Action, parts []a2a.Part) (*value.Object, *RPCError) {
 	var text []string
 	var data []json.RawMessage
 	for _, p := range parts {
 		switch {
 		case p.Raw != "" || p.URL != "" || p.File != nil:
-			return nil, &rpcError{rpcContent, "this agent takes text or data parts only"}
+			return nil, &RPCError{rpcContent, "this agent takes text or data parts only"}
 		case len(p.Data) > 0:
 			data = append(data, p.Data)
 		case p.Text != nil:
@@ -244,13 +207,13 @@ func messageArgs(rt *interp.Runtime, a *ast.Action, parts []a2a.Part) (*value.Ob
 		v, err := value.Unmarshal(data[0])
 		o, ok := v.(*value.Object)
 		if err != nil || !ok {
-			return nil, &rpcError{rpcParams, "the data part must be a JSON object keyed by input name"}
+			return nil, &RPCError{rpcParams, "the data part must be a JSON object keyed by input name"}
 		}
 		return o, nil
 	case len(data) > 1:
-		return nil, &rpcError{rpcParams, "send one data part"}
+		return nil, &RPCError{rpcParams, "send one data part"}
 	case text == nil:
-		return nil, &rpcError{rpcParams, "the message has no text or data part"}
+		return nil, &RPCError{rpcParams, "the message has no text or data part"}
 	}
 	var str, fields []string
 	required := 0
@@ -278,44 +241,9 @@ func messageArgs(rt *interp.Runtime, a *ast.Action, parts []a2a.Part) (*value.Ob
 		optional := rt.Prog.IsOptional(in)
 		return in.Name == str[0] && in.Default == nil && !optional
 	}) {
-		return nil, &rpcError{rpcParams, "text cannot be mapped to " + a.Name + "; send a data part with " + strings.Join(fields, ", ")}
+		return nil, &RPCError{rpcParams, "text cannot be mapped to " + a.Name + "; send a data part with " + strings.Join(fields, ", ")}
 	}
 	o := value.NewObject()
 	o.Set(str[0], strings.Join(text, "\n"))
 	return o, nil
-}
-
-// runTask runs the action and gives the finished task. Secrets are hidden in the result before it is put
-// into a string, where a second escaping would carry them past the scrubber.
-func runTask(c *calls, r *http.Request, action string, args *value.Object, contextID string) a2a.Task {
-	rt := c.rt
-	if contextID == "" || len(contextID) > 200 {
-		contextID = rand.Text()
-	}
-	task := a2a.Task{ID: rand.Text(), ContextID: contextID, Status: a2a.Status{State: "TASK_STATE_COMPLETED", Timestamp: time.Now().UTC().Format(time.RFC3339)}}
-	v, e := c.run(r, action, args)
-	var b []byte
-	if e == nil {
-		var err error
-		if b, err = value.Marshal(v); err != nil {
-			e = value.AsErr(err, errs.New("internal_error", "cannot encode the result", "return plain values (str, int, list, record)"))
-		}
-	}
-	if e != nil {
-		data, _ := json.Marshal(e) // Call has scrubbed it
-		text := rt.ScrubText(e.Code + ": " + e.Message + " (fix: " + e.Fix + ")")
-		task.Status.State = "TASK_STATE_FAILED"
-		task.Status.Message = &a2a.Message{MessageID: rand.Text(), Role: "ROLE_AGENT", Parts: []a2a.Part{{Text: &text}, {Data: data}}}
-		return task
-	}
-	data := []byte(rt.ScrubText(string(b)))
-	text := string(data)
-	if s, ok := v.(string); ok {
-		text = rt.ScrubText(s)
-	}
-	if !json.Valid(data) { // hiding a numeric secret broke the JSON
-		data, _ = json.Marshal(string(data))
-	}
-	task.Artifacts = []a2a.Artifact{{ArtifactID: rand.Text(), Parts: []a2a.Part{{Data: data, MediaType: "application/json"}, {Text: &text, MediaType: "text/plain"}}}}
-	return task
 }
