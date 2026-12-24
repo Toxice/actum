@@ -39,7 +39,7 @@ const (
 )
 
 // ErrBusy refuses a call over the limit of running ones.
-var ErrBusy = &serve.RPCError{Code: serve.RPCInternal, Message: "too many calls are running; try again when one has finished", Status: http.StatusTooManyRequests}
+var ErrBusy = &serve.RPCError{Code: serve.RPCInternal, Message: "too many calls are running; try again when one has finished", Status: http.StatusTooManyRequests, RetryAfter: 2 * time.Second}
 
 // Event is one ended task, for the activity log.
 type Event struct {

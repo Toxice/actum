@@ -38,6 +38,9 @@ func bearer(r *http.Request, allowQuery bool) string {
 	return ""
 }
 
+// Bearer is the bearer token of the Authorization header, or "".
+func Bearer(r *http.Request) string { return bearer(r, false) }
+
 // writeJSON sends body (already JSON) scrubbed of secrets. If scrubbing breaks the JSON (a numeric secret,
 // say), it sends the scrubbed text as a JSON string instead.
 func writeJSON(rt *interp.Runtime, w http.ResponseWriter, status int, body []byte) {

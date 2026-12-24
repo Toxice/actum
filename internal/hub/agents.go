@@ -32,8 +32,11 @@ type Agent struct {
 
 // Offer is an action that others may be allowed to call.
 type Offer struct {
-	Agent, Action, Description string
-	Input, Output              any
+	Agent       string `json:"agent"`
+	Action      string `json:"action"`
+	Description string `json:"description"`
+	Input       any    `json:"input"`
+	Output      any    `json:"output"`
 }
 
 // loaded is one file. op is held for a whole Start, Stop or Reload; the fields under it are written under

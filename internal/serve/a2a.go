@@ -11,7 +11,9 @@ import (
 	"mime"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/toxice/actum/internal/a2a"
 	"github.com/toxice/actum/internal/ast"
@@ -40,17 +42,29 @@ const (
 // right behind a proxy too.
 func agentCard(rt *interp.Runtime, needsToken bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		scheme := "http"
-		if p := r.Header.Get("X-Forwarded-Proto"); r.TLS != nil || strings.EqualFold(p, "https") {
-			scheme = "https"
-		}
-		b, err := json.Marshal(a2a.BuildCard(rt.Prog, rt.Prog.Server.A2A.Actions[0], scheme+"://"+r.Host+"/a2a", needsToken))
+		b, err := json.Marshal(a2a.BuildCard(rt.Prog, rt.Prog.Server.A2A.Actions[0], BaseURL(r)+"/a2a", needsToken))
 		if err != nil {
 			writeErr(rt, w, http.StatusInternalServerError, errs.New("internal_error", "cannot build the agent card", "this is a bug in actum"))
 			return
 		}
 		writeJSON(rt, w, http.StatusOK, b)
 	}
+}
+
+// BaseURL is the scheme and host the client reached, behind a proxy too.
+func BaseURL(r *http.Request) string {
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		return "https://" + r.Host
+	}
+	return "http://" + r.Host
+}
+
+// Seconds is d in whole seconds, rounded up, as Retry-After has it.
+func Seconds(d time.Duration) int { return int((d + time.Second - 1) / time.Second) }
+
+// SetRetryAfter tells the client to come back after d.
+func SetRetryAfter(w http.ResponseWriter, d time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(Seconds(d)))
 }
 
 // A2AHandler answers A2A requests of at most maxBody bytes; b runs and keeps the tasks.
@@ -69,6 +83,9 @@ func A2AHandler(rt *interp.Runtime, b Backend, maxBody int64) http.Handler {
 			status := e.Status
 			if status == 0 {
 				status = http.StatusOK
+			}
+			if e.RetryAfter > 0 {
+				SetRetryAfter(w, e.RetryAfter)
 			}
 			answer(status, "error", e)
 		}
