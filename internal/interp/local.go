@@ -3,7 +3,9 @@ package interp
 import (
 	"context"
 	"fmt"
+	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -273,6 +275,11 @@ func (f *frame) file(s *ast.Step, write bool) (string, *errs.Error) {
 	}
 	if inHub(abs) {
 		return "", f.hubClosed(verb, p)
+	}
+	// inHub takes any folder with this file for a hub's, so writing one would close the folder to the program
+	if write && slices.ContainsFunc(linked(abs), func(t string) bool { return path.Base(plainName(t)) == "hub.lock" }) {
+		return "", errs.New("permission_denied", "nothing may write "+f.short(filepath.ToSlash(p), 200)+": a file named hub.lock marks a hub folder, which no allow opens",
+			"give the file another name")
 	}
 	if can(p) {
 		if !literal(s.Args[0].Value) && f.protected(abs) && !f.named(abs, write) {

@@ -221,7 +221,7 @@ func (h *Hub) open(given []string) *errs.Error {
 	return nil
 }
 
-var serverBlock = regexp.MustCompile(`(?m)^\x{feff}?\s*server\s+"`)
+var serverBlock = regexp.MustCompile(`(?m)^\x{feff}?\s*server\s+"([^"\n]*)`) // the group is the name
 
 // actFiles is the given paths, absolute, with each folder replaced by its .act files that have a server block;
 // empty names the paths that hold none.

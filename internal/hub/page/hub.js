@@ -349,6 +349,11 @@ function open(dialog) {
   dialog.showModal();
 }
 
+// same is the connection a dialog was opened for: its name may belong to a new person by now.
+const same = d => state.connections.find(c => c.name === d.dataset.name && c.since === d.dataset.since);
+// fresh asks first, as another window may have changed them since the last look.
+const fresh = async d => { state = await api("GET", "/api/state"); return same(d); };
+
 // checkDialogs says in an open dialog when what it is about is gone. What was typed stays.
 function checkDialogs() {
   if (!state) return;
@@ -362,8 +367,8 @@ function checkDialogs() {
   };
   const c = $("confirm-dialog"), ch = $("change-dialog"), r = $("remove-dialog");
   check(c, state.requests.some(q => q.id === c.dataset.id), "This request is no longer waiting.");
-  check(ch, conn(ch.dataset.name) || "reachOnly" in ch.dataset && state.reach.some(x => x.name === ch.dataset.name), pretty(ch.dataset.name || "") + " is no longer connected.");
-  check(r, conn(r.dataset.name), pretty(r.dataset.name || "") + " is no longer connected.");
+  check(ch, "reachOnly" in ch.dataset ? conn(ch.dataset.name) || state.reach.some(x => x.name === ch.dataset.name) : same(ch), pretty(ch.dataset.name || "") + " is no longer connected.");
+  check(r, same(r), pretty(r.dataset.name || "") + " is no longer connected.");
 }
 
 // picks is a box of ticks for each agent that offers something, plus old ticks that nothing offers now.
@@ -449,6 +454,7 @@ function openConfirm(id) {
 function openChange(name) {
   const c = state.connections.find(x => x.name === name), d = $("change-dialog"), who = pretty(name);
   d.dataset.name = name;
+  d.dataset.since = c?.since || "";
   if (c) delete d.dataset.reachOnly; else d.dataset.reachOnly = "";
   $("change-title").textContent = c ? `What may ${who} use?` : who;
   if (c) picks($("change-picks"), c.allowed); else $("change-picks").replaceChildren(soft(`${who} cannot reach you. You can reach them.`));
@@ -464,6 +470,7 @@ function openChange(name) {
 function openRemove() {
   const name = $("change-dialog").dataset.name, d = $("remove-dialog"), who = pretty(name);
   d.dataset.name = name;
+  d.dataset.since = $("change-dialog").dataset.since;
   $("remove-title").textContent = `Remove ${who}?`;
   $("remove-about").textContent = `${who} can no longer reach your agents, and what is running for ${who} stops. To connect again, you send a new invite.`;
   $("remove-keep").textContent = "Keep " + who;
@@ -594,20 +601,24 @@ form("confirm", async () => {
   d.close();
 });
 form("change", async () => {
-  const d = $("change-dialog"), c = state.connections.find(x => x.name === d.dataset.name);
+  const d = $("change-dialog"), c = await fresh(d);
   if (!c) return;
   await api("PATCH", "/api/connections/" + encodeURIComponent(c.name), { allowed: chosen($("change-picks"), c.allowed), per_hour: Number($("change-limit").value) });
   d.close();
 });
 $("change-remove").onclick = openRemove;
 $("change-stop").onclick = () => submit($("change-dialog"), $("change-stop"), async () => {
-  await api("DELETE", "/api/reach/" + encodeURIComponent($("change-dialog").dataset.name));
+  const d = $("change-dialog");
+  if (!("reachOnly" in d.dataset) && !await fresh(d)) return;
+  await api("DELETE", "/api/reach/" + encodeURIComponent(d.dataset.name));
   $("change-stop").hidden = true;
   if ("reachOnly" in $("change-dialog").dataset) $("change-dialog").close();
 });
 form("remove", async () => {
-  await api("DELETE", "/api/connections/" + encodeURIComponent($("remove-dialog").dataset.name));
-  $("remove-dialog").close();
+  const d = $("remove-dialog");
+  if (!await fresh(d)) return;
+  await api("DELETE", "/api/connections/" + encodeURIComponent(d.dataset.name));
+  d.close();
 });
 
 for (const type of ["pointerover", "focusin"]) $("people").addEventListener(type, e => light(e.target.closest(".person")?.dataset.key || ""));

@@ -1230,3 +1230,35 @@ func TestRunPageOpenAsksOften(t *testing.T) {
 		}
 	}
 }
+
+// After a restart, an old copy does not take the name and the ticks of a file that is broken now.
+func TestRunBrokenFileKeepsItsName(t *testing.T) {
+	g := newAgentRig(t)
+	dir, _ := hubDir(t)
+	says := func(word string) string {
+		return strings.Replace(notes("planner", "ask"), `do { "ask" }`, `do { "`+word+`" }`, 1)
+	}
+	port := freePort(t)
+	r := start(t, dir, Options{Files: []string{g.write("planner.act", says("new-answer")), g.write("planner_old.act", says("old-answer"))}, Port: port})
+	other, e := r.client().Invite("bot", true, []string{"planner/ask"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	r.stop()
+	g.write("planner.act", "server \"planner\" {\n  nonsense")
+	r = start(t, dir, Options{Port: port})
+	c := r.client()
+	if got := send(other.Addresses[0].URL, other.Key); strings.Contains(got, "old-answer") {
+		t.Fatal("the copy answers the friend:", got)
+	}
+	g.write("planner.act", says("new-answer"))
+	if e := c.Agent("planner.act", "reload"); e != nil {
+		t.Fatal(e)
+	}
+	if got := send(other.Addresses[0].URL, other.Key); !strings.Contains(got, "new-answer") {
+		t.Fatal(got)
+	}
+	if got := allowed(t, c); got != "planner/ask" {
+		t.Fatal(got)
+	}
+}

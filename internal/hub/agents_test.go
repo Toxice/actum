@@ -385,3 +385,40 @@ func TestAgentsDrainCalls(t *testing.T) {
 		tasks.Close(time.Second)
 	}
 }
+
+// A file that cannot be loaded keeps the server name in its text from the files after it in the list.
+func TestAgentsBrokenKeepsName(t *testing.T) {
+	t.Parallel()
+	g := newAgentRig(t)
+	first := g.write("first.act", "server \"memo\" {\n  nonsense")
+	second := g.write("second.act", notes("memo", "hi"))
+	a := g.agents(first, second)
+	g.is(a, "first.act:broken second.act:broken")
+	if p := a.List()[1].Problems[0]; p.Code != "duplicate_name" || !strings.Contains(p.Message, "the name memo is used by "+first) {
+		t.Fatal(p)
+	}
+	// gone: it claims nothing
+	os.Remove(first)
+	if e := a.Reload("second.act"); e != nil {
+		t.Fatal(e)
+	}
+	g.is(a, "first.act:broken memo:running")
+	// a running agent keeps its name, whatever an earlier broken file says, and can still be reloaded
+	g.write("first.act", "server \"memo\" {\n  nonsense")
+	a.Reload("first.act")
+	if e := a.Reload("memo"); e != nil {
+		t.Fatal(e)
+	}
+
+	// both broken: the first one, repaired, comes up
+	a = g.agents(first, g.write("third.act", "server \"memo\" {\n  nonsense"))
+	g.write("first.act", notes("memo", "hi"))
+	if e := a.Reload("first.act"); e != nil {
+		t.Fatal(e)
+	}
+	g.is(a, "memo:running third.act:broken")
+
+	// a comment claims nothing
+	a = g.agents(g.write("c.act", "// server \"memo\"\nnonsense"), second)
+	g.is(a, "c.act:broken memo:running")
+}
