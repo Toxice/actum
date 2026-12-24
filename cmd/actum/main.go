@@ -28,7 +28,7 @@ const usage = `usage: actum <command> [args]
   hook file.act name            (reads the harness's event on stdin)
   hooks print file.act [--target claude-code]
   guide [--full]
-  hub [file.act | folder ...] [--port N] [--no-browser]
+  hub [file.act | folder ...] [--port N] [--no-browser] [--terminal]
   connect <link> --as <name>    (needs a running hub)
   version`
 

@@ -369,6 +369,9 @@ var openBrowser = func(link string) error {
 	return nil
 }
 
+// OpenBrowser opens a link to the page as `actum hub` does.
+func OpenBrowser(link string) error { return openBrowser(link) }
+
 func openPage(o Options, link string) {
 	if o.Open {
 		if err := openBrowser(link); err != nil {
