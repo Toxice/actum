@@ -48,7 +48,14 @@ type State struct {
 	Requests    []Waiting     `json:"requests"`
 	Pending     []PendingLink `json:"pending"`
 	Reach       []Reachable   `json:"reach"`
-	Events      []Event       `json:"events"` // newest first
+	Events      []Event       `json:"events"`   // newest first
+	Problems    []Problem     `json:"problems"` // files of the hub that cannot be read
+}
+
+type Problem struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Fix     string `json:"fix"`
 }
 
 type AgentState struct {
@@ -170,7 +177,7 @@ func (h *Hub) control() http.Handler {
 				return
 			}
 			changes := r.Method != http.MethodGet && r.Method != http.MethodHead
-			if !h.originOK(w, r, changes && !control) {
+			if !h.originOK(w, r, changes && !control) || changes && h.refuseStopping(w) {
 				return
 			}
 			f(w, r)
@@ -178,7 +185,7 @@ func (h *Hub) control() http.Handler {
 	}
 
 	mux.HandleFunc("POST /api/login/trade", func(w http.ResponseWriter, r *http.Request) {
-		if !h.originOK(w, r, true) {
+		if !h.originOK(w, r, true) || h.refuseStopping(w) {
 			return
 		}
 		var f tradeForm
@@ -207,8 +214,7 @@ func (h *Hub) control() http.Handler {
 			h.seen = h.now()
 			h.seenMu.Unlock()
 		}
-		s, e := h.state()
-		respond(w, s, e)
+		respond(w, h.state(), nil)
 	})
 	keyed("POST /api/agents/{name}/{op}", func(w http.ResponseWriter, r *http.Request) {
 		op := map[string]func(string) *errs.Error{"start": h.agents.Start, "stop": h.agents.Stop, "reload": h.agents.Reload}[r.PathValue("op")]
@@ -236,11 +242,7 @@ func (h *Hub) control() http.Handler {
 		if !body(w, r, &f) {
 			return
 		}
-		e := h.offered(f.Allowed)
-		if e == nil {
-			e = h.confirm(r.PathValue("id"), f.Allowed, f.PerHour, f.Back)
-		}
-		respond(w, done, e)
+		respond(w, done, h.confirm(r.PathValue("id"), f.Allowed, f.PerHour, f.Back))
 	})
 	keyed("POST /api/requests/{id}/refuse", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, done, h.book.Refuse(r.PathValue("id")))
@@ -250,14 +252,7 @@ func (h *Hub) control() http.Handler {
 		if !body(w, r, &f) {
 			return
 		}
-		var e *errs.Error
-		if f.Allowed != nil {
-			e = h.offered(*f.Allowed)
-		}
-		if e == nil {
-			e = h.book.Update(r.PathValue("name"), f.Allowed, f.PerHour, f.Paused)
-		}
-		respond(w, done, e)
+		respond(w, done, h.change(r.PathValue("name"), f))
 	})
 	keyed("DELETE /api/connections/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
@@ -314,6 +309,15 @@ func (h *Hub) control() http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// refuseStopping answers a change that comes while the hub stops, which nothing would keep its word about.
+func (h *Hub) refuseStopping(w http.ResponseWriter) bool {
+	if !h.stopping.Load() {
+		return false
+	}
+	refuse(w, http.StatusServiceUnavailable, "hub_stopping", "the hub is stopping", "start it again: actum hub")
+	return true
 }
 
 func (h *Hub) hasControlKey(r *http.Request) bool {
@@ -398,9 +402,11 @@ func (h *Hub) pageFile(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data) // the caller has gone
 }
 
-func (h *Hub) state() (State, *errs.Error) {
+// state is what can be read: a damaged file is a problem in it, and the rest still shows.
+func (h *Hub) state() State {
 	s := State{Door: h.address, Agents: []AgentState{}, Connections: []Connected{}, Requests: []Waiting{}, Pending: []PendingLink{},
-		Reach: []Reachable{}, Events: h.activity.Last(eventsShown)}
+		Reach: []Reachable{}, Events: h.activity.Last(eventsShown), Problems: []Problem{}}
+	problem := func(e *errs.Error) { s.Problems = append(s.Problems, Problem{e.Code, e.Message, e.Fix}) }
 	if s.Events == nil {
 		s.Events = []Event{}
 	}
@@ -420,17 +426,22 @@ func (h *Hub) state() (State, *errs.Error) {
 			s.Requests = append(s.Requests, Waiting{r.ID, r.Name, r.SaidName, r.Address, r.BackInvite != "", r.Asked})
 		}
 	}
-	for _, p := range h.Pending() {
+	asked, e := h.Pending()
+	if e != nil {
+		problem(e)
+	}
+	for _, p := range asked {
 		s.Pending = append(s.Pending, PendingLink{p.Name, p.URL, p.State, p.Asked})
 	}
 	reach, err := peers.List(h.dir)
 	if err != nil {
-		return State{}, asError(err)
+		problem(asError(err))
+		reach = nil
 	}
 	for _, r := range reach {
 		s.Reach = append(s.Reach, Reachable{r.Name, r.URL})
 	}
-	return s, nil
+	return s
 }
 
 func asError(err error) *errs.Error {
@@ -441,11 +452,32 @@ func asError(err error) *errs.Error {
 	return errs.New("internal_error", err.Error(), "check that the hub folder can be written, then try again")
 }
 
-// offered refuses a tick for an action that no agent offers.
-func (h *Hub) offered(ticks []string) *errs.Error {
+// change is PATCH of a connection. A tick it has already may stay: a broken file offers nothing, and its owner
+// would lose the ticks with the first other change.
+func (h *Hub) change(name string, f Change) *errs.Error {
+	h.agents.offering.Lock()
+	defer h.agents.offering.Unlock()
+	if f.Allowed != nil {
+		var have []string
+		conns, _, _ := h.book.Snapshot()
+		for _, c := range conns {
+			if c.Name == name {
+				have = c.Allowed
+			}
+		}
+		if e := h.offered(*f.Allowed, have); e != nil {
+			return e
+		}
+	}
+	return h.book.Update(name, f.Allowed, f.PerHour, f.Paused)
+}
+
+// offered refuses a tick for an action that no agent offers, unless it is in have. The caller holds
+// agents.offering until the ticks are saved.
+func (h *Hub) offered(ticks, have []string) *errs.Error {
 	agents := h.agents.List()
 	for _, t := range ticks {
-		if !slices.ContainsFunc(agents, func(a Agent) bool {
+		if !slices.Contains(have, t) && !slices.ContainsFunc(agents, func(a Agent) bool {
 			return slices.ContainsFunc(a.Actions, func(o Offer) bool { return o.Agent+"/"+o.Action == t })
 		}) {
 			return errs.New("validation_error", "no agent offers "+strconv.Quote(t), "reload the list of agents and choose from their actions")
@@ -455,7 +487,9 @@ func (h *Hub) offered(ticks []string) *errs.Error {
 }
 
 func (h *Hub) invite(f inviteForm) (Invitation, *errs.Error) {
-	if e := h.offered(f.Actions); e != nil {
+	h.agents.offering.Lock()
+	defer h.agents.offering.Unlock()
+	if e := h.offered(f.Actions, nil); e != nil {
 		return Invitation{}, e
 	}
 	if !f.Other {

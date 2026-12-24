@@ -73,6 +73,10 @@ type Agents struct {
 	mu     sync.Mutex
 	all    []*loaded // fixed once NewAgents returns
 	closed bool      // no agent starts any more
+
+	// held to check that a tick is offered and save it, and to forget ticks and switch the offers, so that no tick
+	// stays for an action that is gone. Taken before mu and the book's lock; never while Tasks holds its own.
+	offering sync.Mutex
 }
 
 // NewAgents loads and starts every file. A file that cannot run is listed as broken, under its file name.
@@ -293,7 +297,9 @@ func (a *Agents) load(l *loaded, run bool) *errs.Error {
 		}
 	}
 	offers := offersOf(name, rt)
+	a.offering.Lock()
 	if e := a.forgetRest(oldName, name, offers); e != nil {
+		a.offering.Unlock()
 		if stop != nil {
 			stop()
 		}
@@ -306,6 +312,7 @@ func (a *Agents) load(l *loaded, run bool) *errs.Error {
 		l.status, l.rt, l.data, l.stop, used = "running", rt, data, stop, true
 	}
 	a.mu.Unlock()
+	a.offering.Unlock()
 	if old != nil {
 		a.close(old)
 	}

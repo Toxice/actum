@@ -56,7 +56,8 @@ func reached(t *testing.T, dir string) string {
 
 func states(h *Hub) string {
 	var out []string
-	for _, p := range h.Pending() {
+	list, _ := h.Pending()
+	for _, p := range list {
 		out = append(out, p.Name+":"+p.State)
 	}
 	return strings.Join(out, ",")
@@ -167,7 +168,7 @@ func TestLinkRefused(t *testing.T) {
 		t.Fatal(list, e)
 	}
 	secrets := []string{list[0].Key, list[0].Wait}
-	if shown := fmt.Sprint(b.hub.Pending()); strings.Contains(shown, secrets[0]) || strings.Contains(shown, secrets[1]) {
+	if shown := fmt.Sprint(states(b.hub), pendingShown(b.hub)); strings.Contains(shown, secrets[0]) || strings.Contains(shown, secrets[1]) {
 		t.Error("Pending shows a secret")
 	}
 	if e := a.hub.book.Refuse(a.request().ID); e != nil {
@@ -351,7 +352,18 @@ func TestLinkDamagedAndName(t *testing.T) {
 	if !strings.HasPrefix(got, "Dana é") || utf8.RuneCountInString(got) != 100 {
 		t.Error(got)
 	}
-	if n := accountName(); n != plainName(n) {
+	for in, want := range map[string]string{`MOR\Mor`: "Mor", "corp.example.com\\dana": "dana", "dana@corp.example.com": "dana",
+		`AzureAD\Dana Cohen`: "Dana Cohen", "Dana Cohen": "Dana Cohen", `PC\`: ""} {
+		if got := personName(in); got != want {
+			t.Errorf("personName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if n := accountName(); n != plainName(n) || strings.ContainsAny(n, `\@`) {
 		t.Error(n)
 	}
+}
+
+func pendingShown(h *Hub) []Pending {
+	list, _ := h.Pending()
+	return list
 }

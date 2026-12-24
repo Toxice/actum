@@ -139,14 +139,25 @@ func followed(p string) string {
 // within reports that the plain name p is dir or lies in it; every p is within "".
 func within(p, dir string) bool { return dir == "" || p == dir || strings.HasPrefix(p, dir+"/") }
 
-// inHub reports that abs is the hub folder or lies in it (design 5.3), also a file that does not exist yet. The
+// inHub reports that abs is a hub folder or lies in one (design 5.3), also a file that does not exist yet. The
 // folder is not walked: it can hold thousands of files.
 func inHub(abs string) bool {
+	targets := []string{abs, followed(followed(abs))}
+	// a hub may run with a folder that this process was not told of: its lock file shows it
+	for _, t := range targets {
+		for a := t; ; a = filepath.Dir(a) {
+			if i, err := os.Stat(filepath.Join(a, "hub.lock")); err == nil && !i.IsDir() {
+				return true
+			}
+			if a == filepath.Dir(a) {
+				break
+			}
+		}
+	}
 	dir, err := peers.Dir()
 	if err != nil {
-		return false // no home folder, so no hub folder
+		return false // no home folder, so no hub folder of our own
 	}
-	targets := []string{abs, followed(followed(abs))}
 	for _, t := range targets {
 		if within(plainName(t), plainName(dir)) || within(plainName(t), plainName(followed(dir))) {
 			return true

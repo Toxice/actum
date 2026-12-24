@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/toxice/actum/internal/check"
@@ -55,6 +56,8 @@ type Hub struct {
 	key    string // the control key, in control.json while we run
 	seenMu sync.Mutex
 	seen   time.Time // when a signed-in page last asked for the state
+
+	stopping atomic.Bool // the control page takes no more changes
 }
 
 const (
@@ -62,7 +65,8 @@ const (
 	headerWait  = 10 * time.Second
 	idleWait    = 2 * time.Minute
 	headerBytes = 16 << 10
-	firstWait   = 3 * time.Second // for a first hub that is still starting
+	takeWait    = 9 * time.Second // for a hub that is starting or stopping; more than stopLimit
+	probeWait   = 2 * time.Second // for one answer of that hub
 )
 
 // The whole stop takes stopLimit at most, whatever hangs; of it the agents get agentsStop, as a drain takes 5
@@ -88,12 +92,17 @@ func Run(ctx context.Context, o Options) *errs.Error {
 	if o.Port == 0 {
 		o.Port = defaultPort
 	}
-	if o.Port < 1 || o.Port > 65534 {
-		return errs.New("validation_error", "the port cannot be "+strconv.Itoa(o.Port), "choose --port from 1 to 65534: the next one is used too")
+	// below 1024 the system may refuse, and a browser leaves 80 out of Host, which we compare
+	if o.Port < 1024 || o.Port > 65534 {
+		return errs.New("validation_error", "the port cannot be "+strconv.Itoa(o.Port), "choose --port from 1024 to 65534: the next one is used too")
 	}
-	given, e := actFiles(o.Files)
+	given, empty, e := actFiles(o.Files)
 	if e != nil {
 		return e
+	}
+	// or the agents of last time would run for a mistyped folder
+	if len(empty) > 0 {
+		return errs.New("not_found", "no agent (an .act file with a server block) in "+strings.Join(empty, ", "), "name your agents' files or their folder, for example: actum hub planner.act")
 	}
 	dir, err := peers.Dir()
 	if err == nil {
@@ -107,12 +116,8 @@ func Run(ctx context.Context, o Options) *errs.Error {
 		return errs.New("internal_error", "the hub folder cannot be used: "+err.Error(), "check that it can be written, or set ACTUM_HUB_DIR")
 	}
 	defer lock.Close()
-	free, err := disk.TryLock(lock)
-	if err != nil {
-		return errs.New("internal_error", "the hub folder cannot be locked: "+err.Error(), "set ACTUM_HUB_DIR to a folder on this computer's own disk")
-	}
-	if !free {
-		return second(dir, o)
+	if done, e := takeLock(ctx, lock, dir, o); done || e != nil {
+		return e
 	}
 	defer disk.Unlock(lock)
 	control := filepath.Join(dir, "control.json")
@@ -195,7 +200,7 @@ func (h *Hub) open(given []string) *errs.Error {
 			return asError(err)
 		}
 		var e *errs.Error
-		if files, e = actFiles([]string{cwd}); e != nil {
+		if files, _, e = actFiles([]string{cwd}); e != nil {
 			return e
 		}
 		if len(files) == 0 {
@@ -217,41 +222,46 @@ func (h *Hub) open(given []string) *errs.Error {
 
 var serverBlock = regexp.MustCompile(`(?m)^\x{feff}?\s*server\s+"`)
 
-// actFiles is the given paths, absolute, with each folder replaced by its .act files that have a server block.
+// actFiles is the given paths, absolute, with each folder replaced by its .act files that have a server block;
+// empty names the paths that hold none.
 // The text is searched rather than parsed, so that a file with errors is listed as broken and not left out.
-func actFiles(paths []string) ([]string, *errs.Error) {
+func actFiles(paths []string) (out, empty []string, e *errs.Error) {
 	missing := func(err error) *errs.Error {
 		return errs.New("not_found", "cannot read "+err.Error(), "give .act files or folders that exist")
 	}
-	var out []string
+	agent := func(file string) bool {
+		src, err := os.ReadFile(file)
+		return err != nil || serverBlock.Match(src) // unreadable: listed as broken
+	}
 	for _, p := range paths {
 		abs, err := filepath.Abs(p)
 		if err != nil {
-			return nil, missing(err)
+			return nil, nil, missing(err)
 		}
 		info, err := os.Stat(abs)
 		if err != nil {
-			return nil, missing(err)
+			return nil, nil, missing(err)
 		}
-		if !info.IsDir() {
-			out = append(out, abs)
-			continue
-		}
-		entries, err := os.ReadDir(abs)
-		if err != nil {
-			return nil, missing(err)
-		}
-		for _, f := range entries {
-			if f.IsDir() || !strings.EqualFold(filepath.Ext(f.Name()), ".act") {
-				continue
+		found := []string{abs}
+		if info.IsDir() {
+			entries, err := os.ReadDir(abs)
+			if err != nil {
+				return nil, nil, missing(err)
 			}
-			file := filepath.Join(abs, f.Name())
-			if src, err := os.ReadFile(file); err != nil || serverBlock.Match(src) { // unreadable: listed as broken
-				out = append(out, file)
+			found = nil
+			for _, f := range entries {
+				if !f.IsDir() && strings.EqualFold(filepath.Ext(f.Name()), ".act") {
+					found = append(found, filepath.Join(abs, f.Name()))
+				}
 			}
 		}
+		found = slices.DeleteFunc(found, func(file string) bool { return !agent(file) })
+		if len(found) == 0 {
+			empty = append(empty, abs)
+		}
+		out = append(out, found...)
 	}
-	return out, nil
+	return out, empty, nil
 }
 
 // openFile loads one file as `actum serve` does: checked, with its own .env, host and data folder.
@@ -308,28 +318,38 @@ func isHub(port int) bool {
 	return resp.Header.Get("Actum-Hub") != ""
 }
 
-// second is what `actum hub` does when a hub runs already: it asks that one for a login link.
-func second(dir string, o Options) *errs.Error {
-	var link string
-	var e *errs.Error
-	for end := time.Now().Add(firstWait); ; time.Sleep(50 * time.Millisecond) {
-		var c *Client
-		if c, e = Dial(dir); e == nil {
-			link, e = c.Login()
+// takeLock takes hub.lock. While another process holds it, that hub is asked for a login link: done says it gave
+// one, and there is nothing left to do. A hub that is starting or stopping does not answer, so both are tried
+// again until the lock is free.
+func takeLock(ctx context.Context, lock *os.File, dir string, o Options) (done bool, e *errs.Error) {
+	for end := time.Now().Add(takeWait); ; time.Sleep(50 * time.Millisecond) {
+		free, err := disk.TryLock(lock)
+		if err != nil {
+			return false, errs.New("internal_error", "the hub folder cannot be locked: "+err.Error(), "set ACTUM_HUB_DIR to a folder on this computer's own disk")
 		}
+		if free {
+			return false, nil
+		}
+		c, e := Dial(dir)
 		if e == nil {
-			break
+			c.http.Timeout = probeWait
+			var link string
+			if link, e = c.Login(); e == nil {
+				io.WriteString(o.Out, "The hub runs already.\nHub: "+link+"\n")
+				if len(o.Files) > 0 {
+					io.WriteString(o.Out, "The files you named were not added. To add them, stop the running hub and start it with them.\n")
+				}
+				openPage(o, link)
+				return true, nil
+			}
+		}
+		if ctx.Err() != nil {
+			return true, nil // Ctrl+C while we waited
 		}
 		if time.Now().After(end) {
-			return errs.New("already_running", "a hub runs for "+dir+" but does not answer: "+e.Message, "stop it, then start again")
+			return false, errs.New("already_running", "a hub runs for "+dir+" but does not answer: "+e.Message, "stop it, then start again")
 		}
 	}
-	io.WriteString(o.Out, "The hub runs already.\nHub: "+link+"\n")
-	if len(o.Files) > 0 {
-		io.WriteString(o.Out, "The files you named were not added. To add them, stop the running hub and start it with them.\n")
-	}
-	openPage(o, link)
-	return nil
 }
 
 // openBrowser is a variable so that no test opens one.
@@ -409,6 +429,11 @@ func (q quiet) Write(p []byte) (int, error) {
 func (h *Hub) stop(page, door *http.Server, doorLn net.Listener, followed <-chan struct{}) {
 	limit, cancel := context.WithTimeout(context.Background(), stopLimit)
 	defer cancel()
+	// first: from here on a new `actum hub` waits for us, and the page takes no change
+	h.stopping.Store(true)
+	if err := os.Remove(filepath.Join(h.dir, "control.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Print(err)
+	}
 	gone := make(chan struct{})
 	go func() {
 		defer close(gone)
