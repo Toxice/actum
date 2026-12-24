@@ -1,0 +1,13 @@
+{
+  "name": "ActumHub",
+  "short_name": "ActumHub",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#12152a",
+  "theme_color": "#1b1f3b",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

@@ -1,1 +1,92 @@
-<!doctype html><meta charset="utf-8"><title>ActumHub</title><p>ActumHub runs. Its page is not built yet.
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="light dark">
+<title>ActumHub</title>
+<link rel="icon" href="icon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="hub.css">
+<script src="hub.js" defer></script>
+</head>
+<body>
+
+<svg hidden><defs>
+<symbol id="invite" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6m3-3h-6"/></symbol>
+<symbol id="link" viewBox="0 0 24 24"><path d="M9 17H7A5 5 0 0 1 7 7h2m6 0h2a5 5 0 1 1 0 10h-2m-7-5h8"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><rect width="5" height="18" x="14" y="3" rx="1"/><rect width="5" height="18" x="5" y="3" rx="1"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></symbol>
+<symbol id="stop" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/></symbol>
+<symbol id="reload" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+<symbol id="key" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5"/></symbol>
+</defs></svg>
+
+<div id="hub" hidden>
+<header class="top"><img src="icon.svg" alt=""><h1>ActumHub</h1>
+  <button type="button" id="logins-open" class="quiet private" aria-label="Signed-in windows"><svg class="i" aria-hidden="true"><use href="#key"/></svg><span>Signed-in windows</span></button></header>
+<main>
+<div id="problems"></div>
+<div id="alert" class="error alert" role="alert" hidden><span class="text"></span><button type="button" id="alert-close" class="quiet">Close</button></div>
+<section id="waiting" class="waiting" aria-labelledby="waiting-title" hidden><h2 id="waiting-title">Waiting for you</h2><ul id="waiting-list"></ul></section>
+
+<div id="board" class="board"><svg id="wires" class="wires" aria-hidden="true"></svg>
+<section id="first" class="first" hidden><h2>Your agents are ready. Invite someone to use them.</h2>
+  <p class="soft">An invite is a link that works once, for 24 hours. When your friend uses it, you are asked here first. Nobody reaches an agent until you say yes and tick what they may use.</p>
+  <div class="acts"><button type="button" id="invite-first" class="main"><svg class="i" aria-hidden="true"><use href="#invite"/></svg>Invite someone</button><button type="button" id="connect-first"><svg class="i" aria-hidden="true"><use href="#link"/></svg>I got a link</button></div></section>
+<section id="people" class="side people" hidden><header><h2>People</h2><div><button type="button" id="invite-open" class="main"><svg class="i" aria-hidden="true"><use href="#invite"/></svg>Invite</button><button type="button" id="connect-open">I got a link</button></div></header>
+  <div id="people-list" class="side"></div></section>
+<section class="side agents"><header><h2>Your agents</h2></header>
+  <p id="no-agents" class="soft" hidden>No agents yet. Start ActumHub with your agent files to see them here.</p>
+  <div id="agent-list" class="side"></div></section>
+</div>
+
+<section class="activity"><h2>Activity</h2>
+<p id="quiet" class="soft" hidden>Nothing yet. Every call to your agents is listed here.</p>
+<ol id="events" hidden></ol></section>
+</main></div>
+
+<div id="signedout" class="full" hidden><img src="icon.svg" alt=""><h2>This window is not signed in</h2><p class="soft">Click the ActumHub icon on your desktop or in the Start menu. It opens a window that is signed in.</p>
+  <form id="signin-form"><label>Or paste a sign-in link<input type="text" id="signin-link" required autocomplete="off" placeholder="The link that actum hub shows"></label><p id="signin-error" class="error" role="alert" hidden></p><button id="signin-go" class="main">Sign in</button></form></div>
+<div id="off" class="full" hidden><img src="icon.svg" alt=""><h2>ActumHub is not running</h2><p class="soft">Click the ActumHub icon on your desktop or in the Start menu to start it. This page comes back by itself.</p></div>
+
+<dialog id="invite-dialog" aria-labelledby="invite-title"><form id="invite-form"><h2 id="invite-title">Invite someone</h2>
+  <label>What do you call them?<input type="text" id="invite-name" required autocomplete="off" dir="auto"><span class="small soft">Small letters, digits and _. Your agents see this name, and only you can change it.</span></label>
+  <label class="tick"><input type="checkbox" id="invite-other"><span><b>They do not use ActumHub</b>You get a key and an address to paste into their program</span></label>
+  <div id="invite-picks" class="picks" hidden></div>
+  <p class="error" role="alert" hidden></p>
+  <footer><button type="button" class="quiet" data-close>Cancel</button><button id="invite-go" class="main">Make the link</button></footer></form></dialog>
+<dialog id="made-dialog" aria-labelledby="made-title"><form id="made-form"><h2 id="made-title"></h2>
+  <div id="made-body" class="picks"></div>
+  <p class="error" role="alert" hidden></p>
+  <footer><button type="button" class="quiet" data-close>Close</button></footer></form></dialog>
+<dialog id="connect-dialog" aria-labelledby="connect-title"><form id="connect-form"><h2 id="connect-title">Connect to someone</h2>
+  <label>The link they sent you<input type="text" id="connect-link" required autocomplete="off" placeholder="Paste it here"></label>
+  <label>What do you call them?<input type="text" id="connect-name" required autocomplete="off" dir="auto" placeholder="maya"></label>
+  <label class="tick"><input type="checkbox" id="connect-back" checked><span><b>Let them ask to reach my agents too</b>You still confirm it here first</span></label>
+  <p class="error" role="alert" hidden></p>
+  <footer><button type="button" class="quiet" data-close>Cancel</button><button id="connect-go" class="main">Ask to connect</button></footer></form></dialog>
+<dialog id="confirm-dialog" aria-labelledby="confirm-title"><form id="confirm-form"><h2 id="confirm-title"></h2><p id="confirm-about" class="soft"></p>
+  <div id="confirm-picks" class="picks"></div>
+  <label>Most calls in an hour<input type="number" id="confirm-limit" required min="1" max="10000"></label>
+  <label id="confirm-back-row" class="tick"><input type="checkbox" id="confirm-back"><span><b id="confirm-back-title"></b><span id="confirm-back-about"></span></span></label>
+  <p class="soft gone" role="status" hidden></p>
+  <p class="error" role="alert" hidden></p>
+  <footer><button type="button" class="quiet" data-close>Not now</button><button id="confirm-go" class="main"></button></footer></form></dialog>
+<dialog id="change-dialog" aria-labelledby="change-title"><form id="change-form"><h2 id="change-title"></h2>
+  <div id="change-picks" class="picks"></div>
+  <label id="change-limit-row">Most calls in an hour<input type="number" id="change-limit" required min="1" max="10000"></label>
+  <p class="soft gone" role="status" hidden></p>
+  <p class="error" role="alert" hidden></p>
+  <footer><button type="button" id="change-remove" class="quiet danger push"></button><button type="button" id="change-stop" class="quiet danger">Stop asking them</button><button type="button" class="quiet" data-close>Cancel</button><button id="change-go" class="main">Save</button></footer></form></dialog>
+<dialog id="remove-dialog" aria-labelledby="remove-title"><form id="remove-form"><h2 id="remove-title"></h2><p id="remove-about"></p>
+  <p class="soft gone" role="status" hidden></p>
+  <p class="error" role="alert" hidden></p>
+  <footer><button type="button" id="remove-keep" class="quiet" data-close></button><button id="remove-go" class="main"></button></footer></form></dialog>
+<dialog id="logins-dialog" aria-labelledby="logins-title"><form id="logins-form"><h2 id="logins-title">Signed-in windows</h2><p class="soft">Only windows on this computer can control your agents. A window that is not used for 30 days is signed out.</p>
+  <ul id="logins-list" class="logins"></ul>
+  <p class="error" role="alert" hidden></p>
+  <footer><button type="button" class="main" data-close>Done</button></footer></form></dialog>
+</body>
+</html>
