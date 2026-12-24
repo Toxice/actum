@@ -580,31 +580,45 @@ func shortWrite(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { writeWait = old }) // after the server of the test has closed
 }
 
-func TestDoorUnreadAnswerGivesThePlaceBack(t *testing.T) {
-	shortWrite(t, time.Second)
-	d := newDoorRig(t)
-	d.s.Close()
-	d.s = httptest.NewUnstartedServer(d.hub.door())
-	d.s.Config.ConnState = func(c net.Conn, s http.ConnState) {
-		if s == http.StateNew {
-			c.(*net.TCPConn).SetWriteBuffer(4 << 10) // else the system takes megabytes by itself
-		}
+// pipes is a listener whose connections have no buffer, so an answer that nobody reads blocks as soon as it is
+// longer than the server's own 4 KB.
+type pipes chan net.Conn
+
+func (p pipes) Accept() (net.Conn, error) {
+	if c, ok := <-p; ok {
+		return c, nil
 	}
-	d.s.Start()
-	t.Cleanup(d.s.Close)
+	return nil, net.ErrClosed
+}
+func (p pipes) Close() error   { return nil }
+func (p pipes) Addr() net.Addr { return &net.TCPAddr{} }
+
+func TestDoorUnreadAnswerGivesThePlaceBack(t *testing.T) {
+	shortWrite(t, time.Second) // long enough to fill every place on a busy computer
+	d := newDoorRig(t)
 	key := d.connected("dana", 100, "echo")
-	r := d.do("POST", "/agents/cook/echo", key, strings.Replace(sendBody, "hello", strings.Repeat("a", 1000<<10), 1))
+	r := d.do("POST", "/agents/cook/echo", key, strings.Replace(sendBody, "hello", strings.Repeat("a", 20<<10), 1))
 	var out struct{ Result struct{ Task a2a.Task } }
 	if r.status != 200 || json.Unmarshal([]byte(r.body), &out) != nil {
 		t.Fatal(r.status)
 	}
 	get := `{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"` + out.Result.Task.ID + `"}}`
+	conns := make(pipes)
+	srv := &http.Server{Handler: d.s.Config.Handler} // the same door: it counts the places
+	go srv.Serve(conns)
+	t.Cleanup(func() { close(conns); srv.Close() })
 	for range heldPerConn {
-		c, _ := d.dial()
-		c.(*net.TCPConn).SetReadBuffer(4 << 10)
-		io.WriteString(c, "POST /agents/cook/echo HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer "+key+"\r\nContent-Type: application/json\r\nContent-Length: "+strconv.Itoa(len(get))+"\r\n\r\n"+get)
+		ours, theirs := net.Pipe()
+		t.Cleanup(func() { ours.Close() })
+		conns <- theirs
+		io.WriteString(ours, "POST /agents/cook/echo HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer "+key+"\r\nContent-Type: application/json\r\nContent-Length: "+strconv.Itoa(len(get))+"\r\n\r\n"+get)
+		if _, err := ours.Read(make([]byte, 1)); err != nil { // the answer has started; the rest is never read
+			t.Fatal(err)
+		}
 	}
-	wait(t, func() bool { return d.do("GET", "/offers", key, "").status == 429 })
+	if r := d.do("GET", "/offers", key, ""); r.status != 429 {
+		t.Fatal(r)
+	}
 	wait(t, func() bool { return d.do("GET", "/offers", key, "").status == 200 })
 }
 
