@@ -64,9 +64,12 @@ async function api(method, path, body) {
   return data;
 }
 
+// sentence: the hub's errors are parts of a line in a terminal, without a capital or a full stop
+const sentence = s => s && s[0].toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? "" : ".");
+
 function showError(box, e) {
   const to = box.querySelector(":scope > .text") || box;
-  to.replaceChildren(...e ? [theirs(e.message), " ", theirs(e.fix || "")] : []);
+  to.replaceChildren(...e ? [theirs(sentence(e.message)), " ", theirs(sentence(e.fix || ""))] : []);
   box.hidden = !e;
 }
 
@@ -264,7 +267,7 @@ function agentCard(a) {
   const words = { running: "Running", stopped: "Stopped", broken: "Has an error" };
   const card = h("article", { class: a.status === "stopped" ? "card agent idle" : "card agent", "data-key": a.file },
     h("div", { class: "row" }, h("h3", {}, theirs(pretty(a.name))), h("span", { class: "status " + a.status }, words[a.status])),
-    ...a.problems.map(p => h("div", { class: "problem" }, theirs((p.where ? p.where + ": " : "") + p.message, "b"), theirs(p.fix))));
+    ...a.problems.map(p => h("div", { class: "problem" }, theirs((p.where ? p.where + ": " : "") + sentence(p.message), "b"), theirs(sentence(p.fix)))));
   if (a.actions.length) card.append(h("ul", {}, ...a.actions.map(x => {
     const tick = a.name + "/" + x.name;
     const may = state.connections.filter(c => c.allowed.includes(tick));
@@ -288,7 +291,7 @@ function agentCard(a) {
 
 function eventRow(e) {
   const at = new Date(e.at);
-  const end = { COMPLETED: "Answered in " + (e.took_ns / 1e9).toFixed(1) + " s", FAILED: "Failed", CANCELED: "Stopped" }[e.state] || e.state;
+  const end = { COMPLETED: e.took_ns < 1e8 ? "Answered at once" : "Answered in " + (e.took_ns / 1e9).toFixed(1) + " s", FAILED: "Failed", CANCELED: "Stopped" }[e.state] || e.state;
   return h("li", { "data-key": [e.at, e.conn, e.agent, e.action].join() },
     h("time", { class: "soft", datetime: e.at }, when(at)),
     h("span", {}, h("b", {}, pretty(e.conn)), " used " + pretty(e.action)),
@@ -602,5 +605,5 @@ document.addEventListener("visibilitychange", () => document.hidden ? clearTimeo
 addEventListener("storage", poll); // another window signed in or out
 addEventListener("hashchange", () => takeCode().then(poll));
 
-navigator.serviceWorker?.register("sw.js");
+navigator.serviceWorker?.register("sw.js").catch(() => {}); // without it only the page for a stopped hub is missing
 takeCode().then(poll);

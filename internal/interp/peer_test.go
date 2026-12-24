@@ -112,9 +112,13 @@ func TestAskPeerRefused(t *testing.T) {
 	for status, fix := range map[int]string{401: "actum hub", 403: "actum hub", 404: "actum hub", 429: "wait 120 seconds and try again"} {
 		d.status, d.after = status, "120"
 		_, err := rt.Call(context.Background(), "text", nil)
-		if err == nil || err.Code != "peer_refused" || !strings.Contains(err.Fix, fix) || strings.Contains(err.Message, doorKey) || !strings.Contains(err.Message, "***") {
+		if err == nil || err.Code != "peer_refused" || !strings.Contains(err.Fix, fix) || !strings.HasPrefix(err.Message, "dana ") {
 			t.Errorf("%d: %+v", status, err)
 		}
+	}
+	d.status = 500 // the door's own words, in which it repeats the key
+	if _, err := rt.Call(context.Background(), "text", nil); err == nil || strings.Contains(err.Message, doorKey) || !strings.Contains(err.Message, "***") {
+		t.Errorf("500: %+v", err)
 	}
 	d.status, d.after = 429, "Thu, 24 Dec 2026 10:00:00 GMT"
 	if _, err := rt.Call(context.Background(), "text", nil); err == nil || strings.Contains(err.Fix, "2026") {

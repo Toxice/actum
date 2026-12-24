@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -531,15 +532,16 @@ func TestControlRefusesChangesWhileStopping(t *testing.T) {
 	c.state()
 }
 
-// freePort is a port that is free, as the one after it.
+// freePort is a port that is free, as the one after it. It is a random one rather than the next that the system
+// gives out, which another test's server or connection takes a moment later.
 func freePort(t *testing.T) int {
 	t.Helper()
-	for range 50 {
-		a, err := net.Listen("tcp", "127.0.0.1:0")
+	for range 200 {
+		p := 2000 + 2*rand.IntN(4000)
+		a, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(p))
 		if err != nil {
-			t.Fatal(err)
+			continue
 		}
-		p := a.Addr().(*net.TCPAddr).Port
 		b, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(p+1))
 		a.Close()
 		if err == nil {
