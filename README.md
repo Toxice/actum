@@ -204,9 +204,9 @@ The hub runs your agents on your computer. Its page, at `http://127.0.0.1:7717`,
 
 Try it with two hubs on one computer:
 
-1. Run `actum hub examples/calendar_agent.act`. On the page, invite a friend by name, such as `dana`, and copy the link.
-2. In another folder, set `ACTUM_HUB_DIR` to a new folder, run `actum hub --port 7727`, then `actum connect <link> --as dana` with the link from step 1.
-3. On your page, confirm dana's request and tick `calendar/ask_calendar`. A program in the second hub can now ask: `ASK("dana/calendar/ask_calendar", "2026-12-29")`.
+1. Your side: run `actum hub examples/calendar_agent.act`. On the page, press Invite, call your friend `sam`, and copy the link.
+2. Your friend's side, in a second terminal: set `ACTUM_HUB_DIR` to a new folder, go to a folder that has an `.act` file with a `server` block, and run `actum hub --port 7727`. In a third terminal with the same `ACTUM_HUB_DIR`, run `actum connect <link> --as dana`. `dana` is what your friend calls you.
+3. Your side again: confirm Sam and tick "Ask calendar". Within a minute (seconds while your friend's page is open), a program on your friend's side can ask you: `ASK("dana/calendar/ask_calendar", "2026-12-29")`.
 
 The page is also an app you can install. `actum hub --terminal` shows the same hub in the terminal, and `actum hub --install` makes an icon that starts it.
 
