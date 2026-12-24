@@ -228,3 +228,51 @@ func linkDir(t *testing.T, to, link string) {
 		}
 	}
 }
+
+// A folder with a hub.lock is a hub's, also when this process was not told of it (ACTUM_HUB_DIR points elsewhere).
+func TestAnyHubFolderIsClosed(t *testing.T) {
+	root := t.TempDir()
+	hub := filepath.Join(root, "otherhub")
+	t.Setenv("ACTUM_HUB_DIR", filepath.Join(root, "mine"))
+	os.MkdirAll(filepath.Join(hub, "tasks"), 0o700)
+	for _, f := range []string{"hub.lock", "control.json"} {
+		os.WriteFile(filepath.Join(hub, f), []byte("{}"), 0o600)
+	}
+	os.WriteFile(filepath.Join(root, "notes.txt"), []byte("n"), 0o600)
+	src := `script "read" { input { p: str }, allow { read = ["` + filepath.ToSlash(root) + `"] }, do { READ(input.p) } }
+script "write" { input { p: str }, allow { write = ["` + filepath.ToSlash(root) + `"] }, do { WRITE(input.p, "x") } }
+script "literal" { do { READ("` + filepath.ToSlash(hub) + `/control.json") } }
+`
+	rt := newRT(t, src, &host.Real{})
+	closed := func(name, p string) {
+		t.Helper()
+		args := ""
+		if p != "" {
+			args = `{"p":"` + filepath.ToSlash(p) + `"}`
+		}
+		if got := call(t, rt, name, args); got != "!permission_denied" {
+			t.Errorf("%s %s: %s", name, p, got)
+		}
+	}
+	closed("literal", "")
+	for _, p := range []string{hub, filepath.Join(hub, "control.json"), filepath.Join(hub, "tasks", "new.json")} {
+		closed("read", p)
+		closed("write", p)
+	}
+	if runtime.GOOS == "windows" {
+		closed("read", filepath.Join(root, "OTHERHUB.", "control.json::$DATA"))
+	}
+	linkDir(t, filepath.Join(hub, "tasks"), filepath.Join(root, "inside"))
+	linkDir(t, hub, filepath.Join(root, "link"))
+	closed("read", filepath.Join(root, "link", "control.json"))
+	closed("write", filepath.Join(root, "inside", "new.json"))
+	if got := call(t, rt, "read", `{"p":"`+filepath.ToSlash(filepath.Join(root, "notes.txt"))+`"}`); got != `"n"` {
+		t.Error("a neighbour:", got)
+	}
+	proto := newRT(t, `script "g" { do { GRPC("grpcs://h.example:443/p.S/M", {}).proto("other/x.proto") } }`, nil)
+	os.MkdirAll(filepath.Join(proto.Prog.Dir, "other"), 0o700)
+	os.WriteFile(filepath.Join(proto.Prog.Dir, "other", "hub.lock"), nil, 0o600)
+	if got := call(t, proto, "g", ""); got != "!permission_denied" {
+		t.Error("proto:", got)
+	}
+}

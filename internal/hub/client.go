@@ -48,7 +48,7 @@ func Dial(dir string) (*Client, *errs.Error) {
 		return nil, asError(err)
 	}
 	defer lock.Close()
-	// shortcut: a hub that starts in the instant we hold the lock takes it for another hub; the user starts it again
+	// a hub that starts in the instant we hold the lock finds it taken, and tries again (takeLock)
 	free, err := disk.TryLock(lock)
 	if err != nil {
 		return nil, asError(err)

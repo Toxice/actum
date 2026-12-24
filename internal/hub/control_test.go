@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/interp"
 	"github.com/toxice/actum/internal/peers"
@@ -430,6 +431,106 @@ func TestControlOffers(t *testing.T) {
 	c.want(404, "GET", "/api/reach/nobody/offers", "")
 }
 
+// A tick that the connection has stays allowed in a change, though nothing offers it now.
+func TestControlKeepsOldTicks(t *testing.T) {
+	t.Parallel()
+	c := newControlRig(t)
+	c.connected("dana", 0, "echo")
+	c.hub.agents = c.g.agents(c.g.write("broken/cook.act", "nonsense"))
+	c.h = c.hub.control()
+	c.want(200, "PATCH", "/api/connections/dana", `{"allowed":["cook/echo"],"per_hour":7}`)
+	c.want(400, "PATCH", "/api/connections/dana", `{"allowed":["cook/echo","cook/hi"]}`)
+	if s := c.state(); len(s.Connections[0].Allowed) != 1 || s.Connections[0].PerHour != 7 {
+		t.Fatalf("%+v", s.Connections)
+	}
+}
+
+func TestControlNoTickDuringAReload(t *testing.T) {
+	t.Parallel()
+	c := newControlRig(t)
+	c.connected("dana", 0, "echo")
+	var other struct{ Key string }
+	forgot, goOn := make(chan struct{}), make(chan struct{})
+	c.hub.agents.forget = func(agent string, offered []string) *errs.Error {
+		e := c.hub.book.Forget(agent, offered)
+		forgot <- struct{}{}
+		<-goOn
+		return e
+	}
+	c.g.write("cook.act", notes("cook", "echo"))
+	reloaded := make(chan *errs.Error)
+	go func() { reloaded <- c.hub.agents.Reload("cook") }()
+	<-forgot // the ticks are dropped, the new offers are not there yet
+	answers := make(chan int, 2)
+	go func() {
+		answers <- c.ask("PATCH", "/api/connections/dana", `{"allowed":["cook/echo","cook/hi"]}`).status
+	}()
+	go func() {
+		r := c.ask("POST", "/api/invites", `{"name":"bot","other":true,"actions":["cook/hi"]}`)
+		json.Unmarshal([]byte(r.body), &other)
+		answers <- r.status
+	}()
+	select {
+	case s := <-answers:
+		t.Error("a change was answered during the switch:", s)
+		answers <- s
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(goOn)
+	if e := <-reloaded; e != nil {
+		t.Fatal(e)
+	}
+	for range 2 {
+		if s := <-answers; s != 400 {
+			t.Error(s)
+		}
+	}
+	if s := c.state(); len(s.Connections) != 1 || strings.Join(s.Connections[0].Allowed, " ") != "cook/echo" {
+		t.Errorf("%+v", s.Connections)
+	}
+}
+
+func TestControlStateWithDamagedFiles(t *testing.T) {
+	t.Parallel()
+	c := newControlRig(t)
+	if s := c.state(); s.Problems == nil || len(s.Problems) != 0 {
+		t.Fatalf("%+v", s.Problems)
+	}
+	for _, f := range []string{"reach.json", "pending.json"} {
+		os.WriteFile(filepath.Join(c.dir, f), []byte("{broken"), 0o600)
+	}
+	body := c.want(200, "GET", "/api/state", "")
+	var s State
+	json.Unmarshal([]byte(body), &s)
+	if len(s.Problems) != 2 || len(s.Agents) != 1 || s.Reach == nil || s.Pending == nil {
+		t.Fatal(body)
+	}
+	for i, f := range []string{"pending.json", "reach.json"} {
+		if p := s.Problems[i]; p.Code != "internal_error" || !strings.Contains(p.Message, f) || p.Fix == "" {
+			t.Error(p)
+		}
+	}
+}
+
+func TestControlRefusesChangesWhileStopping(t *testing.T) {
+	t.Parallel()
+	c := newControlRig(t)
+	code := c.hub.logins.Link()
+	c.hub.stopping.Store(true)
+	for _, r := range changing {
+		headers := []string{}
+		if r[1] == "/api/login" {
+			headers = []string{"X-Actum-Hub", c.hub.key}
+		}
+		if body := c.want(503, r[0], r[1], "{}", headers...); !strings.Contains(body, "the hub is stopping") {
+			t.Error(r, body)
+		}
+	}
+	c.want(503, "POST", "/api/login/trade", `{"code":"`+code+`"}`, "X-Actum-Login", "")
+	c.want(401, "POST", "/api/invites", "{}", "X-Actum-Login", "")
+	c.state()
+}
+
 // freePort is a port that is free, as the one after it.
 func freePort(t *testing.T) int {
 	t.Helper()
@@ -793,11 +894,39 @@ action "slow" {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the action does not run")
 	}
+	c := r.client()
 	began := time.Now()
-	r.stop()
-	if d := time.Since(began); d > 8*time.Second {
+	r.cancel()
+	control := filepath.Join(dir, "control.json")
+	for end := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(control); os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("control.json stays while the hub stops")
+		}
+	}
+	if _, e := c.Invite("late", false, nil); e == nil || e.Code != "hub_stopping" {
+		t.Error("a change while stopping:", e)
+	}
+	// typed now, a new hub waits for the old one and takes over
+	next := start(t, dir, Options{})
+	if strings.Contains(next.out.String(), "already") {
+		t.Error(next.out)
+	}
+	select {
+	case e := <-r.err:
+		r.err <- nil
+		if e != nil {
+			t.Error(e)
+		}
+	case <-time.After(time.Second):
+		t.Error("the old hub still runs")
+	}
+	if d := time.Since(began); d > 9*time.Second {
 		t.Error(d)
 	}
+	next.stop()
 	if s := <-got; !strings.Contains(s, "TASK_STATE_FAILED") {
 		t.Error(s)
 	}
@@ -879,5 +1008,223 @@ func TestStopWhateverHangs(t *testing.T) { // not parallel: it changes the limit
 	close(hang) // the hung stop holds the lock of the agent until here
 	if e := c.hub.agents.Start("cook"); e == nil {
 		t.Error("started while stopping")
+	}
+}
+
+func TestRunNamedPathsWithoutAnAgent(t *testing.T) {
+	g := newAgentRig(t)
+	dir, _ := hubDir(t)
+	file := g.write("notes.act", notes("notes", "hi"))
+	lib := g.write("lib/lib.act", `action "x" { description = "x" output = str do { "x" } }`)
+	empty := t.TempDir()
+	t.Chdir(g.dir) // holds an agent that was not named
+	for _, files := range [][]string{{empty}, {lib}, {filepath.Dir(lib)}, {file, empty}} {
+		e := Run(context.Background(), Options{Files: files, Port: freePort(t), Out: io.Discard})
+		if e == nil || e.Code != "not_found" || !strings.Contains(e.Message, files[len(files)-1]) {
+			t.Fatal(files, e)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "hub.json")); !os.IsNotExist(err) {
+		t.Error("something was loaded")
+	}
+}
+
+func TestRunPortRange(t *testing.T) {
+	hubDir(t)
+	for _, port := range []int{-1, 1, 80, 1023, 65535} {
+		e := Run(context.Background(), Options{Port: port, Out: io.Discard})
+		if e == nil || e.Code != "validation_error" || !strings.Contains(e.Fix, "1024 to 65534") {
+			t.Error(port, e)
+		}
+	}
+}
+
+// A first hub that fails to start, or ends, lets go of the lock: the one that waits takes over.
+func TestRunTakesOverAFreedLock(t *testing.T) {
+	g := newAgentRig(t)
+	dir, _ := hubDir(t)
+	os.MkdirAll(dir, 0o700)
+	lock, err := os.OpenFile(filepath.Join(dir, "hub.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if ok, err := disk.TryLock(lock); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	go func() { time.Sleep(300 * time.Millisecond); disk.Unlock(lock) }()
+	r := start(t, dir, Options{Files: []string{g.write("notes.act", notes("notes", "hi"))}})
+	if strings.Contains(r.out.String(), "already") {
+		t.Error(r.out)
+	}
+}
+
+// The control.json of a crashed hub goes before anything that can fail.
+func TestRunRemovesAnOldControlFile(t *testing.T) {
+	g := newAgentRig(t)
+	dir, _ := hubDir(t)
+	os.MkdirAll(dir, 0o700)
+	control := filepath.Join(dir, "control.json")
+	os.WriteFile(control, []byte(`{"port":1,"key":"old"}`), 0o600)
+	port := freePort(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if e := Run(context.Background(), Options{Files: []string{g.write("notes.act", notes("notes", "hi"))}, Port: port, Out: io.Discard}); e == nil || e.Code != "port_in_use" {
+		t.Fatal(e)
+	}
+	if _, err := os.Stat(control); !os.IsNotExist(err) {
+		t.Error("the old control.json is left")
+	}
+}
+
+// allowed is the ticks of the only connection.
+func allowed(t *testing.T, c *Client) string {
+	t.Helper()
+	s, e := c.State()
+	if e != nil || len(s.Connections) != 1 {
+		t.Fatal(s, e)
+	}
+	return strings.Join(s.Connections[0].Allowed, " ")
+}
+
+// An action that is removed from a file loses its ticks, at the next start and at a reload.
+func TestRunForgetsTicks(t *testing.T) {
+	g := newAgentRig(t)
+	dir, _ := hubDir(t)
+	file := g.write("notes.act", notes("notes", "hi", "bye", "ho"))
+	r := start(t, dir, Options{Files: []string{file}})
+	if _, e := r.client().Invite("bot", true, []string{"notes/hi", "notes/bye", "notes/ho"}); e != nil {
+		t.Fatal(e)
+	}
+	r.stop()
+	g.write("notes.act", notes("notes", "hi", "ho"))
+	r = start(t, dir, Options{})
+	c := r.client()
+	if got := allowed(t, c); got != "notes/hi notes/ho" {
+		t.Fatal("after the start:", got)
+	}
+	g.write("notes.act", notes("notes", "hi"))
+	if e := c.Agent("notes", "reload"); e != nil {
+		t.Fatal(e)
+	}
+	if got := allowed(t, c); got != "notes/hi" {
+		t.Fatal("after the reload:", got)
+	}
+}
+
+// A reload waits for the calls that run on the old version.
+func TestRunReloadDrains(t *testing.T) {
+	g := newAgentRig(t)
+	dir, _ := hubDir(t)
+	asked, release := make(chan struct{}, 1), make(chan struct{})
+	their := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked <- struct{}{}
+		<-release
+		io.WriteString(w, "ok")
+	}))
+	defer their.Close()
+	src := `server "wait" {
+  description = "Waits"
+  a2a { actions = [slow], version = "1.0.0" }
+}
+action "slow" {
+  description = "Waits."
+  input { q: str = "x" "Q" }
+  output = str
+  do { GET("` + their.URL + `").text() }
+}
+`
+	r := start(t, dir, Options{Files: []string{g.write("wait.act", src)}})
+	c := r.client()
+	other, e := c.Invite("bot", true, []string{"wait/slow"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	got := make(chan string, 1)
+	go func() { got <- send(other.Addresses[0].URL, other.Key) }()
+	<-asked
+	reloaded := make(chan *errs.Error, 1)
+	go func() { reloaded <- c.Agent("wait", "reload") }()
+	select {
+	case e := <-reloaded:
+		t.Error("the reload did not wait:", e)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	if s := <-got; !strings.Contains(s, "TASK_STATE_COMPLETED") {
+		t.Error(s)
+	}
+}
+
+// send is the answer to one message to the action at url.
+func send(url, key string) string {
+	q, _ := http.NewRequest("POST", url, strings.NewReader(sendBody))
+	q.Header.Set("Authorization", "Bearer "+key)
+	q.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(q)
+	if err != nil {
+		return err.Error()
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return string(b)
+}
+
+// While a signed-in page is open, a request we sent is asked about often, not once a minute.
+func TestRunPageOpenAsksOften(t *testing.T) {
+	g := newAgentRig(t)
+	dir, _ := hubDir(t)
+	old := watchedPause
+	watchedPause = 20 * time.Millisecond
+	t.Cleanup(func() { watchedPause = old }) // after the hub has stopped
+	port := freePort(t)
+	r := start(t, dir, Options{Files: []string{g.write("notes.act", notes("notes", "hi"))}, Port: port})
+	c := r.client()
+	invite, e := c.Invite("me_in", false, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e := c.Connect(invite.Link, "me_out", false); e != nil {
+		t.Fatal(e)
+	}
+	link, e := c.Login()
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, code, _ := strings.Cut(link, "#login=")
+	login, e := c.Trade(code, "page")
+	if e != nil {
+		t.Fatal(e)
+	}
+	time.Sleep(300 * time.Millisecond) // the ask that Connect itself sets off is over
+	s, _ := c.State()
+	if len(s.Requests) != 1 {
+		t.Fatal(s)
+	}
+	if e := c.Confirm(s.Requests[0].ID, nil, 0, false); e != nil {
+		t.Fatal(e)
+	}
+	for end := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		q, _ := http.NewRequest("GET", "http://127.0.0.1:"+strconv.Itoa(port)+"/api/state", nil)
+		q.Header.Set("X-Actum-Login", login)
+		resp, err := http.DefaultClient.Do(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s State
+		err = json.NewDecoder(resp.Body).Decode(&s)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(s.Reach) == 1 {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("not asked about while a page is open", s.Pending)
+		}
 	}
 }

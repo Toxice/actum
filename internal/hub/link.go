@@ -86,16 +86,16 @@ func (h *Hub) savePending(list []pending) *errs.Error {
 	return nil
 }
 
-// Pending is what we asked for and do not have yet. A damaged file shows as nothing; Connect and follow report it.
-func (h *Hub) Pending() []Pending {
+// Pending is what we asked for and do not have yet. A damaged file shows as nothing, with its error.
+func (h *Hub) Pending() ([]Pending, *errs.Error) {
 	h.links.Lock()
 	defer h.links.Unlock()
-	list, _ := h.loadPending()
+	list, e := h.loadPending()
 	var out []Pending
 	for _, p := range list {
 		out = append(out, Pending{p.Name, p.Address, p.State, p.Asked})
 	}
-	return out
+	return out, e
 }
 
 // forgetPending stops asking, or clears a refused or failed entry.
@@ -155,16 +155,22 @@ func plain(s string, most int) string {
 	return string(r[:min(len(r), most)])
 }
 
-// accountName is the computer account's display name, else its user name (without a Windows domain).
+// personName is s without the name of a computer or a domain: what follows `\`, what precedes "@".
+func personName(s string) string {
+	s, _, _ = strings.Cut(s[strings.LastIndex(s, `\`)+1:], "@")
+	return s
+}
+
+// accountName is the computer account's display name, else its user name. Neither tells which computer it is.
 func accountName() string {
 	u, err := user.Current()
 	if err != nil {
 		return ""
 	}
-	if n := plainName(u.Name); n != "" {
+	if n := plainName(personName(u.Name)); n != "" {
 		return n
 	}
-	return plainName(u.Username[strings.LastIndex(u.Username, `\`)+1:])
+	return plainName(personName(u.Username))
 }
 
 func inUse(name string) *errs.Error {
@@ -310,7 +316,14 @@ func (h *Hub) confirm(id string, allowed []string, perHour int, back bool) *errs
 			return errs.New("validation_error", "the address they sent is one of this computer", "confirm without \"Also ask to reach\", or ask them for a link")
 		}
 	}
-	c, e := h.book.Confirm(id, allowed, perHour)
+	c, e := func() (Connection, *errs.Error) { // no action goes away between the check and the save
+		h.agents.offering.Lock()
+		defer h.agents.offering.Unlock()
+		if e := h.offered(allowed, nil); e != nil {
+			return Connection{}, e
+		}
+		return h.book.Confirm(id, allowed, perHour)
+	}()
 	if e != nil || !back {
 		return e
 	}
