@@ -279,11 +279,14 @@ func (rt *Runtime) RunCodeMode(ctx context.Context, c *ast.Chain) (any, *errs.Er
 	})
 }
 
+// PanicPrefix starts the message of the error a panic became; a server for strangers must not pass the rest on.
+const PanicPrefix = "internal panic: "
+
 // guard turns a Go panic into an internal_error, so one bad call never crashes the process.
 func guard(fn func() (any, *errs.Error)) (v any, err *errs.Error) {
 	defer func() {
 		if r := recover(); r != nil {
-			v, err = nil, errs.New("internal_error", fmt.Sprintf("internal panic: %v", r), "this is a bug in actum; report it together with the code that caused it")
+			v, err = nil, errs.New("internal_error", fmt.Sprintf(PanicPrefix+"%v", r), "this is a bug in actum; report it together with the code that caused it")
 		}
 	}()
 	return fn()
