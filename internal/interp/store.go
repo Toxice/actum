@@ -113,6 +113,9 @@ func saveStep(f *frame, s *ast.Step) (any, *errs.Error) {
 		return nil, err
 	}
 	defer f.holds.drop(k)
+	if err := f.check(); err != nil { // the key, the value or the lock may have outlasted the call
+		return nil, err
+	}
 	if serr := st.Set(k, f.it); serr != nil {
 		return nil, f.hostErr(serr)
 	}

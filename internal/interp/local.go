@@ -320,6 +320,9 @@ func writeStep(f *frame, s *ast.Step) (any, *errs.Error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := f.check(); err != nil { // working out the text may have outlasted the call
+		return nil, err
+	}
 	if e := h.WriteFile(p, []byte(text)); e != nil {
 		return nil, f.hostErr(e)
 	}

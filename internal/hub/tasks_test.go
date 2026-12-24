@@ -39,6 +39,13 @@ action "slow" {
   do { GET("https://api.test/x").then("v").SAVE("k") }
 }
 
+action "echo" {
+  description = "Gives back what it got."
+  input { q: str = "x" "Q" }
+  output = str
+  do { input.q }
+}
+
 action "many" {
   description = "Waits in several map items at once."
   input { q: str = "x" "Q" }
@@ -191,8 +198,10 @@ func (g *rig) open() {
 }
 
 func (g *rig) of(action, conn string) serve.Backend {
-	return g.tasks.For(g.rt, "cook", action, conn, g.ev.add)
+	return g.tasks.For(g.rt, "cook", action, conn, yes, g.ev.add)
 }
+
+func yes() bool { return true }
 
 func textMsg(s string) a2a.Message { return a2a.Message{Parts: []a2a.Part{{Text: &s}}} }
 
@@ -276,7 +285,7 @@ func TestTaskBelongsToItsOwner(t *testing.T) {
 	t.Parallel()
 	g := newRig(t)
 	task := g.send(g.of("slow", "dana"), true)
-	others := []serve.Backend{g.of("slow", "eve"), g.of("hi", "dana"), g.tasks.For(g.rt, "maid", "slow", "dana", g.ev.add)}
+	others := []serve.Backend{g.of("slow", "eve"), g.of("hi", "dana"), g.tasks.For(g.rt, "maid", "slow", "dana", yes, g.ev.add)}
 	for i, b := range others {
 		if _, ok := b.Get(task.ID); ok {
 			t.Errorf("%d: got another's task", i)
@@ -530,7 +539,7 @@ func TestTaskCancelAll(t *testing.T) {
 	t.Parallel()
 	g := newRig(t)
 	a := g.send(g.of("slow", "dana"), true)
-	other := g.tasks.For(g.rt, "maid", "slow", "dana", g.ev.add)
+	other := g.tasks.For(g.rt, "maid", "slow", "dana", yes, g.ev.add)
 	c := g.send(other, true)
 	d := g.send(g.of("slow", "eve"), true)
 	g.tasks.CancelAll("dana", "cook")
