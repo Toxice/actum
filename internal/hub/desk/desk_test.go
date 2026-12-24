@@ -17,7 +17,11 @@ const odd = "my \u05d4\u05e1\u05d5\u05db\u05df $1 `a` %f"
 // rig points Find at folders under a temp folder, so that nothing real is touched.
 func rig(t *testing.T) (f Folders, o Options) {
 	t.Helper()
-	root := filepath.Join(t.TempDir(), "root")
+	temp, err := filepath.EvalSymlinks(t.TempDir()) // the full name: Windows writes a short one, RUNNER~1, out in a link
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(temp, "root")
 	dir := func(name string) string {
 		p := filepath.Join(root, name)
 		if err := os.MkdirAll(p, 0o755); err != nil {

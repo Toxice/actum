@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 )
 
@@ -45,16 +46,16 @@ func TestFetchCardUnderAPath(t *testing.T) {
 }
 
 func TestFetchCardNetworkFailureIsNotRetried(t *testing.T) {
-	calls := 0
+	var calls atomic.Int32
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls++
+		calls.Add(1)
 		conn, _, _ := w.(http.Hijacker).Hijack()
 		conn.Close()
 	}))
 	defer s.Close()
 	// a POST-less GET may be sent twice by net/http on a reused connection, so this client keeps none
 	do := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
-	if _, err := FetchCard(context.Background(), do, s.URL+"/a2a", ""); err == nil || calls != 1 {
-		t.Errorf("err %v, %d calls", err, calls)
+	if _, err := FetchCard(context.Background(), do, s.URL+"/a2a", ""); err == nil || calls.Load() != 1 {
+		t.Errorf("err %v, %d calls", err, calls.Load())
 	}
 }

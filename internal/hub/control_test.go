@@ -1054,7 +1054,9 @@ func TestRunTakesOverAFreedLock(t *testing.T) {
 	if ok, err := disk.TryLock(lock); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	go func() { time.Sleep(300 * time.Millisecond); disk.Unlock(lock) }()
+	freed := make(chan struct{})
+	go func() { time.Sleep(300 * time.Millisecond); disk.Unlock(lock); close(freed) }()
+	defer func() { <-freed }()
 	r := start(t, dir, Options{Files: []string{g.write("notes.act", notes("notes", "hi"))}})
 	if strings.Contains(r.out.String(), "already") {
 		t.Error(r.out)

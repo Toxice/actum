@@ -404,6 +404,9 @@ func TestTaskLimits(t *testing.T) {
 			t.Fatalf("%s: %v, want busy", conn, bad)
 		}
 	}
+	for range 4 { // a call that is cancelled before its action has begun ends at once
+		<-g.h.in
+	}
 	busy("c0")
 	if _, bad := g.of("slow", "c0").Cancel(first.ID); bad != nil {
 		t.Fatal(bad)
