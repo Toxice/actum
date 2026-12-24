@@ -25,6 +25,7 @@ import (
 const (
 	callBody     = 1 << 20
 	connectBody  = 16 << 10
+	ownKeyLength = 32 // a shorter key is not hidden in the log: a friend picks their own, and could pick a word
 	heldPerConn  = 16 // requests with a key that are in progress
 	heldTotal    = 64
 	failsAMinute = 30 // of /connect, from everyone together
@@ -32,6 +33,9 @@ const (
 	failWindow   = time.Minute
 	actionRoute  = "/agents/{agent}/{action}"
 )
+
+// writeWait is how long a caller has to take an answer; a var so that a test can shorten it.
+var writeWait = 30 * time.Second
 
 type door struct {
 	*Hub
@@ -56,6 +60,9 @@ func (h *Hub) door() http.Handler {
 	mux.HandleFunc(actionRoute, address(d.withKey(d.call)))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { notFound(w) })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The time to take an answer starts when the answer does, so a slow action is not cut, and a caller who
+		// never reads gives the place back. net/http clears the deadline after each answer.
+		w = &answering{ResponseWriter: w}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// the mux would redirect a path that is not clean, and an escaped one could read two ways
@@ -65,6 +72,29 @@ func (h *Hub) door() http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// answering starts the clock of writeWait at the first byte of an answer.
+type answering struct {
+	http.ResponseWriter
+	started bool
+}
+
+func (a *answering) start() {
+	if !a.started {
+		a.started = true
+		_ = http.NewResponseController(a.ResponseWriter).SetWriteDeadline(time.Now().Add(writeWait)) // not a recorder's
+	}
+}
+
+func (a *answering) WriteHeader(status int) {
+	a.start()
+	a.ResponseWriter.WriteHeader(status)
+}
+
+func (a *answering) Write(b []byte) (int, error) {
+	a.start()
+	return a.ResponseWriter.Write(b)
 }
 
 func answer(w http.ResponseWriter, status int, v any) {
@@ -175,7 +205,9 @@ func (d *door) call(w http.ResponseWriter, r *http.Request, c Connection, key st
 		return ok && again == rt
 	}
 	done := func(e Event) {
-		e.Text = strings.ReplaceAll(e.Text, key, "***") // a caller may write their key into a message
+		if len(key) >= ownKeyLength { // a caller may write their key into a message
+			e.Text = strings.ReplaceAll(e.Text, key, "***")
+		}
 		d.activity.Add(e)
 	}
 	b := counted{d.tasks.For(rt, agent, action, c.Name, allowed, done), d.book, c.Name}
@@ -197,7 +229,11 @@ func (b counted) Send(r *http.Request, m a2a.Message, now bool) (a2a.Task, *serv
 		return a2a.Task{}, &serve.RPCError{Code: serve.RPCInternal, Message: fmt.Sprintf("the calls of this hour are used up; try again in %d seconds", serve.Seconds(retry)),
 			Status: http.StatusTooManyRequests, RetryAfter: retry}
 	}
-	return b.Backend.Send(r, m, now)
+	t, bad := b.Backend.Send(r, m, now)
+	if bad == ErrBusy {
+		b.book.GiveBack(b.conn)
+	}
+	return t, bad
 }
 
 // offers is what the connection may use now.
@@ -253,40 +289,34 @@ func (d *door) wait() time.Duration {
 	return d.failed[0].Add(failWindow).Sub(now)
 }
 
-// join files the request, unless /connect is closed. form is nil when the body was not usable.
+// join files the request. form is nil when the body was not usable. A good invite is always taken, so that a
+// stranger's failures cannot keep a friend out; a code is too long to guess. retry is set for a failure that
+// came while /connect is closed.
 func (d *door) join(form *joinForm) (id, code string, retry time.Duration, e *errs.Error) {
 	d.joins.Lock()
 	defer d.joins.Unlock()
-	if retry = d.wait(); retry > 0 {
-		return
-	}
 	if form == nil {
 		e = errs.New("validation_error", "the request is not usable", "send a JSON object of at most 16 KB as application/json")
 	} else {
 		id, code, e = d.book.Ask(form.Invite, form.Name, form.Address, form.KeyHash, form.BackInvite)
 	}
 	if e != nil {
-		d.failed = append(d.failed, d.now())
+		if retry = d.wait(); retry == 0 {
+			d.failed = append(d.failed, d.now())
+		}
 	}
 	return
 }
 
 func (d *door) connect(w http.ResponseWriter, r *http.Request) {
-	d.joins.Lock()
-	retry := d.wait()
-	d.joins.Unlock()
-	var id, code string
-	var e *errs.Error
-	if retry == 0 {
-		var form *joinForm // the body is read outside the lock: it may come slowly
-		if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct == "application/json" {
-			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, connectBody))
-			if err != nil || json.Unmarshal(raw, &form) != nil {
-				form = nil
-			}
+	var form *joinForm // the body is read outside the lock: it may come slowly
+	if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct == "application/json" {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, connectBody))
+		if err != nil || json.Unmarshal(raw, &form) != nil {
+			form = nil
 		}
-		id, code, retry, e = d.join(form)
 	}
+	id, code, retry, e := d.join(form)
 	switch {
 	case retry > 0:
 		tooMany(w, retry, "too many requests to connect have failed")

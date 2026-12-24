@@ -466,6 +466,15 @@ func (b *Book) Take(name string) (left int, retry time.Duration, ok bool) {
 	return limit - len(t) - 1, 0, true
 }
 
+// GiveBack returns the call that Take counted last, for one that ran nothing.
+func (b *Book) GiveBack(name string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if t := b.calls[name]; len(t) > 0 {
+		b.calls[name] = t[:len(t)-1]
+	}
+}
+
 // Forget drops the ticks for actions of agent that it no longer offers. Nothing is saved when none is ticked.
 func (b *Book) Forget(agent string, stillOffered []string) *errs.Error {
 	gone := func(a string) bool {
