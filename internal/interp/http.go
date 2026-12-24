@@ -181,6 +181,9 @@ func (f *frame) urlValue(x ast.Expr, before string, host bool) (any, []span, *er
 				}
 				text = toStr(v)
 				if at := landing(before+b.String(), host); at != 'h' && (i > 0 || before != "") {
+					if v == nil && at == 'p' { // else it goes as the word "null"
+						return nil, nil, place(errs.New("validation_error", "a value put into the url path is null", "pass a value that is not null"), x.P())
+					}
 					raw := text
 					if at == 'q' {
 						text = url.QueryEscape(raw)
