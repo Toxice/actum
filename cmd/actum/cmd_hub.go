@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -15,9 +16,13 @@ import (
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/hub"
+	"github.com/toxice/actum/internal/hub/desk"
 	"github.com/toxice/actum/internal/hub/term"
 	"github.com/toxice/actum/internal/peers"
 )
+
+// iconExe is what the icons start; "" is this program. Tests set it.
+var iconExe string
 
 // cmdHub runs the user's agents and their control page until Ctrl+C.
 func cmdHub(args []string, stdout, stderr io.Writer) int {
@@ -25,9 +30,22 @@ func cmdHub(args []string, stdout, stderr io.Writer) int {
 	port := fs.Int("port", 0, "the control page's port (default 7717); the agents' door uses the next one")
 	quiet := fs.Bool("no-browser", false, "do not open the page")
 	terminal := fs.Bool("terminal", false, "show the hub in this terminal, not in the browser")
+	install := fs.Bool("install", false, "make the icon that starts the hub with these files")
+	uninstall := fs.Bool("uninstall", false, "remove the icons")
+	onDesktop := fs.Bool("desktop", false, "with --install: an icon on the desktop too")
+	atLogin := fs.Bool("at-login", false, "with --install: start when you log in")
 	pos, code := parseArgs(fs, args, stderr)
 	if code >= 0 {
 		return code
+	}
+	other := *port != 0 || *quiet || *terminal
+	switch {
+	case *install && !*uninstall && !other:
+		return hubInstall(desk.Options{Exe: iconExe, Files: pos, Desktop: *onDesktop, AtLogin: *atLogin}, stdout, stderr)
+	case *uninstall && !*install && !other && !*onDesktop && !*atLogin && len(pos) == 0:
+		return hubUninstall(stdout, stderr)
+	case *install || *uninstall || *onDesktop || *atLogin:
+		return usageErr(stderr, "use: actum hub --install [--desktop] [--at-login] [files], or: actum hub --uninstall")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -41,6 +59,49 @@ func cmdHub(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// hubInstall makes the icons. It starts no hub.
+func hubInstall(o desk.Options, stdout, stderr io.Writer) int {
+	for _, p := range o.Files { // an icon with a mistyped file would fail at every click
+		if _, err := os.Stat(p); err != nil {
+			return deskFailed(errs.New("not_found", "cannot read "+err.Error(), "give .act files or folders that exist"), stderr)
+		}
+	}
+	made, err := desk.Install(o)
+	for _, p := range made {
+		fmt.Fprintln(stdout, "Made: "+p)
+	}
+	if err != nil {
+		return deskFailed(err, stderr)
+	}
+	return 0
+}
+
+func hubUninstall(stdout, stderr io.Writer) int {
+	have, err := desk.Present()
+	if err == nil {
+		err = desk.Remove()
+	}
+	if err != nil {
+		return deskFailed(err, stderr)
+	}
+	for _, p := range have {
+		fmt.Fprintln(stdout, "Removed: "+p)
+	}
+	if len(have) == 0 {
+		fmt.Fprintln(stdout, "There was no icon to remove.")
+	}
+	return 0
+}
+
+func deskFailed(err error, stderr io.Writer) int {
+	var e *errs.Error
+	if !errors.As(err, &e) {
+		e = errs.New("internal_error", err.Error(), "try again")
+	}
+	printErrs(stderr, []*errs.Error{e}, nil, false)
+	return 1
 }
 
 // hubScreen is `actum hub --terminal`: the screen on the running hub, or on one that runs in this process until

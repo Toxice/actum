@@ -91,6 +91,7 @@ button[aria-disabled="true"] { opacity: .5; cursor: default; }
 .full h2 { font-size: 26px; letter-spacing: -.01em; }
 .first { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 28px; display: grid; gap: 12px; justify-items: start; }
 .first .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.offer { padding: 16px 20px; gap: 6px; margin-block-end: 28px; }
 
 dialog { border: 1px solid var(--line); border-radius: 16px; padding: 24px; background: var(--panel); color: var(--ink); inline-size: min(520px, calc(100vw - 32px)); max-block-size: calc(100vh - 32px); }
 dialog::backdrop { background: rgb(18 21 42 / .55); }

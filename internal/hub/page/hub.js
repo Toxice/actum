@@ -1,7 +1,7 @@
 "use strict";
 // The page of ActumHub. Words from others only ever go in as text.
 
-const LOGIN = "actum-login", LOGIN_ID = "actum-login-id";
+const LOGIN = "actum-login", LOGIN_ID = "actum-login-id", OFFERED = "actum-icon-offered";
 const $ = id => document.getElementById(id);
 const busy = new Set(), offers = new Map();
 const dialogs = ["invite", "made", "connect", "confirm", "change", "remove", "logins"].map(n => $(n + "-dialog"));
@@ -178,6 +178,8 @@ function render() {
     button("Confirm…", "confirm:" + r.id, () => openConfirm(r.id), { cls: "main", name: "Confirm " + pretty(r.name) }),
     button("Refuse", "refuse:" + r.id, () => act("refuse:" + r.id, () => api("POST", `/api/requests/${encodeURIComponent(r.id)}/refuse`)), { name: "Refuse " + pretty(r.name) })
   ))) || changed;
+
+  $("offer").hidden = state.icon || !!localStorage.getItem(OFFERED);
 
   const empty = !list.length && !asks;
   $("first").hidden = !empty;
@@ -487,6 +489,13 @@ function form(name, run) {
   };
 }
 
+// answerOffer ends the offer of an icon for good in this browser, whatever the answer.
+function answerOffer(add) {
+  localStorage.setItem(OFFERED, "1");
+  const body = { desktop: $("offer-desktop").checked, at_login: $("offer-login").checked };
+  if (add) act("offer", () => api("POST", "/api/desk", body)); else render();
+}
+
 /* signing in */
 
 function signOut() {
@@ -548,6 +557,9 @@ $("logins-open").onclick = () => {
   open(d);
   listLogins().catch(e => showError(d.querySelector(".error"), e));
 };
+if (!navigator.userAgent.includes("Windows")) $("offer-title").textContent = "Put ActumHub in your applications?";
+$("offer-add").onclick = () => answerOffer(true);
+$("offer-no").onclick = () => answerOffer(false);
 $("alert-close").onclick = () => showError($("alert"), null);
 for (const b of document.querySelectorAll("[data-close]")) b.onclick = () => b.closest("dialog").close();
 $("made-dialog").addEventListener("close", () => $("made-body").replaceChildren());

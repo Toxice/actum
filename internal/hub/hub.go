@@ -44,6 +44,7 @@ type Hub struct {
 	address string      // our door as others see it; "" while it is closed
 	myName  string      // the name we give when we ask to connect; "" is the computer account's
 	watched func() bool // is a page open
+	exe     string      // what the icon starts; "" is this program
 
 	links    sync.Mutex // pending.json and asking
 	asking   map[string]bool

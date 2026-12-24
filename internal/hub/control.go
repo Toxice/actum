@@ -19,6 +19,7 @@ import (
 	"unicode"
 
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/hub/desk"
 	"github.com/toxice/actum/internal/peers"
 )
 
@@ -50,6 +51,7 @@ type State struct {
 	Reach       []Reachable   `json:"reach"`
 	Events      []Event       `json:"events"`   // newest first
 	Problems    []Problem     `json:"problems"` // files of the hub that cannot be read
+	Icon        bool          `json:"icon"`     // is the Start-menu (or applications) icon there
 }
 
 type Problem struct {
@@ -146,6 +148,11 @@ type confirmForm struct {
 	Allowed []string `json:"allowed"`
 	PerHour int      `json:"per_hour"`
 	Back    bool     `json:"back"`
+}
+
+type deskForm struct {
+	Desktop bool `json:"desktop"`
+	AtLogin bool `json:"at_login"`
 }
 
 type tradeForm struct {
@@ -278,6 +285,17 @@ func (h *Hub) control() http.Handler {
 		offers, e := h.remoteOffers(r.Context(), r.PathValue("name"))
 		respond(w, map[string]any{"actions": offers}, e)
 	})
+	keyed("POST /api/desk", func(w http.ResponseWriter, r *http.Request) {
+		var f deskForm
+		if !body(w, r, &f) {
+			return
+		}
+		var e *errs.Error
+		if _, err := desk.Install(desk.Options{Exe: h.exe, Desktop: f.Desktop, AtLogin: f.AtLogin}); err != nil {
+			e = asError(err)
+		}
+		respond(w, done, e)
+	})
 	keyed("/api/", func(w http.ResponseWriter, _ *http.Request) { nothingHere(w) })
 	mux.HandleFunc("/", h.pageFile)
 
@@ -405,7 +423,7 @@ func (h *Hub) pageFile(w http.ResponseWriter, r *http.Request) {
 // state is what can be read: a damaged file is a problem in it, and the rest still shows.
 func (h *Hub) state() State {
 	s := State{Door: h.address, Agents: []AgentState{}, Connections: []Connected{}, Requests: []Waiting{}, Pending: []PendingLink{},
-		Reach: []Reachable{}, Events: h.activity.Last(eventsShown), Problems: []Problem{}}
+		Reach: []Reachable{}, Events: h.activity.Last(eventsShown), Problems: []Problem{}, Icon: desk.Installed()}
 	problem := func(e *errs.Error) { s.Problems = append(s.Problems, Problem{e.Code, e.Message, e.Fix}) }
 	if s.Events == nil {
 		s.Events = []Event{}
