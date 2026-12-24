@@ -17,7 +17,7 @@ import (
 // A child process gets no secret it was not handed: not a declared one, a webhook token, ACTUM_TOKEN or the
 // LLM key (design 5.6).
 func TestRunChildGetsNoSecrets(t *testing.T) {
-	for _, n := range []string{"STRIPE_KEY", "FORM_TOKEN", "ACTUM_TOKEN", "ANTHROPIC_API_KEY", "TOK"} {
+	for _, n := range []string{"STRIPE_KEY", "FORM_TOKEN", "ACTUM_TOKEN", "ACTUM_A2A_TOKEN", "ANTHROPIC_API_KEY", "TOK"} {
 		t.Setenv(n, "value-of-"+n)
 	}
 	t.Setenv("PLAIN_VAR", "kept")
@@ -47,7 +47,7 @@ webhook "/form" { token = FORM_TOKEN, action = t }
 
 // A RUN program gets no LLM key. A stdio MCP server keeps the OpenAI and Gemini keys unless the file names them.
 func TestLLMKeysOfChildren(t *testing.T) {
-	names := []string{"ACTUM_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"}
+	names := []string{"ACTUM_TOKEN", "ACTUM_A2A_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"}
 	for _, n := range names {
 		t.Setenv(n, "value-of-"+n)
 	}

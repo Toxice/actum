@@ -26,7 +26,7 @@ func TestLocalHelper(t *testing.T) {
 		os.Exit(0)
 	case "env": // which of these names the child can see
 		out := "set:"
-		for _, n := range []string{"STRIPE_KEY", "FORM_TOKEN", "ACTUM_TOKEN", "ANTHROPIC_API_KEY", "TOK", "Mixed_Case_Key", "PLAIN_VAR"} {
+		for _, n := range []string{"STRIPE_KEY", "FORM_TOKEN", "ACTUM_TOKEN", "ACTUM_A2A_TOKEN", "ANTHROPIC_API_KEY", "TOK", "Mixed_Case_Key", "PLAIN_VAR"} {
 			if os.Getenv(n) != "" {
 				out += " " + n
 			}

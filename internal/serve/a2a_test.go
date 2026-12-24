@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/toxice/actum/internal/a2a"
+	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
 )
 
@@ -251,5 +253,92 @@ func TestOldTasksAreForgotten(t *testing.T) {
 	k.put("big", make([]byte, keptBytes))
 	if len(k.byID) != 1 || k.get("big") == nil {
 		t.Errorf("after a large task: %d", len(k.byID))
+	}
+}
+
+func TestA2ASeveralActionsNeedHub(t *testing.T) {
+	t.Parallel()
+	src := strings.Replace(triage(t), "action   = triage", "actions  = [triage, other]", 1) + `
+action "other" {
+  description = "d"
+  output = str
+  do { "x" }
+}`
+	_, _, e := build(context.Background(), newRT(t, src, map[string]string{"ANTHROPIC_API_KEY": "fake-key"}), "127.0.0.1:0", t.TempDir())
+	if e == nil || e.Code != "needs_hub" || e.Fix != "run: actum hub <file>" {
+		t.Fatalf("want needs_hub, got %v", e)
+	}
+}
+
+// ACTUM_A2A_TOKEN opens /a2a and nothing else, and ACTUM_TOKEN then does not open /a2a.
+func TestA2AToken(t *testing.T) {
+	t.Parallel()
+	const all, own = "tok-123456", "a2a-654321"
+	server := func(tokens map[string]string, addr string) (*httptest.Server, *errs.Error) {
+		env := map[string]string{"ANTHROPIC_API_KEY": "fake-key"}
+		maps.Copy(env, tokens)
+		h, _, e := build(context.Background(), newRT(t, triage(t), env), addr, t.TempDir())
+		if e != nil {
+			return nil, e
+		}
+		s := httptest.NewServer(h)
+		t.Cleanup(s.Close)
+		return s, nil
+	}
+	const get = `{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"none"}}`
+	status := func(s *httptest.Server, path, token string) int {
+		code, _ := post(t, s.URL+path, token, get)
+		return code
+	}
+	// a route as a rebound web page would call it: by a name that is not local
+	foreign := func(s *httptest.Server, path string) int {
+		req, _ := http.NewRequest(http.MethodGet, s.URL+path, nil)
+		req.Host = "evil.example"
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	const card = "/.well-known/agent-card.json"
+
+	both, _ := server(map[string]string{tokenEnv: all, a2aTokenEnv: own}, "0.0.0.0:0")
+	if a, b := status(both, "/a2a", all), status(both, "/a2a", own); a != 401 || b != 200 {
+		t.Errorf("/a2a with both: %d %d", a, b)
+	}
+	if a, b := status(both, "/mcp", own), status(both, "/mcp", all); a != 401 || b == 401 {
+		t.Errorf("/mcp with both: %d %d", a, b)
+	}
+	if _, body := post(t, both.URL+"/a2a", all, get); !strings.Contains(body, "$"+a2aTokenEnv) || strings.Contains(body, own) {
+		t.Errorf("/a2a fix: %s", body)
+	}
+	if _, body := post(t, both.URL+"/mcp", own, get); !strings.Contains(body, "$"+tokenEnv) {
+		t.Errorf("/mcp fix: %s", body)
+	}
+
+	one, _ := server(map[string]string{tokenEnv: all}, "127.0.0.1:0")
+	if a, b := status(one, "/a2a", all), status(one, "/mcp", all); a != 200 || b == 401 {
+		t.Errorf("only ACTUM_TOKEN: %d %d", a, b)
+	}
+
+	local, _ := server(map[string]string{a2aTokenEnv: own}, "127.0.0.1:0")
+	if a, b := status(local, "/a2a", ""), status(local, "/a2a", own); a != 401 || b != 200 {
+		t.Errorf("/a2a with only its own: %d %d", a, b)
+	}
+	if code := foreign(local, card); code != 200 { // public, as with ACTUM_TOKEN
+		t.Errorf("card: %d", code)
+	}
+	for _, path := range []string{"/mcp", "/healthz"} {
+		if code := foreign(local, path); code != http.StatusForbidden {
+			t.Errorf("%s by a foreign Host: %d", path, code)
+		}
+	}
+	if _, body := do(t, "GET", local.URL+card, "", nil); !strings.Contains(body, "securitySchemes") {
+		t.Errorf("card without a scheme: %s", body)
+	}
+
+	if _, e := server(map[string]string{a2aTokenEnv: own}, "0.0.0.0:0"); e == nil || e.Code != "missing_secret" || !strings.HasPrefix(e.Message, tokenEnv+" ") {
+		t.Errorf("public with only %s: %v", a2aTokenEnv, e)
 	}
 }

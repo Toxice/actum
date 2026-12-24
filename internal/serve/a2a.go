@@ -80,7 +80,7 @@ func agentCard(rt *interp.Runtime, needsToken bool) http.HandlerFunc {
 		if p := r.Header.Get("X-Forwarded-Proto"); r.TLS != nil || strings.EqualFold(p, "https") {
 			scheme = "https"
 		}
-		b, err := json.Marshal(a2a.BuildCard(rt.Prog, scheme+"://"+r.Host, needsToken))
+		b, err := json.Marshal(a2a.BuildCard(rt.Prog, rt.Prog.Server.A2A.Actions[0], scheme+"://"+r.Host+"/a2a", needsToken))
 		if err != nil {
 			writeErr(rt, w, http.StatusInternalServerError, errs.New("internal_error", "cannot build the agent card", "this is a bug in actum"))
 			return
@@ -91,7 +91,7 @@ func agentCard(rt *interp.Runtime, needsToken bool) http.HandlerFunc {
 
 func a2aEndpoint(c *calls) http.Handler {
 	rt := c.rt
-	action := rt.Prog.Actions[rt.Prog.Server.A2A.Action]
+	action := rt.Prog.Actions[rt.Prog.Server.A2A.Actions[0]] // build refuses a longer list
 	kept := &tasks{byID: map[string][]byte{}}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var id json.RawMessage // echoed; null until the request is read

@@ -41,6 +41,32 @@ func TestAppendixParses(t *testing.T) {
 	}
 }
 
+func TestParseA2AActions(t *testing.T) {
+	t.Parallel()
+	a := parse(t, `server "s" { a2a { actions = [a,
+  b], version = "1.0.0", turns = 5 } }`).Servers[0].A2A
+	if !reflect.DeepEqual(a.Actions, []string{"a", "b"}) || a.Turns != 5 {
+		t.Errorf("a2a %+v", a)
+	}
+	if a := parse(t, `server "s" { a2a { actions = [] } }`).Servers[0].A2A; a.Actions == nil || len(a.Actions) != 0 {
+		t.Errorf("empty list %+v", a)
+	}
+	for _, c := range []struct{ attrs, fix string }{
+		{`action = a, actions = [b]`, "keep actions"},
+		{`actions = [a], action = b`, "keep actions"},
+		{`actions = a`, "actions = ["},
+		{`actions = ["a"]`, "actions = ["},
+		{`turns = "5"`, "1 to 200"},
+		{`turns = -1`, "1 to 200"},
+		{`turns = 99999999999999999999`, "1 to 200"},
+	} {
+		_, err := Parse("t.act", []byte(`server "s" { a2a { `+c.attrs+` } }`))
+		if err == nil || !strings.Contains(err.Fix, c.fix) {
+			t.Errorf("%s: %v", c.attrs, err)
+		}
+	}
+}
+
 func TestParseBlocks(t *testing.T) {
 	f := parse(t, `use "./other.act"
 server "s" { description = "d", codemode = true
@@ -56,7 +82,7 @@ type Row = {name: str, n: int?}`)
 	if s.Name != "s" || s.Desc != "d" || !s.CodeMode {
 		t.Errorf("server %+v", s)
 	}
-	want := &ast.A2A{Action: "act", Version: "1.0.0", Tags: []string{"a", "b"}, Examples: []string{"x"}}
+	want := &ast.A2A{Actions: []string{"act"}, Version: "1.0.0", Turns: 20, Tags: []string{"a", "b"}, Examples: []string{"x"}}
 	want.Pos = s.A2A.Pos
 	if !reflect.DeepEqual(s.A2A, want) {
 		t.Errorf("a2a %+v", s.A2A)

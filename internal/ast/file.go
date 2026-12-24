@@ -39,10 +39,13 @@ type Server struct {
 	ModelPos   errs.Pos // zero when model is not written
 }
 
+// A2A is the server block's a2a. "action = x" is read as Actions of one; Turns is 20 when not written.
 type A2A struct {
-	Pos             errs.Pos
-	Action, Version string
-	Tags, Examples  []string
+	Pos            errs.Pos
+	Actions        []string // nil when neither action nor actions is written
+	Version        string
+	Turns          int
+	Tags, Examples []string
 }
 
 type Secret struct {
