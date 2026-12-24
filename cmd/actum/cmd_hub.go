@@ -5,12 +5,17 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/hub"
+	"github.com/toxice/actum/internal/hub/term"
 	"github.com/toxice/actum/internal/peers"
 )
 
@@ -19,17 +24,129 @@ func cmdHub(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("hub", flag.ContinueOnError)
 	port := fs.Int("port", 0, "the control page's port (default 7717); the agents' door uses the next one")
 	quiet := fs.Bool("no-browser", false, "do not open the page")
+	terminal := fs.Bool("terminal", false, "show the hub in this terminal, not in the browser")
 	pos, code := parseArgs(fs, args, stderr)
 	if code >= 0 {
 		return code
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if e := hub.Run(ctx, hub.Options{Files: pos, Port: *port, Open: !*quiet, Out: stdout}); e != nil {
+	o := hub.Options{Files: pos, Port: *port, Open: !*quiet, Out: stdout}
+	run := hub.Run
+	if *terminal {
+		run = hubScreen
+	}
+	if e := run(ctx, o); e != nil {
 		printErrs(stderr, []*errs.Error{e}, nil, false)
 		return 1
 	}
 	return 0
+}
+
+// hubScreen is `actum hub --terminal`: the screen on the running hub, or on one that runs in this process until
+// the screen ends.
+func hubScreen(ctx context.Context, o hub.Options) *errs.Error {
+	if e := term.Check(os.Stdin, o.Out); e != nil {
+		return e
+	}
+	out := o.Out.(*os.File) // taken now: hostHub points os.Stdout elsewhere
+	c, stop, e := hostHub(ctx, o)
+	if c == nil {
+		return e
+	}
+	note := ""
+	if stop == nil && len(o.Files) > 0 {
+		note = "The hub runs already; the files you named were not added."
+	}
+	e = term.Run(ctx, c, out, stop != nil, note)
+	if stop != nil {
+		fmt.Fprintln(out, "Stopping the hub...")
+		if broke := stop(); e == nil {
+			e = broke
+		}
+	}
+	return e
+}
+
+// hostHub gives a client of the running hub, with no stop. When none runs, it runs one here, and all that the hub
+// and its agents write goes to hub.log, as the screen has the terminal; stop ends that hub and gives the
+// terminal back. With no client and no error, ctx ended first.
+func hostHub(ctx context.Context, o hub.Options) (c *hub.Client, stop func() *errs.Error, e *errs.Error) {
+	fail := func(err error) (*hub.Client, func() *errs.Error, *errs.Error) {
+		return nil, nil, errs.New("internal_error", "the hub folder cannot be used: "+err.Error(), "check that it can be written, or set ACTUM_HUB_DIR")
+	}
+	dir, err := peers.Dir()
+	if err != nil {
+		return fail(err)
+	}
+	if c, e = hub.Dial(dir); e == nil || e.Code != "hub_not_running" {
+		return c, nil, e
+	}
+	path := filepath.Join(dir, "hub.log")
+	var file *os.File
+	if err = os.MkdirAll(dir, 0o700); err == nil {
+		// made anew, so that it has our mode; where it cannot be removed, it is emptied
+		_ = os.Remove(path)
+		file, err = os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	// the runtimes and the MCP servers they start take os.Stderr as it is when they are made
+	stdout, stderr, logs := os.Stdout, os.Stderr, log.Writer()
+	os.Stdout, os.Stderr = file, file
+	log.SetOutput(file)
+	restore := func() {
+		os.Stdout, os.Stderr = stdout, stderr
+		log.SetOutput(logs)
+		file.Close()
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	first := &firstWrite{w: file, text: make(chan string, 1)}
+	o.Out, o.Open = first, false
+	ran := make(chan *errs.Error, 1)
+	go func() { ran <- hub.Run(ctx, o) }()
+	stop = func() *errs.Error {
+		cancel()
+		e := <-ran
+		restore()
+		return e
+	}
+	// the hub writes first when it serves, or when it found another one that got there before us
+	select {
+	case text := <-first.text:
+		if !strings.HasPrefix(text, "The hub runs already.") {
+			if c, e = hub.Dial(dir); e != nil {
+				stop()
+				return nil, nil, e
+			}
+			return c, stop, nil
+		}
+		e = <-ran
+	case e = <-ran:
+	}
+	ended := ctx.Err() != nil
+	cancel()
+	restore()
+	if e != nil || ended {
+		return nil, nil, e
+	}
+	c, e = hub.Dial(dir)
+	return c, nil, e
+}
+
+// firstWrite passes on what is written, and gives the first piece of it.
+type firstWrite struct {
+	w    io.Writer
+	once sync.Once
+	text chan string
+}
+
+func (f *firstWrite) Write(p []byte) (int, error) {
+	n, err := f.w.Write(p)
+	f.once.Do(func() { f.text <- string(p) })
+	return n, err
 }
 
 // cmdConnect asks the running hub to connect to the hub behind a link.
