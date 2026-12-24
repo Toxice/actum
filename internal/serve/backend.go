@@ -21,6 +21,8 @@ type RPCError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 	Status  int    `json:"-"` // the HTTP status of the answer; 0 is 200
+
+	RetryAfter time.Duration `json:"-"` // sent as the Retry-After header; 0 sends none
 }
 
 // Backend runs and keeps the tasks of one action, for one caller.
