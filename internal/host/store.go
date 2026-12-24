@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/value"
 )
@@ -44,9 +45,9 @@ func (s *fileStore) lock() (func(), error) {
 	deadline := time.Now().Add(fileWait)
 	for {
 		if s.mu.TryLock() {
-			ok, err := tryLockFile(f)
+			ok, err := disk.TryLock(f)
 			if ok {
-				return func() { unlockFile(f); f.Close(); s.mu.Unlock() }, nil
+				return func() { disk.Unlock(f); f.Close(); s.mu.Unlock() }, nil
 			}
 			s.mu.Unlock()
 			if err != nil {
@@ -90,27 +91,15 @@ func (s *fileStore) write(name string, v any) error {
 	if err != nil {
 		return storeErr("cannot write the store: "+err.Error(), "report this as a bug in actum")
 	}
-	tmp, err := os.CreateTemp(s.dir, "store-*.tmp")
+	err = disk.Replace(filepath.Join(s.dir, name), b, 0o600)
+	var le *os.LinkError
+	if errors.As(err, &le) {
+		return storeErr("cannot replace "+name+": "+err.Error(), "check that the file is not open in another program")
+	}
 	if err != nil {
-		return storeErr("cannot write the store: "+err.Error(), "check that the data folder is writable")
+		return storeErr("cannot write the store: "+err.Error(), "check that the data folder is writable and has free disk space")
 	}
-	_, werr := tmp.Write(b)
-	cerr := tmp.Close()
-	if werr != nil || cerr != nil {
-		os.Remove(tmp.Name())
-		return storeErr("cannot write the store: "+errors.Join(werr, cerr).Error(), "check the free disk space")
-	}
-	dst := filepath.Join(s.dir, name)
-	for i := 0; ; i++ { // on Windows a virus scanner can hold the file for a moment
-		if err = os.Rename(tmp.Name(), dst); err == nil {
-			return nil
-		}
-		if i == 4 {
-			os.Remove(tmp.Name())
-			return storeErr("cannot replace "+name+": "+err.Error(), "check that the file is not open in another program")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	return nil
 }
 
 // do runs f on the current contents under the lock; changed says whether to write the result back.
