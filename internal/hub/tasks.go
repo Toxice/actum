@@ -43,9 +43,13 @@ var ErrBusy = &serve.RPCError{Code: serve.RPCInternal, Message: "too many calls 
 
 // Event is one ended task, for the activity log.
 type Event struct {
-	At                               time.Time
-	Conn, Agent, Action, State, Text string
-	Took                             time.Duration
+	At     time.Time     `json:"at"`
+	Conn   string        `json:"conn"`
+	Agent  string        `json:"agent"`
+	Action string        `json:"action"`
+	State  string        `json:"state"`
+	Text   string        `json:"text"`
+	Took   time.Duration `json:"took_ns"`
 }
 
 type owner struct{ conn, agent, action string }
@@ -97,6 +101,7 @@ type Tasks struct {
 	live    map[string]*job
 	slots   map[string]int // goroutines that have not ended, per connection
 	total   int
+	busy    map[*interp.Runtime]int // the same goroutines, per runtime
 	seq     uint64
 	cleaned time.Time
 	closed  bool
@@ -108,7 +113,7 @@ var taskID = regexp.MustCompile(`^[A-Z2-7]{26}$`)
 // OpenTasks reads dir/tasks, drops what is old and marks what was running as failed.
 func OpenTasks(dir string, now func() time.Time) (*Tasks, error) {
 	t := &Tasks{dir: filepath.Join(dir, "tasks"), now: now, maxBytes: connBytes, readFile: os.ReadFile, replace: disk.Replace,
-		kept: map[string]*entry{}, live: map[string]*job{}, slots: map[string]int{}, cleaned: now()}
+		kept: map[string]*entry{}, live: map[string]*job{}, slots: map[string]int{}, busy: map[*interp.Runtime]int{}, cleaned: now()}
 	if err := os.MkdirAll(t.dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -384,6 +389,29 @@ func (t *Tasks) Running(conn string) int {
 	return t.slots[conn]
 }
 
+// Drain waits until no action runs on rt, cancels what is left after wait, and then waits a moment more.
+func (t *Tasks) Drain(rt *interp.Runtime, wait time.Duration) {
+	idle := func(limit time.Duration) bool {
+		for end := time.Now().Add(limit); ; time.Sleep(10 * time.Millisecond) {
+			t.mu.Lock()
+			n := t.busy[rt]
+			t.mu.Unlock()
+			if n == 0 || !time.Now().Before(end) {
+				return n == 0
+			}
+		}
+	}
+	if idle(wait) {
+		return
+	}
+	for _, j := range t.jobs("", "") {
+		if j.rt == rt {
+			t.end(j, failed(j.task, "the agent was stopped or reloaded"))
+		}
+	}
+	idle(stopWait)
+}
+
 // Close refuses new messages, gives the running tasks wait to finish, then fails the rest.
 func (t *Tasks) Close(wait time.Duration) {
 	t.mu.Lock()
@@ -471,7 +499,7 @@ func (b *backend) Send(r *http.Request, m a2a.Message, now bool) (a2a.Task, *ser
 	go func() {
 		defer t.wg.Done()
 		final := func() a2a.Task {
-			defer t.release(b.conn) // the action has ended, also after a cancel
+			defer t.release(b.conn, b.rt) // the action has ended, also after a cancel
 			return b.run(ctx, j, args)
 		}()
 		t.end(j, final)
@@ -525,7 +553,7 @@ func (b *backend) start(m a2a.Message, text string) (*job, context.Context, *ser
 		return j, ctx, nil
 	}
 	j.cancel()
-	t.release(b.conn)
+	t.release(b.conn, b.rt)
 	defer t.wg.Done()
 	if err != nil {
 		b.rt.LogLine("a task cannot be saved: " + err.Error())
@@ -562,6 +590,7 @@ func (b *backend) reserve(m a2a.Message, text string) (*job, context.Context, *s
 	t.kept[task.ID], t.live[task.ID] = en, j
 	t.slots[b.conn]++
 	t.total++
+	t.busy[b.rt]++
 	t.wg.Add(1) // under mu with closed checked, so never during Close's Wait
 	if now.Sub(t.cleaned) >= time.Hour {
 		t.cleaned = now
@@ -580,10 +609,13 @@ func (t *Tasks) hasContext(o owner, id string) bool {
 	return false
 }
 
-func (t *Tasks) release(conn string) {
+func (t *Tasks) release(conn string, rt *interp.Runtime) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.total--
+	if t.busy[rt]--; t.busy[rt] == 0 {
+		delete(t.busy, rt)
+	}
 	if t.slots[conn]--; t.slots[conn] == 0 {
 		delete(t.slots, conn)
 	}

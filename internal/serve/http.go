@@ -140,6 +140,13 @@ func Run(ctx context.Context, rt *interp.Runtime, addr string, dataDir string) e
 	if e != nil {
 		return e
 	}
+	if len(rt.Prog.Schedules) > 0 {
+		unlock, e := lockSchedules(rt, dataDir)
+		if e != nil {
+			return e
+		}
+		defer unlock()
+	}
 	ln, err := net.Listen("tcp", listenAddr(addr))
 	if err != nil {
 		return errs.New("listen_failed", rt.ScrubText(err.Error()), "pick another port with --http, or stop the program that uses this one")

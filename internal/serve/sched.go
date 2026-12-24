@@ -2,17 +2,21 @@ package serve
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/robfig/cron/v3"
 	"github.com/toxice/actum/internal/ast"
+	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/interp"
 	"github.com/toxice/actum/internal/program"
@@ -35,6 +39,70 @@ func newScheduler(rt *interp.Runtime, dataDir string) *scheduler {
 	s := &scheduler{rt: rt, dataDir: dataDir, now: time.Now, log: rt.Log, cron: cron.New(cron.WithLocation(time.UTC))}
 	s.eval = s.call
 	return s
+}
+
+// StartSchedules runs rt's schedules until stop is called. stop ends new runs, gives the running ones a
+// moment, then cancels them; it may be called twice. A program without schedules takes no lock.
+func StartSchedules(rt *interp.Runtime, dataDir string) (stop func(), err *errs.Error) {
+	if len(rt.Prog.Schedules) == 0 {
+		return func() {}, nil
+	}
+	unlock, err := lockSchedules(rt, dataDir)
+	if err != nil {
+		return nil, err
+	}
+	s := newScheduler(rt, dataDir)
+	s.calls = newCalls(rt)
+	if err := s.add(s.calls.quit, rt.Prog.Schedules); err != nil {
+		unlock()
+		return nil, err
+	}
+	s.start()
+	return sync.OnceFunc(func() {
+		defer unlock()
+		running := s.cron.Stop()
+		select {
+		case <-running.Done():
+		case <-time.After(shutdownLimit):
+			s.calls.stop()
+			select {
+			case <-running.Done():
+			case <-time.After(3 * time.Second): // a program it runs may take this long to die
+			}
+		}
+	}), nil
+}
+
+// lockSchedules keeps a second program from running the schedules of this file, so nothing runs twice. Each
+// file has its own lock, as files in one folder share the data folder. The system frees it when we die.
+func lockSchedules(rt *interp.Runtime, dataDir string) (unlock func(), e *errs.Error) {
+	file := filepath.Join(rt.Prog.Dir, filepath.Base(rt.Prog.Entry.Path))
+	key := file
+	if runtime.GOOS == "windows" {
+		key = strings.ToLower(file)
+	}
+	sum := sha256.Sum256([]byte(key))
+	var f *os.File
+	err := os.MkdirAll(dataDir, 0o755)
+	if err == nil {
+		f, err = os.OpenFile(filepath.Join(dataDir, fmt.Sprintf("schedules-%s-%x.lock", filepath.Base(file), sum[:4])), os.O_CREATE|os.O_RDWR, 0o644)
+	}
+	var free bool
+	if err == nil {
+		if free, err = disk.TryLock(f); !free {
+			f.Close()
+		}
+	}
+	if err != nil {
+		return nil, errs.New("internal_error", rt.ScrubText("cannot lock the schedules of "+file+": "+err.Error()), "check that the data folder is writable")
+	}
+	if !free {
+		return nil, errs.New("already_running", "the schedules of "+file+" are already running in another program", "stop the other `actum serve` or hub that runs this file, then try again")
+	}
+	return func() {
+		disk.Unlock(f)
+		f.Close()
+	}, nil
 }
 
 // call runs the action of a schedule with its with record as input. Errors come back scrubbed.
