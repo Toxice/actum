@@ -93,7 +93,7 @@ func build(_ context.Context, rt *interp.Runtime, addr, dataDir string) (http.Ha
 			card = requireLoopbackHost(rt, card)
 		}
 		mux.Handle("GET /.well-known/agent-card.json", card)
-		mux.Handle("/a2a", guard(a2aEndpoint(sc.calls), name, own))
+		mux.Handle("/a2a", guard(A2AHandler(rt, newMemBackend(sc.calls), maxBody), name, own))
 	}
 	var health http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
