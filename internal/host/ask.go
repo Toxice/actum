@@ -51,8 +51,10 @@ func askPeer(ctx context.Context, q AskRequest) (any, error) {
 		switch c.Status {
 		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
 			c.Code, c.Fix = "peer_refused", "ask "+name+" to allow this action in their hub, or connect again: actum hub"
+			c.Message = name + " does not let you use " + agent + "/" + action + ", or it is not running there"
 		case http.StatusTooManyRequests:
 			c.Code, c.Fix = "peer_refused", "wait a little and try again"
+			c.Message = name + " takes no more calls right now"
 			if do.seconds != "" {
 				c.Fix = "wait " + do.seconds + " seconds and try again"
 			}
