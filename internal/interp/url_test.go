@@ -194,6 +194,66 @@ func TestURLEmptySegmentMessageHidesUserinfo(t *testing.T) {
 	}
 }
 
+// null would be sent as the word "null", an address nobody meant.
+func TestURLNullInThePathIsRefused(t *testing.T) {
+	srv, sent := uriServer(t)
+	api := fmt.Sprintf("api \"a\" { base = \"%s/base\" }\n", srv.URL)
+	refused := func(src string) {
+		t.Helper()
+		_, err := realRT(t, api+src, nil).Call(context.Background(), "t", nil)
+		if err == nil || err.Code != "validation_error" || !strings.Contains(err.Message, "url path is null") || err.Fix != "pass a value that is not null" || err.Where == "" {
+			t.Errorf("%s: %+v", src, err)
+		}
+	}
+	for _, chain := range []string{
+		`then(null).as(v).then(GET("/items/{v}"))`,
+		`then(null).as(v).then(DELETE("/items/{v}"))`,
+		`then(null).as(v).then(GET("/items/x{v}"))`,
+		`then(null).as(v).then(GET(a, "/items/{v}"))`,
+		`then(null).as(v).then(GET("` + srv.URL + `/items/{v}"))`,
+		`then(null).as(v).then(GET(a, "/items/" + "{v}"))`,
+		`then({id: null}).as(r).then(GET("/items/{r.id}"))`,
+		`"w".as(w).then(null.as(v).then(GET("/a/{w}/{v}/{w}")))`,
+	} {
+		refused(web(srv, `allow { net = ["127.0.0.1"] }`, chain))
+	}
+	refused("action \"t\" { description = \"d\", input { id: str? \"i\" }, output = any, do { DELETE(\"/items/{input.id}\") } }\n")
+	if got := sent(); len(got) != 0 {
+		t.Errorf("sent %q", got)
+	}
+}
+
+// null outside the path, and values that only look like it, are sent as before.
+func TestURLNullElsewhereIsSent(t *testing.T) {
+	srv, sent := uriServer(t)
+	api := fmt.Sprintf("api \"a\" { base = \"%s/base\" }\n", srv.URL)
+	for _, c := range []struct{ chain, want string }{
+		{`"null".as(v).then(GET("/items/{v}"))`, "/base/items/null"},
+		{`then(false).as(v).then(GET("/items/{v}"))`, "/base/items/false"},
+		{`then(0).as(v).then(GET("/items/{v}"))`, "/base/items/0"},
+		{`then(null).as(v).then(GET("/items?q={v}"))`, "/base/items?q=null"},
+		{`then(null).as(v).then(GET("/items#{v}"))`, "/base/items"},
+		{lit(srv.URL+"/r") + `.as(b).then(null.as(v).then(GET("{v}{b}")))`, ""},
+	} {
+		rt := realRT(t, api+web(srv, `allow { net = ["127.0.0.1"] }`, c.chain), nil)
+		if c.want == "" { // at the start of a url: goes in as it is, and is no url
+			if err := callErr(t, rt); strings.Contains(err.Message, "is null") {
+				t.Errorf("%s: %+v", c.chain, err)
+			}
+			continue
+		}
+		call(t, rt, "t", "")
+		if got := sent(); len(got) != 1 || got[0] != c.want {
+			t.Errorf("%s: sent %q, want %q", c.chain, got, c.want)
+		}
+	}
+	// in the host: as before
+	err := callErr(t, realRT(t, web(srv, "", `then(null).as(v).then(GET("http://{v}.invalid:x/i"))`), nil))
+	if strings.Contains(err.Message, "is null") {
+		t.Errorf("host: %+v", err)
+	}
+}
+
 // Only a segment that a value left empty is refused.
 func TestURLEmptyValueElsewhereIsSent(t *testing.T) {
 	srv, sent := uriServer(t)

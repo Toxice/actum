@@ -191,7 +191,7 @@ Lines: `mock`, `call X`, `expect cond`, `expect X fails "code"`. Mock `GET "host
 - `when(_.name, ..)` → `when(_.name != null, ..)`.
 - Only `header` (new names) and `catch("code", X)` (new codes, plus one `catch(X)`) repeat.
 - `map(GET(_)).retry(2)` → `map(GET(_).retry(2))`.
-- `{x}` written in the url (not `when` or built earlier) is one encoded piece; path `../` or empty segment: refused; a first or host `{x}` is raw. More segments: `GET(catalog, "/f/" + input.path)`.
+- `{x}` written in the url (not `when` or built earlier) is one encoded piece; path `../`, null or empty segment: refused; a first or host `{x}` is raw. More segments: `GET(catalog, "/f/" + input.path)`.
 - Outer value inside `map`: `.as(x)` first.
 - `a ?? b` or `a or "x"` → `a.or("x")`. No single quotes, no `;`.
 - `"{input.n + 1}"` → `.then(input.n + 1).as(m)`, then `"{m}"`.
