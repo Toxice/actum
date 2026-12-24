@@ -35,7 +35,10 @@ var NoRedirect = &http.Client{CheckRedirect: func(*http.Request, []*http.Request
 // Request is one ASK.
 type Request struct {
 	URL, Text     string
-	Token, Basic  string // a bearer token, or basic auth's encoded user:password
+	Peer          string          // "name/agent/action" of a connected agent; "" is a web address
+	Data          json.RawMessage // a record, sent as one data part instead of Text
+	Now           bool            // ask for the task at once, then check on it
+	Token, Basic  string          // a bearer token, or basic auth's encoded user:password
 	WantData, Raw bool
 	Allow         func(host string) bool // whether the action may call host; asked before every request
 	Named         func(host string) bool // whether its allow writes this very host: needed to take credentials elsewhere
@@ -43,19 +46,40 @@ type Request struct {
 
 func fail(msg, fix string) *errs.Error { return errs.New("a2a_error", msg, fix) }
 
-// FetchCard reads the agent card of the server at agentURL.
-func FetchCard(ctx context.Context, do Doer, agentURL string) (*Card, error) {
+// FetchCard reads the agent card of the server at agentURL. A URL with a path is asked for the card under that path, with auth; else, or when no card is there, the host's
+// root is asked, without it.
+func FetchCard(ctx context.Context, do Doer, agentURL, auth string) (*Card, error) {
 	u, err := webURL(agentURL)
 	if err != nil {
 		return nil, err
 	}
-	b, err := send(ctx, do, http.MethodGet, u.ResolveReference(&url.URL{Path: cardPath}), "", "", "1.0", nil)
+	if strings.Trim(u.Path, "/") != "" {
+		c, answered, err := card(ctx, do, under(u), auth)
+		if err == nil && (c.URL != "" || len(c.SupportedInterfaces) > 0) || err != nil && !answered {
+			return c, err
+		}
+	}
+	c, _, err := card(ctx, do, u.ResolveReference(&url.URL{Path: cardPath}), "")
+	return c, err
+}
+
+// under is where the card of the agent at u's own path is. The query is not sent: it is the endpoint's.
+func under(u *url.URL) *url.URL {
+	c := u.JoinPath(cardPath)
+	c.RawQuery = ""
+	return c
+}
+
+// card reads one agent card. answered reports that the server replied, so asking elsewhere makes sense.
+func card(ctx context.Context, do Doer, u *url.URL, auth string) (_ *Card, answered bool, _ error) {
+	b, err := send(ctx, do, http.MethodGet, u, "", auth, "1.0", nil)
 	if err != nil {
-		return nil, err
+		var e *errs.Error
+		return nil, errors.As(err, &e) && e.Status != 0, err
 	}
 	var c Card
 	if json.Unmarshal(b, &c) != nil {
-		return nil, fail("the agent card of "+u.Host+" is not a JSON agent card", "check that the URL is an A2A agent's")
+		return nil, true, fail("the agent card of "+u.Host+" is not a JSON agent card", "check that the URL is an A2A agent's")
 	}
 	if c.URL != "" { // a 0.3 card names its interfaces its own way
 		version, transport := c.ProtocolVersion, c.PreferredTransport
@@ -70,7 +94,16 @@ func FetchCard(ctx context.Context, do Doer, agentURL string) (*Card, error) {
 			c.SupportedInterfaces = append(c.SupportedInterfaces, Interface{URL: a.URL, ProtocolBinding: a.Transport, ProtocolVersion: version})
 		}
 	}
-	return &c, nil
+	return &c, true, nil
+}
+
+// origin is scheme, host and port: another port of a host is another program.
+func origin(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	return u.Scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
 }
 
 func webURL(s string) (*url.URL, error) {
@@ -121,8 +154,8 @@ func choose(list []Interface) (Interface, bool, bool) {
 	return Interface{}, false, false
 }
 
-// Ask sends r.Text to the agent and waits for its answer. SendMessage goes out once: A2A does not promise
-// that a second one is not a second task.
+// Ask sends r.Text, or r.Data, to the agent and waits for its answer. SendMessage goes out once: A2A does not
+// promise that a second one is not a second task.
 func Ask(ctx context.Context, do Doer, r Request) (any, error) {
 	home, err := webURL(r.URL)
 	if err != nil {
@@ -131,17 +164,32 @@ func Ask(ctx context.Context, do Doer, r Request) (any, error) {
 	if err := allowed(r, home); err != nil {
 		return nil, err
 	}
-	card, err := FetchCard(ctx, do, r.URL)
+	auth := ""
+	switch {
+	case r.Token != "":
+		auth = "Bearer " + r.Token
+	case r.Basic != "":
+		auth = "Basic " + r.Basic
+	}
+	var found *Card
+	if r.Peer != "" { // a peer's card is under its own path, nowhere else
+		found, _, err = card(ctx, do, under(home), auth)
+	} else {
+		found, err = FetchCard(ctx, do, r.URL, auth)
+	}
 	if err != nil {
 		return nil, err
 	}
-	iface, old, ok := choose(card.SupportedInterfaces)
+	iface, old, ok := choose(found.SupportedInterfaces)
 	if !ok {
 		return nil, fail(home.Host+" offers no interface that speaks A2A 1.x or 0.3 over JSON-RPC or HTTP+JSON", "ask the agent's owner for one of those")
 	}
-	s := &session{do: do, iface: iface, old: old}
+	s := &session{do: do, auth: auth, iface: iface, old: old}
 	if s.url, err = webURL(s.iface.URL); err != nil {
 		return nil, err
+	}
+	if r.Peer != "" && origin(s.url) != origin(home) { // the key goes to the stored address only
+		return nil, fail("the card of "+home.Host+" points to another address, "+s.url.Host, "connect to it again in the hub: actum hub")
 	}
 	if err := allowed(r, s.url); err != nil { // the card may name any host
 		return nil, err
@@ -149,22 +197,20 @@ func Ask(ctx context.Context, do Doer, r Request) (any, error) {
 	if home.Scheme == "https" && s.url.Scheme != "https" {
 		return nil, fail("the card of "+home.Host+" points to plain http", "ask the agent's owner for an https interface")
 	}
-	switch {
-	case r.Token != "":
-		s.auth = "Bearer " + r.Token
-	case r.Basic != "":
-		s.auth = "Basic " + r.Basic
-	}
-	// the card is fetched without them and may name any host, so another host takes them only when allow names it
+	// the card may name any host, so another host takes the credentials only when allow names it
 	if h := s.url.Hostname(); s.auth != "" && !strings.EqualFold(h, home.Hostname()) && (r.Named == nil || !r.Named(h)) {
 		return nil, errs.New("permission_denied", "the card of "+home.Host+" sends the credentials to another host, "+h, `add: allow { net = ["`+h+`"] }`)
 	}
 
-	var msg any = Message{MessageID: rand.Text(), Role: "ROLE_USER", Parts: []Part{{Text: &r.Text}}}
-	if s.old {
-		msg = message03(rand.Text(), r.Text, s.iface.ProtocolBinding == jsonrpc)
+	part := Part{Text: &r.Text}
+	if r.Data != nil {
+		part = Part{Data: r.Data}
 	}
-	result, err := s.sendMessage(ctx, msg)
+	var msg any = Message{MessageID: rand.Text(), Role: "ROLE_USER", Parts: []Part{part}}
+	if s.old {
+		msg = message03(rand.Text(), part, s.iface.ProtocolBinding == jsonrpc)
+	}
+	result, err := s.sendMessage(ctx, msg, r.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -264,8 +310,13 @@ func output(r Request, whole json.RawMessage, parts []Part) (any, error) {
 	return v, nil
 }
 
-func (s *session) sendMessage(ctx context.Context, m any) ([]byte, error) {
+func (s *session) sendMessage(ctx context.Context, m any, now bool) ([]byte, error) {
 	params := map[string]any{"message": m}
+	if now && s.old {
+		params["configuration"] = map[string]any{"blocking": false}
+	} else if now {
+		params["configuration"] = map[string]any{"returnImmediately": true}
+	}
 	rpc, method, contentType := s.iface.ProtocolBinding == jsonrpc, "SendMessage", "application/a2a+json"
 	path := []string{"message:send"}
 	if s.old {

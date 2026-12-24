@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/toxice/actum/internal/ast"
+	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/peers"
 )
 
 // literal reports that x is a string with nothing put into it.
@@ -116,6 +118,64 @@ func (f *frame) protected(abs string) bool {
 		}
 	}
 	return false
+}
+
+// hubClosed is the refusal of a path in the hub folder, which holds the keys of connected agents.
+func (f *frame) hubClosed(verb, p string) *errs.Error {
+	return errs.New("permission_denied", "nothing may "+verb+" "+f.short(filepath.ToSlash(p), 200)+": it is in the hub folder, which no allow opens",
+		"keep your own files in another folder; agents are connected and allowed in the hub: actum hub")
+}
+
+// followed is p with the links on the way followed, the last part too; parts that do not exist stay as written.
+func followed(p string) string {
+	dir := filepath.Dir(p)
+	if dir == p {
+		return p
+	}
+	l := linked(filepath.Join(followed(dir), filepath.Base(p)))
+	return l[len(l)-1]
+}
+
+// within reports that the plain name p is dir or lies in it; every p is within "".
+func within(p, dir string) bool { return dir == "" || p == dir || strings.HasPrefix(p, dir+"/") }
+
+// inHub reports that abs is the hub folder or lies in it (design 5.3), also a file that does not exist yet. The
+// folder is not walked: it can hold thousands of files.
+func inHub(abs string) bool {
+	dir, err := peers.Dir()
+	if err != nil {
+		return false // no home folder, so no hub folder
+	}
+	targets := []string{abs, followed(followed(abs))}
+	for _, t := range targets {
+		if within(plainName(t), plainName(dir)) || within(plainName(t), plainName(followed(dir))) {
+			return true
+		}
+	}
+	// by the file itself, which covers short names and linked folders: the deepest part of the folder's path that
+	// exists, and the rest of it by name
+	rest := ""
+	for {
+		if info, err := os.Stat(dir); err == nil {
+			for _, t := range targets {
+				for a := t; ; a = filepath.Dir(a) {
+					if sameFile(info, a) {
+						if rel, err := filepath.Rel(a, t); err == nil && within(plainName(rel), plainName(rest)) {
+							return true
+						}
+					}
+					if a == filepath.Dir(a) {
+						break
+					}
+				}
+			}
+			return false
+		}
+		if dir == filepath.Dir(dir) {
+			return false
+		}
+		rest, dir = filepath.Join(filepath.Base(dir), rest), filepath.Dir(dir)
+	}
 }
 
 // named reports that an allow of this action names the very file abs.

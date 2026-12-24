@@ -9,9 +9,32 @@ import (
 	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/actum/internal/peers"
+	"github.com/toxice/actum/internal/value"
 )
 
 func init() { effects["ASK"] = askStep }
+
+// message is the second argument: text, or a record that goes as data.
+func (f *frame) message(s *ast.Step, q *host.AskRequest) *errs.Error {
+	v, err := f.eval(s.Args[1].Value)
+	if err != nil {
+		return err
+	}
+	switch x := v.(type) {
+	case string:
+		q.Text = x
+	case *value.Object:
+		b, merr := value.Marshal(x)
+		if merr != nil {
+			return value.AsErr(merr, errs.New("type_error", "cannot send this record: "+merr.Error(), "send plain values only"))
+		}
+		q.Data = b
+	default:
+		return errs.New("type_error", "ASK needs the message as text or a record, got "+typeOf(v), "pass a str or a record (use .text() on a list or a number)")
+	}
+	return nil
+}
 
 // askStep sends one message to another agent over A2A (design 5.12). It is never retried.
 func askStep(f *frame, s *ast.Step) (any, *errs.Error) {
@@ -19,18 +42,32 @@ func askStep(f *frame, s *ast.Step) (any, *errs.Error) {
 	if err != nil {
 		return nil, err
 	}
-	text, err := arg[string](f, s, 1, "the message as text (use .text() on a value)")
-	if err != nil {
+	q := host.AskRequest{WantData: f.rt.Prog.Checked(f.act, s), Allow: f.perms.Host, Named: f.allowNames}
+	if err := f.message(s, &q); err != nil {
 		return nil, err
 	}
-	u, perr := url.Parse(target)
-	if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-		return nil, errs.New("validation_error", "cannot use "+strconv.Quote(f.short(target, 80))+" as an agent's URL", `write the full URL, such as "https://agent.example.com"`)
+	if strings.Contains(target, "://") {
+		u, perr := url.Parse(target)
+		if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+			return nil, errs.New("validation_error", "cannot use "+strconv.Quote(f.short(target, 80))+" as an agent's URL", `write the full URL, such as "https://agent.example.com"`)
+		}
+		if err := f.allowed(u); err != nil {
+			return nil, err
+		}
+		q.URL = target
+	} else {
+		name, _, _, ok := peers.Split(target)
+		if !ok {
+			return nil, peers.BadTarget(f.short(target, 80))
+		}
+		if !f.testing && !f.perms.MayAsk(name) {
+			return nil, f.denied("ask peer "+name, "peer", name)
+		}
+		if _, ok := f.opt(s, "auth"); ok {
+			return nil, errs.New("validation_error", "a connected agent takes no auth: the hub's key is used", "remove .auth(...)")
+		}
+		q.Peer = target
 	}
-	if err := f.allowed(u); err != nil {
-		return nil, err
-	}
-	q := host.AskRequest{URL: target, Text: text, WantData: f.rt.Prog.Checked(f.act, s), Allow: f.perms.Host, Named: f.allowNames}
 	if f.testing {
 		q.Allow = func(string) bool { return true }
 		q.Named = q.Allow

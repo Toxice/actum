@@ -413,7 +413,7 @@ var actionAttrs = map[string][]string{
 	"hook":   {"description", "on", "match", "fail", "do"},
 }
 
-var allowKinds = []string{"net", "run", "read", "write", "mcp"}
+var allowKinds = []string{"net", "run", "read", "write", "mcp", "peer"}
 
 func (p *parser) action(pos errs.Pos, kind string) *ast.Action {
 	a := &ast.Action{Pos: pos, Kind: kind, Name: p.blockName(kind)}
