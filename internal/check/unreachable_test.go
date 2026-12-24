@@ -24,7 +24,9 @@ api "gh" { base = "https://api.github.com" }
 		{`do { RUN(input.x) }`, "run"},
 		{`do { GET(input.x) }`, "net"},
 		{`do { POST("https://api.x.com{input.x}") }`, "net"},
-		{`do { ASK(input.x, "hi") }`, "net"},
+		{`do { ASK(input.x, "hi") }`, "peer"},
+		{`do { ASK("dana/{input.x}", "hi") }`, ""},
+		{`allow { peer = ["dana"] }, do { ASK(input.x, "hi") }`, ""},
 		{`do { GRPC(input.x, {}) }`, "net"},
 		{`do { TOOL(input.x, {}) }`, "mcp"},
 		// a write permission does not allow a write elsewhere to be checked here, but no write means none

@@ -271,6 +271,9 @@ func (f *frame) file(s *ast.Step, write bool) (string, *errs.Error) {
 	if f.testing {
 		return abs, nil
 	}
+	if inHub(abs) {
+		return "", f.hubClosed(verb, p)
+	}
 	if can(p) {
 		if !literal(s.Args[0].Value) && f.protected(abs) && !f.named(abs, write) {
 			return "", errs.New("permission_denied", "a path built at run time may not "+verb+" "+f.short(filepath.ToSlash(p), 200)+": .env, the data folder and the program's files are protected",

@@ -226,7 +226,7 @@ func TestRedirectsAndCardErrors(t *testing.T) {
 		http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
 	}))
 	defer s.Close()
-	_, err := FetchCard(context.Background(), noRedirect, s.URL)
+	_, err := FetchCard(context.Background(), noRedirect, s.URL, "")
 	var e *errs.Error
 	if !errors.As(err, &e) || e.Code != "a2a_error" || hits != 1 {
 		t.Errorf("%v after %d requests", err, hits)

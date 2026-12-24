@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -68,6 +69,9 @@ func grpcStep(f *frame, s *ast.Step) (any, *errs.Error) {
 			return nil, err
 		}
 		q.Dir = f.rt.Prog.FileDir(s.Pos.File)
+		if !f.testing && inHub(filepath.Join(q.Dir, q.Proto)) {
+			return nil, f.hubClosed("read", q.Proto)
+		}
 	}
 	seen := map[string]bool{}
 	for _, o := range s.Opts {

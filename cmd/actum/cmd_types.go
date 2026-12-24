@@ -66,7 +66,7 @@ func cmdTypes(args []string, stdout, stderr io.Writer) int {
 func typesA2A(url string, asJSON bool, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	card, err := a2a.FetchCard(ctx, a2a.NoRedirect, url)
+	card, err := a2a.FetchCard(ctx, a2a.NoRedirect, url, "")
 	if err != nil {
 		printErrs(stderr, []*errs.Error{asErr(err)}, nil, asJSON)
 		return 1

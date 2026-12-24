@@ -156,12 +156,25 @@ func sendResultFrom03(b json.RawMessage, rpc bool) json.RawMessage {
 	})
 }
 
-// message03 is what the client sends in 0.3: one text part.
-func message03(id, text string, rpc bool) map[string]any {
-	if rpc {
-		return map[string]any{"kind": "message", "messageId": id, "role": "user", "parts": []any{map[string]any{"kind": "text", "text": text}}}
+// message03 is what the client sends in 0.3: one part, text or a record.
+func message03(id string, part Part, rpc bool) map[string]any {
+	one := map[string]any{}
+	switch {
+	case part.Data == nil:
+		one["text"] = *part.Text
+	case rpc:
+		one["data"] = part.Data
+	default:
+		one["data"] = map[string]any{"data": part.Data}
 	}
-	return map[string]any{"messageId": id, "role": "ROLE_USER", "content": []any{map[string]any{"text": text}}}
+	if rpc {
+		one["kind"] = "text"
+		if part.Data != nil {
+			one["kind"] = "data"
+		}
+		return map[string]any{"kind": "message", "messageId": id, "role": "user", "parts": []any{one}}
+	}
+	return map[string]any{"messageId": id, "role": "ROLE_USER", "content": []any{one}}
 }
 
 // TaskToV03 is t as a 0.3 JSON-RPC result.

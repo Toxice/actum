@@ -12,6 +12,7 @@ import (
 
 	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/peers"
 	"github.com/toxice/actum/internal/perms"
 )
 
@@ -52,7 +53,16 @@ func (p *Program) grantOf(s *ast.Step) grant {
 		}
 		return grant{kind: "net", value: literalHost(first, "http", "https")}
 	case "ASK":
-		return grant{kind: "net", value: literalHost(first, "http", "https")}
+		text, whole := literalPrefix(first)
+		if strings.Contains(text, "://") {
+			return grant{kind: "net", value: literalHost(first, "http", "https")}
+		}
+		if name, _, ok := strings.Cut(text, "/"); ok && errs.Snake.MatchString(name) { // the connection is fixed
+			if _, _, _, three := peers.Split(text); three || !whole {
+				return grant{kind: "peer", value: name}
+			}
+		}
+		return grant{kind: "ask"} // a web address or a connected agent: only the run knows
 	case "GRPC":
 		return grant{kind: "net", value: literalHost(first, "grpc", "grpcs")}
 	case "RUN":
@@ -179,7 +189,7 @@ func (p *Program) NameFix(s *ast.Step) (fix string, path bool) {
 }
 
 // Built gives the allow key a step needs when its target is built at run time, so that only allow, or another
-// step's literal, can permit it. Else "".
+// step's literal, can permit it. Else "". "ask" is an ASK that net or peer may permit.
 func (p *Program) Built(s *ast.Step) string {
 	g := p.grantOf(s)
 	api, _, err := p.APIFor(s) // err is its own report
@@ -291,6 +301,8 @@ func (p *Program) Permissions(a *ast.Action) perms.Set {
 			set.Run = append(set.Run, g.value)
 		case "mcp":
 			set.MCP = append(set.MCP, g.value)
+		case "peer":
+			set.Peer = append(set.Peer, g.value)
 		case "read":
 			if g.file {
 				set.ReadFiles = append(set.ReadFiles, set.Abs(g.value))

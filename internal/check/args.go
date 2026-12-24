@@ -9,6 +9,7 @@ import (
 
 	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/peers"
 	"github.com/toxice/actum/internal/types"
 )
 
@@ -25,13 +26,14 @@ var (
 	whole   = takes{kinds: "int"}
 	atLeast = takes{kinds: "int", min: 1}
 	body    = takes{kinds: "str record list null"}
+	message = takes{kinds: "str record"}
 )
 
 // argTypes lists, by step or option name, what each argument takes; -1 stands for every argument.
 var argTypes = map[string]map[int]takes{
 	"GET": {0: text}, "HEAD": {0: text}, "OPTIONS": {0: text}, "DELETE": {0: text},
 	"POST": {0: text, 1: body}, "PUT": {0: text, 1: body}, "PATCH": {0: text, 1: body},
-	"ASK": {0: text, 1: text}, "GRPC": {0: text}, "TOOL": {0: text, 1: record}, "RUN": {0: text, 1: list},
+	"ASK": {0: text, 1: message}, "GRPC": {0: text}, "TOOL": {0: text, 1: record}, "RUN": {0: text, 1: list},
 	"LLM": {0: text}, "READ": {0: text}, "WRITE": {0: text, 1: text}, "KV": {0: text}, "SAVE": {0: text},
 	"REWRITE": {0: record}, "merge": {0: record}, "range": {0: whole}, "take": {0: whole}, "last": {0: whole},
 	"join": {0: text}, "split": {0: text}, "starts_with": {0: text}, "ends_with": {0: text}, "matches": {0: text},
@@ -41,7 +43,7 @@ var argTypes = map[string]map[int]takes{
 	"query": {0: record}, "env": {0: record}, "model": {0: text}, "system": {0: text}, "cwd": {0: text}, "stdin": {0: text},
 }
 
-var kindNames = map[string]string{"str": "a str", "int": "an int", "record": "a record", "list": "a list", "duration": "a duration such as 30s", "str record list null": "a record, a list or a str"}
+var kindNames = map[string]string{"str": "a str", "int": "an int", "record": "a record", "list": "a list", "duration": "a duration such as 30s", "str record list null": "a record, a list or a str", "str record": "a str or a record"}
 
 // kindOf is the run-time kind of a type, "" when the checker cannot be sure of it.
 func kindOf(t types.Type) string {
@@ -88,6 +90,14 @@ func (c *checker) argument(name string, i int, x ast.Expr, t types.Type) {
 	if str, ok := bare(x).(*ast.Str); ok && name == "model" {
 		if model, whole := literal(str); whole {
 			c.model(str.Pos, model)
+		}
+	}
+	if str, ok := bare(x).(*ast.Str); ok && name == "ASK" && i == 0 {
+		if target, whole := literal(str); whole && !strings.Contains(target, "://") {
+			if _, _, _, three := peers.Split(target); !three {
+				e := peers.BadTarget(target)
+				c.add(str.Pos, e.Code, e.Message, e.Fix)
+			}
 		}
 	}
 	lit, ok := bare(x).(*ast.Lit)

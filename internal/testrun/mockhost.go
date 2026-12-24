@@ -198,15 +198,19 @@ func (h *MockHost) MCP(_ context.Context, server, tool string, _ any) (any, erro
 	return value.Unmarshal(b)
 }
 
-// Ask answers a mocked agent, named by its host: a text is its text, any other value its data part.
+// Ask answers a mocked agent, named by its host, or a connected one by its whole target: a text is its text, any other value its data part.
 func (h *MockHost) Ask(_ context.Context, q host.AskRequest) (any, error) {
-	u, err := url.Parse(q.URL)
-	if err != nil {
-		return nil, errs.New("validation_error", "cannot read the agent's URL", "write the full URL")
+	name := q.Peer
+	if name == "" {
+		u, err := url.Parse(q.URL)
+		if err != nil {
+			return nil, errs.New("validation_error", "cannot read the agent's URL", "write the full URL")
+		}
+		name = u.Host
 	}
-	m, ok := h.find("ASK", u.Host)
+	m, ok := h.find("ASK", name)
 	if !ok {
-		return nil, notMocked("ASK "+u.Host, "ASK "+strconv.Quote(u.Host)+` = "..."`)
+		return nil, notMocked("ASK "+name, "ASK "+strconv.Quote(name)+` = "..."`)
 	}
 	if m.fail != nil {
 		return nil, m.fail

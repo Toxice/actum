@@ -5,6 +5,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/toxice/actum/internal/ast"
@@ -14,6 +15,7 @@ import (
 type Set struct {
 	Net, Run, Read, Write, MCP []string
 	ReadFiles, WriteFiles      []string // single files, absolute and cleaned
+	Peer                       []string // connections whose agents it may ask
 	LLM, Store                 bool
 	Base                       string // folder relative paths resolve against: the folder of the .act file
 }
@@ -37,6 +39,8 @@ func FromAllows(allows []ast.Allow, baseDir string) Set {
 			for _, v := range a.Values {
 				s.Write = append(s.Write, s.Abs(v))
 			}
+		case "peer":
+			s.Peer = append(s.Peer, a.Values...)
 		case "llm":
 			s.LLM = true
 		case "store":
@@ -74,6 +78,9 @@ func (s Set) Host(host string) bool {
 	}
 	return false
 }
+
+// MayAsk reports whether the agents of the connection name may be asked.
+func (s Set) MayAsk(name string) bool { return slices.Contains(s.Peer, name) }
 
 // Cmd reports whether running this program is allowed. A bare name (no separator) is looked up on PATH and
 // matches a bare allow value; on Windows its extension (.exe .cmd .bat .com) and case are ignored. A command with

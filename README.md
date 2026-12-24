@@ -201,7 +201,7 @@ A `hook` block answers Claude Code's `PreToolUse`, `PostToolUse` or `Stop` event
 
 Both versions were tested on loopback against the official Python SDK (a2a-sdk 1.4.1): its 1.0 and 0.3 clients calling Actum, and `ASK` calling its servers in 1.0 and 0.3, each over JSON-RPC and HTTP+JSON.
 
-Not supported: streaming, push notifications, cancelling, and follow-up messages on a task. `ASK` reads the card from the host's root without credentials. The card's endpoint address is taken from the request's `Host` header.
+Not supported: streaming, push notifications, cancelling, and follow-up messages on a task. For a URL with a path, `ASK` first reads the card under that path, with the credentials; else it reads the card from the host's root without them. The card's endpoint address is taken from the request's `Host` header.
 
 ## gRPC
 

@@ -38,6 +38,7 @@ func TestMain(m *testing.M) {
 		os.RemoveAll(dir)
 		os.Exit(1)
 	}
+	os.Setenv("ACTUM_HUB_DIR", filepath.Join(dir, "hub")) // never the real one
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
