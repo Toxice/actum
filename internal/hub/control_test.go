@@ -94,7 +94,7 @@ var changing = [][2]string{
 	{"POST", "/api/agents/cook/start"}, {"POST", "/api/agents/cook/stop"}, {"POST", "/api/agents/cook/reload"},
 	{"POST", "/api/invites"}, {"POST", "/api/connect"}, {"POST", "/api/requests/x/confirm"}, {"POST", "/api/requests/x/refuse"},
 	{"PATCH", "/api/connections/dana"}, {"DELETE", "/api/connections/dana"}, {"DELETE", "/api/reach/dana"},
-	{"DELETE", "/api/pending/dana"}, {"DELETE", "/api/logins/x"}, {"POST", "/api/login"},
+	{"DELETE", "/api/pending/dana"}, {"DELETE", "/api/logins/x"}, {"POST", "/api/login"}, {"POST", "/api/desk"},
 }
 
 func TestControlNeedsAKey(t *testing.T) {

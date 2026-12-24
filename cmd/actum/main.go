@@ -29,6 +29,7 @@ const usage = `usage: actum <command> [args]
   hooks print file.act [--target claude-code]
   guide [--full]
   hub [file.act | folder ...] [--port N] [--no-browser] [--terminal]
+  hub --install [--desktop] [--at-login] [files] | --uninstall    the icon that starts it
   connect <link> --as <name>    (needs a running hub)
   version`
 
