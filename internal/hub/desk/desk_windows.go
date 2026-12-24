@@ -81,6 +81,10 @@ const (
 
 type object struct{ methods *[21]uintptr }
 
+// call keeps what its arguments point to in place and alive while Windows uses it. That holds only for a
+// conversion written in the call itself: uintptr(unsafe.Pointer(&x)).
+//
+//go:uintptrescapes
 func (o *object) call(method int, args ...uintptr) error {
 	hr, _, _ := syscall.SyscallN(o.methods[method], append([]uintptr{uintptr(unsafe.Pointer(o))}, args...)...)
 	if int32(hr) < 0 {
@@ -120,40 +124,39 @@ func withLink(run func(link, file *object) error) error {
 }
 
 func writeLink(path string, s shortcut) error {
-	var bad error
-	wide := func(text string) uintptr {
+	texts := map[int]*uint16{}
+	for method, text := range map[int]string{setPath: s.path, setArguments: s.args, setWorkingDirectory: s.dir} {
 		p, err := windows.UTF16PtrFromString(text)
 		if err != nil {
-			bad = err
+			return err
 		}
-		return uintptr(unsafe.Pointer(p))
+		texts[method] = p
+	}
+	icon, err := windows.UTF16PtrFromString(s.icon)
+	if err != nil {
+		return err
+	}
+	to, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
 	}
 	return withLink(func(link, file *object) error {
-		for _, set := range []struct {
-			method int
-			args   []uintptr
-		}{
-			{setPath, []uintptr{wide(s.path)}},
-			{setArguments, []uintptr{wide(s.args)}},
-			{setWorkingDirectory, []uintptr{wide(s.dir)}},
-			{setIconLocation, []uintptr{wide(s.icon), 0}},
-			{setShowCmd, []uintptr{uintptr(s.show)}},
-		} {
-			if bad != nil {
-				return bad
-			}
-			if err := link.call(set.method, set.args...); err != nil {
+		for method, text := range texts {
+			if err := link.call(method, uintptr(unsafe.Pointer(text))); err != nil {
 				return err
 			}
 		}
-		to := wide(path)
-		if bad != nil {
-			return bad
+		if err := link.call(setIconLocation, uintptr(unsafe.Pointer(icon)), 0); err != nil {
+			return err
 		}
-		return file.call(save, to, 1)
+		if err := link.call(setShowCmd, uintptr(s.show)); err != nil {
+			return err
+		}
+		return file.call(save, uintptr(unsafe.Pointer(to)), 1)
 	})
 }
 
+// readLink is for the tests.
 func readLink(path string) (s shortcut, err error) {
 	from, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -163,25 +166,24 @@ func readLink(path string) (s shortcut, err error) {
 		if err := file.call(load, uintptr(unsafe.Pointer(from)), 0); err != nil {
 			return err
 		}
-		buf := make([]uint16, 32768)
-		at, n := uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf))
+		buf, n := make([]uint16, 32768), uintptr(32768)
 		var index, show int32
-		for _, get := range []struct {
-			to     *string
-			method int
-			args   []uintptr
-		}{
-			{&s.path, getPath, []uintptr{at, n, 0, 4}}, // SLGP_RAWPATH
-			{&s.args, getArguments, []uintptr{at, n}},
-			{&s.dir, getWorkingDirectory, []uintptr{at, n}},
-			{&s.icon, getIconLocation, []uintptr{at, n, uintptr(unsafe.Pointer(&index))}},
-		} {
-			buf[0] = 0
-			if err := link.call(get.method, get.args...); err != nil {
-				return err
-			}
-			*get.to = windows.UTF16ToString(buf)
+		if err := link.call(getPath, uintptr(unsafe.Pointer(&buf[0])), n, 0, 4); err != nil { // SLGP_RAWPATH
+			return err
 		}
+		s.path = windows.UTF16ToString(buf)
+		if err := link.call(getArguments, uintptr(unsafe.Pointer(&buf[0])), n); err != nil {
+			return err
+		}
+		s.args = windows.UTF16ToString(buf)
+		if err := link.call(getWorkingDirectory, uintptr(unsafe.Pointer(&buf[0])), n); err != nil {
+			return err
+		}
+		s.dir = windows.UTF16ToString(buf)
+		if err := link.call(getIconLocation, uintptr(unsafe.Pointer(&buf[0])), n, uintptr(unsafe.Pointer(&index))); err != nil {
+			return err
+		}
+		s.icon = windows.UTF16ToString(buf)
 		err := link.call(getShowCmd, uintptr(unsafe.Pointer(&show)))
 		s.show = int(show)
 		return err
