@@ -371,17 +371,30 @@ func (a *Agents) fail(l *loaded, problems ...*errs.Error) *errs.Error {
 	return problems[0]
 }
 
-// claim reserves name for l: the first file that has a name keeps it.
+// claim reserves name for l: the first file that has a name keeps it. A file before l that cannot be loaded has
+// the name in its text, unless l has it already: a running agent never loses its name to a broken file.
 func (a *Agents) claim(l *loaded, name string) *errs.Error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	before := l.name != name
 	for _, o := range a.all {
-		if o != l && (o.name == name || o.claim == name) {
+		if o == l {
+			before = false
+		} else if o.name == name || o.claim == name || before && o.name == "" && textName(o.file) == name {
 			return errs.New("duplicate_name", "the name "+name+" is used by "+o.file, "give one of the files another server name, then reload")
 		}
 	}
 	l.claim = name
 	return nil
+}
+
+// textName is the server name written in a file, "" when the file is gone or has none.
+func textName(file string) string {
+	src, err := os.ReadFile(file)
+	if m := serverBlock.FindSubmatch(src); err == nil && m != nil {
+		return string(m[1])
+	}
+	return ""
 }
 
 var notSnake = regexp.MustCompile(`[^a-z0-9]+`)

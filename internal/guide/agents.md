@@ -22,7 +22,7 @@ action "ask_calendar" {
 ```
 
 - `actions` lists the actions a friend may call. A friend sees one only after the user ticks it in the hub. `action = x` still works for one action.
-- Several actions: `actum serve` refuses with `needs_hub`. Run the file with `actum hub planner.act` instead.
+- Several actions: `actum serve --http` refuses with `needs_hub`. Run the file with `actum hub planner.act` instead.
 - `ACTUM_A2A_TOKEN` sets the token of `/a2a` under `serve`. It does not open `/mcp`, and `ACTUM_TOKEN` then does not open `/a2a`.
 
 ## Ask a friend's agent
@@ -39,7 +39,7 @@ ASK("dana/calendar/ask_calendar", input.day)
 
 ## Know who is asking
 
-`caller` is the name the user gave that person, such as `"dana"`. It is `"local"` when the user or a schedule runs the program. Text from a friend cannot change it.
+`caller` is the name the user gave that person, such as `"dana"`. It is `"local"` when the user or a schedule runs the program. It is `"outside"` for someone who calls through `actum serve`. Text from a friend cannot change it.
 
 ```actum
 KV("notes", []).append({from: caller, text: input.message}).SAVE("notes")

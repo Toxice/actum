@@ -196,7 +196,7 @@ func TestAskForm(t *testing.T) {
 func TestNames(t *testing.T) {
 	t.Parallel()
 	b, _, _ := newBook(t)
-	for n, example := range map[string]string{"Dana Cohen": "dana_cohen", "דנה": "dana_cohen", "local": "dana_cohen", "": "dana_cohen",
+	for n, example := range map[string]string{"Dana Cohen": "dana_cohen", "דנה": "dana_cohen", "local": "dana_cohen", "outside": "dana_cohen", "": "dana_cohen",
 		strings.Repeat("a", 41): "dana_cohen", "1a": "dana_cohen", "dana_": "example dana", "a__b": "example a_b", "Eli  Levi!": "eli_levi"} {
 		_, e := b.Invite(n)
 		_, o := b.AddOther(n)

@@ -31,7 +31,7 @@ func newCalls(rt *interp.Runtime) *calls {
 func (c *calls) run(r *http.Request, action string, args *value.Object) (any, *errs.Error) {
 	c.running.Add(1)
 	defer c.running.Add(-1)
-	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	ctx, cancel := context.WithCancel(interp.WithCaller(context.WithoutCancel(r.Context()), "outside")) // never "local": that is the user
 	defer cancel()
 	defer context.AfterFunc(c.quit, cancel)()
 	v, e := c.rt.Call(ctx, action, args)

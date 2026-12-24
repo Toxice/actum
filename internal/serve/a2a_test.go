@@ -342,3 +342,28 @@ func TestA2AToken(t *testing.T) {
 		t.Errorf("public with only %s: %v", a2aTokenEnv, e)
 	}
 }
+
+// Someone who comes through `serve` is not "local": an action may trust that word (specification 8.3).
+func TestCallerFromOutside(t *testing.T) {
+	t.Parallel()
+	src := `server "w" {
+  description = "Who"
+  a2a { actions = [who], version = "1.0.0" }
+}
+secret HOOK_TOKEN
+action "who" {
+  description = "Who asks."
+  input { text: str = "x" "T" }
+  output = str
+  do { "from {caller}" }
+}
+webhook "/who" { token = HOOK_TOKEN, action = who }
+`
+	s := newServer(t, newRT(t, src, nil), ":0")
+	if code, body := do(t, "POST", s.URL+"/hooks/who", "", good); code != 200 || body != `"from outside"` {
+		t.Fatal(code, body)
+	}
+	if code, body := post(t, s.URL+"/a2a", "", send(`[{"text":"x"}]`)); code != 200 || !strings.Contains(body, "from outside") {
+		t.Fatal(code, body)
+	}
+}

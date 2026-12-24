@@ -280,3 +280,24 @@ script "literal" { do { READ("` + filepath.ToSlash(hub) + `/control.json") } }
 		t.Error("proto:", got)
 	}
 }
+
+// A file of this name makes its folder a hub's, so one written by an action would close that folder for good.
+func TestWriteRefusesHubLock(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("ACTUM_HUB_DIR", filepath.Join(root, "mine"))
+	rt := newRT(t, `script "write" { input { p: str }, allow { write = ["`+filepath.ToSlash(root)+`"] }, do { WRITE(input.p, "x") } }
+`, &host.Real{})
+	names := []string{"hub.lock", "sub/HUB.LOCK"}
+	if runtime.GOOS == "windows" {
+		names = append(names, "hub.lock. ", "hub.lock::$DATA")
+	}
+	for _, n := range names {
+		p := filepath.ToSlash(root) + "/" + n
+		if got := call(t, rt, "write", `{"p":"`+p+`"}`); got != "!permission_denied" {
+			t.Error(n, got)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "hub.lock")); err == nil {
+		t.Error("hub.lock was written")
+	}
+}

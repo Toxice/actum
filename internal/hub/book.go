@@ -191,9 +191,12 @@ var (
 	dnsName = regexp.MustCompile(`^[A-Za-z0-9.-]+$`)
 )
 
-func goodName(s string) bool { return len(s) <= 40 && s != "local" && errs.Snake.MatchString(s) }
+func goodName(s string) bool {
+	return len(s) <= 40 && s != "local" && s != "outside" && errs.Snake.MatchString(s)
+}
 
-// CheckName refuses what ASK could not target: a connection's name is snake_case, at most 40 long, never "local".
+// CheckName refuses what ASK could not target: a connection's name is snake_case, at most 40 long, never "local" or
+// "outside", which `caller` already means.
 func CheckName(name string) *errs.Error {
 	if goodName(name) {
 		return nil
@@ -203,7 +206,7 @@ func CheckName(name string) *errs.Error {
 		example = "dana_cohen"
 	}
 	return errs.New("bad_name", strconv.Quote(name)+" cannot name a connection",
-		`use small letters, digits and single "_", at most 40, not "local", for example `+example)
+		`use small letters, digits and single "_", at most 40, not "local" or "outside", for example `+example)
 }
 
 // Invite makes a code that works once, for 24 hours. It replaces an unused one of the same name.
