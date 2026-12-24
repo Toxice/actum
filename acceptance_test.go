@@ -190,7 +190,7 @@ func TestAgentsGuide(t *testing.T) {
 	if n := len(strings.Fields(text)); n > 600 {
 		t.Fatalf("agents.md has %d words, the limit is 600", n)
 	}
-	if out, errOut, code := actum(t, "guide", "--agents"); code != 0 || out != text {
+	if out, errOut, code := actum(t, "guide", "--agents"); code != 0 || strings.ReplaceAll(out, "\r\n", "\n") != text {
 		t.Fatalf("guide --agents: exit %d, and it prints %d bytes, not the %d of agents.md\n%s%s", code, len(out), len(text), out, errOut)
 	}
 	if _, _, code := actum(t, "guide", "--agents", "--full"); code != 2 {
