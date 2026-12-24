@@ -351,7 +351,9 @@ func TestForgetAndSevenDays(t *testing.T) {
 	if e := b.Update("dana", &all, nil, nil); e != nil {
 		t.Fatal(e)
 	}
-	b.Forget("cook", []string{"buy"})
+	if e := b.Forget("cook", []string{"buy"}); e != nil {
+		t.Fatal(e)
+	}
 	if w, _ := b.Who("key-dana"); !slices.Equal(w.Allowed, []string{"cook/buy", "cooker/plan", "shop/plan"}) {
 		t.Fatal(w.Allowed)
 	}

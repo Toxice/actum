@@ -466,15 +466,21 @@ func (b *Book) Take(name string) (left int, retry time.Duration, ok bool) {
 	return limit - len(t) - 1, 0, true
 }
 
-// Forget drops the ticks for actions of agent that it no longer offers.
-func (b *Book) Forget(agent string, stillOffered []string) {
-	// shortcut: a failed save is silent and the ticks stay until the next load; return the error if the hub must show it.
-	_ = b.change(func(s *state, _ time.Time) *errs.Error {
+// Forget drops the ticks for actions of agent that it no longer offers. Nothing is saved when none is ticked.
+func (b *Book) Forget(agent string, stillOffered []string) *errs.Error {
+	gone := func(a string) bool {
+		of, action, _ := strings.Cut(a, "/")
+		return of == agent && !slices.Contains(stillOffered, action)
+	}
+	b.mu.Lock()
+	ticked := slices.ContainsFunc(b.s.Connections, func(c Connection) bool { return slices.ContainsFunc(c.Allowed, gone) })
+	b.mu.Unlock()
+	if !ticked {
+		return nil
+	}
+	return b.change(func(s *state, _ time.Time) *errs.Error {
 		for i := range s.Connections {
-			s.Connections[i].Allowed = slices.DeleteFunc(s.Connections[i].Allowed, func(a string) bool {
-				of, action, _ := strings.Cut(a, "/")
-				return of == agent && !slices.Contains(stillOffered, action)
-			})
+			s.Connections[i].Allowed = slices.DeleteFunc(s.Connections[i].Allowed, gone)
 		}
 		return nil
 	})
