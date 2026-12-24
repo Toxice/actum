@@ -550,7 +550,7 @@ func (p *parser) webhook(pos errs.Pos) *ast.Webhook {
 var mockTargets = map[string]bool{
 	"GET": true, "HEAD": true, "OPTIONS": true, "DELETE": true, "POST": true, "PUT": true, "PATCH": true,
 	"GRPC": true, "ASK": true, "TOOL": true, "RUN": true, "READ": true, "WRITE": true, "KV": true,
-	"LLM": false, "NOW": false, "UUID": false, "secret": false, "setting": false,
+	"LLM": false, "NOW": false, "UUID": false, "caller": false, "secret": false, "setting": false,
 }
 
 func (p *parser) test(pos errs.Pos) *ast.Test {
@@ -589,7 +589,7 @@ func (p *parser) testLine() ast.TestLine {
 }
 
 func (p *parser) mock(l *ast.TestLine) {
-	const targetFix = `mock a step: GET POST PUT PATCH DELETE HEAD OPTIONS GRPC ASK TOOL RUN READ WRITE KV with a "pattern", or LLM NOW UUID, secret NAME, setting NAME`
+	const targetFix = `mock a step: GET POST PUT PATCH DELETE HEAD OPTIONS GRPC ASK TOOL RUN READ WRITE KV with a "pattern", or LLM NOW UUID caller, secret NAME, setting NAME`
 	t := p.peek()
 	pattern, known := mockTargets[t.Text]
 	if t.Kind != lexer.Ident || !known {

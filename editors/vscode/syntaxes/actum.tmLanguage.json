@@ -561,7 +561,7 @@
         },
         {
           "name": "variable.language.actum",
-          "match": "\\b(_|input)\\b"
+          "match": "\\b(_|input|caller)\\b"
         },
         {
           "name": "keyword.operator.logical.actum",

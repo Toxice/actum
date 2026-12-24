@@ -476,3 +476,14 @@ test "lower" {
 }
 `, map[string]string{"lower": ""})
 }
+
+func TestMockCaller(t *testing.T) {
+	wantAll(t, `action "who" { description = "d", output = str, do { caller } }
+test "no mock" { expect who() == "local" }
+test "mocked" { mock caller = "dana", expect who() == "dana", expect caller == "dana" }
+test "seen by other mocks" { mock KV "k" = caller, mock caller = "dana", expect KV("k", "") == "dana" }
+test "not text" { mock caller = 3, expect who() == "3" }
+test "fails" { mock caller fails "x", expect who() == "local" }
+`, map[string]string{"no mock": "", "mocked": "", "seen by other mocks": "",
+		"not text": "type_error: mock caller needs text", "fails": "type_error: mock caller needs text"})
+}
