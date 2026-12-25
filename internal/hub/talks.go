@@ -45,16 +45,18 @@ type Session struct {
 	Asks   bool      `json:"asks"`   // every message to it waits: it runs without permission questions
 	Blind  bool      `json:"blind"`  // we cannot tell whether it does (Antigravity)
 	Seen   time.Time `json:"seen"`
-	Push   *Push     `json:"-"` // how the hub writes to it; nil for Claude Code, which waits. Stored, never shown
+	Push   *Push     `json:"-"`                // how the hub writes to it; nil for Claude Code, which waits. Stored, never shown
+	People []string  `json:"people,omitempty"` // the persons who may reach it
 }
 
-// Message is one text in a conversation. State: held, waiting, read, refused.
+// Message is one text in a conversation. State: held, waiting, read, refused, sent (the other hub has it).
 type Message struct {
-	ID    string    `json:"id"`
-	From  string    `json:"from"` // a session's name, or "" for the user
-	Text  string    `json:"text"`
-	At    time.Time `json:"at"`
-	State string    `json:"state"`
+	ID     string    `json:"id"`
+	From   string    `json:"from"` // a session's name, or "" for the user
+	Text   string    `json:"text"`
+	At     time.Time `json:"at"`
+	State  string    `json:"state"`
+	Person bool      `json:"person,omitempty"` // written by the other user, not by their agent
 }
 
 // Talk is the conversation of two sessions. State: asked, open, refused, paused.
@@ -88,7 +90,8 @@ type talk struct {
 
 type letter struct {
 	Message
-	Left []string `json:"left"` // the names that still have to get it
+	Left  []string `json:"left"`            // the names that still have to get it
+	Their string   `json:"their,omitempty"` // the id it has in the other hub
 }
 
 type talkState struct {
@@ -120,10 +123,11 @@ type Talks struct {
 	now           func() time.Time
 	push          func(context.Context, Push, string) error
 	s             talkState
-	waits         map[string]chan struct{} // by session id: the one wait that is attached
-	pushing, down map[string]bool          // by session id: a push runs; the last one failed
-	failed, woke  map[string]tries         // by session id: of its oldest message that was pushed, its newest that woke it
-	ctx           context.Context          // ends when Close is called
+	waits         map[string]chan struct{}   // by session id: the one wait that is attached
+	pushing, down map[string]bool            // by session id: a push runs; the last one failed
+	failed, woke  map[string]tries           // by session id: of its oldest message that was pushed, its newest that woke it
+	remote        map[string][]RemoteSession // by person: theirs that we may reach. Not saved
+	ctx           context.Context            // ends when Close is called
 	stop          context.CancelFunc
 	pushes        sync.WaitGroup
 }
@@ -136,7 +140,7 @@ func OpenTalks(dir string, now func() time.Time, push func(context.Context, Push
 	}
 	t := &Talks{path: filepath.Join(dir, "talks.json"), now: now, push: push,
 		waits: map[string]chan struct{}{}, pushing: map[string]bool{}, down: map[string]bool{},
-		failed: map[string]tries{}, woke: map[string]tries{}}
+		failed: map[string]tries{}, woke: map[string]tries{}, remote: map[string][]RemoteSession{}}
 	t.ctx, t.stop = context.WithCancel(context.Background())
 	data, err := os.ReadFile(t.path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -276,6 +280,11 @@ func (t *Talks) pushTo(id string) {
 		list = t.s.waiting(s.Name)
 		for _, x := range t.s.sessions {
 			agents[x.Name] = x.Agent
+		}
+		for person, theirs := range t.remote {
+			for _, x := range theirs {
+				agents[person+"/"+x.Name] = x.Agent
+			}
 		}
 	}
 	if len(list) == 0 || s.Push == nil {
@@ -490,18 +499,23 @@ func (t *Talks) Share(s Session) *errs.Error {
 	s.Agent, s.Folder = plain(s.Agent, 100), plain(s.Folder, 500)
 	return t.change(func(st *talkState, now time.Time) *errs.Error {
 		took := false
+		s.People = nil // only Tick gives them
 		if i := st.named(s.Name); i >= 0 && st.sessions[i].ID != s.ID {
 			if t.status(st.sessions[i], now) != "away" {
 				return errs.New("duplicate_name", "another open session is named "+strconv.Quote(s.Name), "choose another name, or stop sharing that session first")
 			}
 			st.sessions = slices.Delete(st.sessions, i, i+1)
 			took = true
+			st.forgetFar(s.Name)
 			st.forgetYes(s.Name) // the user said yes to that session, not to this one
 		}
 		i := st.session(s.ID)
 		if i >= 0 {
 			old := st.sessions[i]
 			s.Asks = old.Asks
+			if !took {
+				s.People = old.People
+			}
 			if s.Status == "" {
 				s.Status = old.Status
 			}
@@ -543,6 +557,7 @@ func (t *Talks) Unshare(id string) *errs.Error {
 		}
 		name := s.sessions[i].Name
 		s.sessions = slices.Delete(s.sessions, i, i+1)
+		s.forgetFar(name)
 		s.talks = slices.DeleteFunc(s.talks, func(k talk) bool { return (k.A == name || k.B == name) && k.State != "refused" })
 		return nil
 	})
@@ -626,24 +641,35 @@ func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
 			return notShared()
 		}
 		from := s.sessions[i].Name
-		j := s.named(to)
-		if j < 0 {
-			var names []string
-			for _, x := range s.sessions {
-				if x.ID != fromID {
-					names = append(names, x.Name)
+		var dest Session // stays empty for a session elsewhere: it has no Push, and its own hub holds for it
+		j := -1
+		if person, name, far := strings.Cut(to, "/"); far {
+			if !slices.Contains(s.sessions[i].People, person) {
+				return errs.New("not_ticked", "this session is not ticked for "+strconv.Quote(person), "ask your user to tick this session for "+person+" in ActumHub")
+			}
+			if _, ok := t.offer(person, name); !ok && s.between(from, to) < 0 {
+				return errs.New("unknown_session", strconv.Quote(person)+" shares no session named "+strconv.Quote(name)+" with you", "ask your user which sessions "+person+" shares")
+			}
+		} else {
+			if j = s.named(to); j < 0 {
+				var names []string
+				for _, x := range s.sessions {
+					if x.ID != fromID {
+						names = append(names, x.Name)
+					}
 				}
+				fix := "no other session is shared: share one first"
+				if len(names) > 0 {
+					fix = "write to one of: " + strings.Join(names, ", ")
+				}
+				return errs.New("unknown_session", "no shared session is named "+strconv.Quote(to), fix)
 			}
-			fix := "no other session is shared: share one first"
-			if len(names) > 0 {
-				fix = "write to one of: " + strings.Join(names, ", ")
+			if i == j {
+				return errs.New("validation_error", "a session cannot write to itself", "write to another session")
 			}
-			return errs.New("unknown_session", "no shared session is named "+strconv.Quote(to), fix)
+			dest = s.sessions[j]
 		}
-		if i == j {
-			return errs.New("validation_error", "a session cannot write to itself", "write to another session")
-		}
-		if e := fits(s.sessions[j], text); e != nil {
+		if e := fits(dest, text); e != nil {
 			return e
 		}
 		n := s.between(from, to)
@@ -652,11 +678,8 @@ func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
 			s.talks = append(s.talks, talk{ID: token()[:16], A: from, B: to, State: "asked"})
 		}
 		k := &s.talks[n]
-		if k.State == "refused" {
-			if now.Sub(k.Changed) < refusedLife {
-				return errs.New("talk_refused", "the user refused this conversation", "do not send again; tell your user")
-			}
-			k.State, k.EachTime, k.Allowed, k.Stopped, k.Count = "asked", false, false, false, 0
+		if !k.reopen(now) {
+			return errs.New("talk_refused", "the user refused this conversation", "do not send again; tell your user")
 		}
 		if k.State == "paused" || k.Count >= beforePause {
 			return errs.New("talk_paused", "this conversation is paused", "tell your user: it goes on when they press p in ActumHub")
@@ -669,8 +692,8 @@ func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
 		if e := s.room(to); e != nil {
 			return e
 		}
-		m := letter{Message{ID: token()[:16], From: from, Text: text, At: now, State: "waiting"}, []string{to}}
-		if !k.Allowed || k.EachTime || s.sessions[j].Asks {
+		m := letter{Message: Message{ID: token()[:16], From: from, Text: text, At: now, State: "waiting"}, Left: []string{to}}
+		if !k.Allowed || k.EachTime || dest.Asks {
 			m.State = "held"
 		}
 		k.Messages = append(k.Messages, m)
@@ -679,7 +702,15 @@ func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
 			k.State = "paused"
 		}
 		r = Receipt{Talk: k.ID, Message: m.ID, State: m.State}
-		if m.State == "waiting" && t.status(s.sessions[j], now) == "away" {
+		away := false
+		if j >= 0 {
+			away = t.status(dest, now) == "away"
+		} else {
+			person, name, _ := strings.Cut(to, "/")
+			x, ok := t.offer(person, name)
+			away = !ok || x.Status == "away"
+		}
+		if m.State == "waiting" && away {
 			r.State = "away"
 		}
 		return nil
@@ -688,6 +719,28 @@ func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
 		return Receipt{}, e
 	}
 	return r, nil
+}
+
+// reopen starts a refused conversation again once the refusal has run out; false while it lasts.
+func (k *talk) reopen(now time.Time) bool {
+	if k.State != "refused" {
+		return true
+	}
+	if now.Sub(k.Changed) < refusedLife {
+		return false
+	}
+	k.State, k.EachTime, k.Allowed, k.Stopped, k.Count = "asked", false, false, false, 0
+	return true
+}
+
+// refuse ends the conversation: none of the agents' messages in it goes on.
+func (k *talk) refuse() {
+	for i := range k.Messages {
+		if m := &k.Messages[i]; m.From != "" && (m.State == "held" || m.State == "waiting") {
+			m.State = "refused"
+		}
+	}
+	k.State, k.Allowed, k.Stopped = "refused", false, false
 }
 
 // lastHour counts the agents' messages of the last hour, and says when the oldest of them was sent.
@@ -798,14 +851,6 @@ func (t *Talks) Answer(id, how string, seen []string) *errs.Error {
 				return errs.New("validation_error", "which messages this answers cannot be told", "look at the conversation again, then answer")
 			}
 		}
-		// move gives the held messages of the agents their new state
-		move := func(to string) {
-			for i := range k.Messages {
-				if m := &k.Messages[i]; m.From != "" && (m.State == "held" && (to == "refused" || slices.Contains(seen, m.ID)) || to == "refused" && m.State == "waiting") {
-					m.State = to
-				}
-			}
-		}
 		open := func() {
 			k.State = "asked"
 			if k.Stopped {
@@ -819,12 +864,15 @@ func (t *Talks) Answer(id, how string, seen []string) *errs.Error {
 		}
 		switch how {
 		case "allow", "each":
-			move("waiting")
+			for i := range k.Messages {
+				if m := &k.Messages[i]; m.From != "" && m.State == "held" && slices.Contains(seen, m.ID) {
+					m.State = "waiting"
+				}
+			}
 			k.Allowed, k.EachTime = true, k.EachTime != (how == "each")
 			open()
 		case "refuse":
-			move("refused")
-			k.State, k.Allowed, k.Stopped = "refused", false, false
+			k.refuse()
 		case "pause":
 			k.State, k.Stopped = "paused", true
 		case "go_on":
@@ -861,7 +909,7 @@ func (t *Talks) Write(id, text string) *errs.Error {
 				return e
 			}
 		}
-		k.Messages = append(k.Messages, letter{Message{ID: token()[:16], Text: text, At: now, State: "waiting"}, []string{k.A, k.B}})
+		k.Messages = append(k.Messages, letter{Message: Message{ID: token()[:16], Text: text, At: now, State: "waiting"}, Left: []string{k.A, k.B}})
 		k.Count, k.Stopped = 0, false
 		if k.State == "paused" {
 			k.State = "asked"
