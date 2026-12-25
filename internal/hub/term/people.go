@@ -1,0 +1,722 @@
+// The People tab: who is connected, what they may reach, links to send and to follow, and the door to other
+// computers.
+package term
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/hub"
+	"github.com/toxice/actum/internal/hub/look"
+)
+
+const noSessions = "No session is shared yet. You can tick one later with Enter."
+
+// question is a list to tick: about one request, by its id, or with edit about one person, by name.
+type question struct {
+	id, name       string
+	refuse, edit   bool
+	conn, reach    bool            // of the person being changed, when the list was opened
+	sessions, acts bool            // which of the two are listed
+	ticked         map[string]bool // a session's id, or "agent/action"
+	was            map[string]bool // ticked when the list was opened
+	listed         map[string]bool // offered when the list was opened
+	at             string          // the tick under the cursor
+}
+
+// invitation is the box with a link to send. The link is a secret: it is nowhere else.
+type invitation struct {
+	name, link string
+	old        bool // they are connected already
+}
+
+type invitedMsg struct {
+	invitation
+	e *errs.Error
+}
+
+type openedMsg struct {
+	n int
+	e *errs.Error
+}
+
+func (m *model) connection(name string) *hub.Connected {
+	if i := slices.IndexFunc(m.state.Connections, func(c hub.Connected) bool { return c.Name == name }); i >= 0 {
+		return &m.state.Connections[i]
+	}
+	return nil
+}
+
+func (m *model) reached(name string) bool {
+	return slices.ContainsFunc(m.state.Reach, func(r hub.Reachable) bool { return r.Name == name })
+}
+
+func (m *model) remote(name string) hub.RemotePerson {
+	if i := slices.IndexFunc(m.state.Remote, func(p hub.RemotePerson) bool { return p.Name == name }); i >= 0 {
+		return m.state.Remote[i]
+	}
+	return hub.RemotePerson{Name: name}
+}
+
+func (m *model) isRequest(id string) bool {
+	return slices.ContainsFunc(m.state.Requests, func(r hub.Waiting) bool { return r.ID == id })
+}
+
+/* keys */
+
+// peopleKey handles a key that only the People tab has; done is false for the others.
+func (m *model) peopleKey(k string, at row) (cmd tea.Cmd, done bool) {
+	switch k {
+	case "p":
+		if c := m.connection(at.key); c != nil {
+			client, name, paused := m.c, at.key, !c.Paused
+			words := [2]string{"Resuming ", "Resumed "}
+			if paused {
+				words = [2]string{"Pausing ", "Paused "}
+			}
+			return m.do(words[0]+at.name+"...", words[1]+at.name+".", func() *errs.Error { return client.Update(name, hub.Change{Paused: &paused}) }), true
+		}
+	case "y", "n":
+		if m.isRequest(at.key) && !m.busy {
+			m.ask = &question{id: at.key, name: at.name, refuse: k == "n", sessions: true, acts: true, ticked: map[string]bool{}}
+		}
+	case "enter":
+		m.change(at)
+	case "l":
+		m.writing, m.cur = "@link", len(m.draft["@link"])
+		if !m.busy {
+			m.note = ""
+		}
+	case "x":
+		switch {
+		case m.opening != 0 || strings.HasPrefix(m.state.Door, "https://"):
+			c := m.c
+			if cmd = m.do("Closing...", "ActumHub is closed to other computers.", c.Shut); cmd != nil {
+				m.opening = 0
+			}
+			return cmd, true
+		default:
+			m.opens = true
+		}
+	default:
+		return nil, false
+	}
+	return nil, true
+}
+
+// openAnswer is a key while "Open ActumHub?" is asked. Opening takes long, so it does not hold up other changes.
+func (m *model) openAnswer(k string) tea.Cmd {
+	switch k {
+	case "n", "esc":
+		m.opens = false
+	case "y":
+		m.openings++
+		m.opens, m.opening, m.note = false, m.openings, ""
+		c, n := m.c, m.openings
+		return func() tea.Msg {
+			_, e := c.Open("")
+			return openedMsg{n, e}
+		}
+	}
+	return nil
+}
+
+// change opens the list of what a person may reach.
+func (m *model) change(at row) {
+	if at.key == "" {
+		return
+	}
+	c, reach := m.connection(at.key), m.reached(at.key)
+	if c == nil && !reach {
+		m.note = "Nothing to change yet: " + at.name + " is not connected."
+		return
+	}
+	q := &question{id: at.key, name: at.name, edit: true, conn: c != nil, reach: reach, sessions: c == nil || !c.Other, acts: c != nil,
+		ticked: map[string]bool{}, was: map[string]bool{}, listed: map[string]bool{}}
+	if q.sessions {
+		for _, s := range m.state.Sessions {
+			if slices.Contains(s.People, at.key) {
+				q.ticked[s.ID], q.was[s.ID] = true, true
+			}
+		}
+	}
+	for _, o := range m.choices(q) {
+		q.listed[o.key] = true
+		if c != nil && !o.session && slices.Contains(c.Allowed, o.key) {
+			q.ticked[o.key], q.was[o.key] = true, true
+		}
+	}
+	m.ask = q
+}
+
+// checkAsk closes a list whose request or person is gone, and drops the ticks of what is gone from it.
+func (m *model) checkAsk() {
+	q := m.ask
+	if q == nil {
+		return
+	}
+	switch {
+	case !q.edit && !m.isRequest(q.id):
+		m.ask, m.note = nil, q.name+"'s request is gone; nothing was sent."
+	case q.edit && ((m.connection(q.id) != nil) != q.conn || m.reached(q.id) != q.reach):
+		m.ask, m.note = nil, q.name+" is gone; nothing was saved."
+		if m.connection(q.id) != nil || m.reached(q.id) {
+			m.note = "The connection with " + q.name + " changed; nothing was saved."
+		}
+	default:
+		there := map[string]bool{}
+		for _, o := range m.choices(q) {
+			there[o.key] = true
+		}
+		for key := range q.ticked {
+			if !there[key] {
+				delete(q.ticked, key)
+			}
+		}
+	}
+}
+
+type choice struct {
+	key, label string
+	session    bool
+}
+
+// choices is what can be ticked now: sessions first, then actions.
+func (m *model) choices(q *question) (out []choice) {
+	if q.sessions {
+		for _, s := range m.state.Sessions {
+			out = append(out, choice{s.ID, titled(s.Name), true})
+		}
+	}
+	if q.acts {
+		for _, o := range m.offered() {
+			out = append(out, choice{o[0], o[1], false})
+		}
+	}
+	return out
+}
+
+// answer is a key while a question is open.
+func (m *model) answer(k string) tea.Cmd {
+	q, c := m.ask, m.c
+	if k == "n" || k == "esc" {
+		m.ask = nil
+		return nil
+	}
+	offered := m.choices(q)
+	i := max(0, slices.IndexFunc(offered, func(o choice) bool { return o.key == q.at }))
+	switch {
+	case k == "y" && !m.busy:
+		m.ask = nil
+		if q.refuse {
+			return m.do("Refusing "+q.name+"...", "Refused "+q.name+".", func() *errs.Error { return c.Refuse(q.id) })
+		}
+		sessions, allowed := []string{}, []string{} // only what is ticked and still offered
+		sameSessions, sameActs := true, true
+		for _, o := range offered {
+			if o.session {
+				sameSessions = sameSessions && q.ticked[o.key] == q.was[o.key]
+			} else {
+				sameActs = sameActs && q.ticked[o.key] == q.was[o.key]
+			}
+			switch {
+			case !q.ticked[o.key]:
+			case o.session:
+				sessions = append(sessions, o.key)
+			default:
+				allowed = append(allowed, o.key)
+			}
+		}
+		if !q.edit {
+			// 0 is the hub's usual limit; asking to reach them too stays on the page, where it is off at first
+			return m.do("Confirming "+q.name+"...", "Confirmed "+q.name+".", func() *errs.Error { return c.Confirm(q.id, allowed, sessions, 0, false) })
+		}
+		if sameSessions && sameActs {
+			m.note = "Nothing changed."
+			return nil
+		}
+		if !sameActs { // a tick for what no agent offered just now, as of a broken file, stays
+			var kept []string
+			for _, x := range m.connection(q.id).Allowed {
+				if !q.listed[x] && !slices.Contains(allowed, x) {
+					kept = append(kept, x)
+				}
+			}
+			allowed = append(kept, allowed...)
+		}
+		return m.do("Saving...", "Saved what "+q.name+" may reach.", func() *errs.Error {
+			if !sameSessions {
+				if e := c.Tick(q.id, sessions); e != nil {
+					return e
+				}
+			}
+			if sameActs {
+				return nil
+			}
+			return c.Update(q.id, hub.Change{Allowed: &allowed})
+		})
+	case q.refuse || len(offered) == 0:
+	case k == "up":
+		q.at = offered[max(0, i-1)].key
+	case k == "down":
+		q.at = offered[min(len(offered)-1, i+1)].key
+	case k == "space":
+		q.at = offered[i].key
+		q.ticked[q.at] = !q.ticked[q.at]
+	}
+	return nil
+}
+
+// offered is every action that can be ticked: what is sent, and how it reads.
+func (m *model) offered() (out [][2]string) {
+	for _, a := range m.state.Agents {
+		for _, x := range a.Actions {
+			out = append(out, [2]string{a.Name + "/" + x.Name, show(a.Name) + ": " + show(x.Name)})
+		}
+	}
+	return out
+}
+
+/* names and links */
+
+// entering says whether the input line takes a name or a link, not words for a conversation.
+func entering(writing string) bool { return strings.HasPrefix(writing, "@") }
+
+// askName opens the line for the name of an invite. On a person who is connected, an empty line means them.
+func (m *model) askName(at row) {
+	m.linkFor = ""
+	if c := m.connection(at.key); m.tab == peopleTab && c != nil && !c.Other {
+		m.linkFor = at.key
+	}
+	m.writing, m.cur = "@invite", len(m.draft["@invite"])
+	if !m.busy {
+		m.note = ""
+	}
+}
+
+func (m *model) entryHint() string {
+	switch m.writing {
+	case "@link":
+		return "Paste the link you got."
+	case "@name":
+		return "What do you call the one who sent it?"
+	}
+	if m.linkFor != "" {
+		return "Who is it for? Enter alone makes a new link for " + show(m.linkFor) + "."
+	}
+	return "Who is it for? Type a name for them."
+}
+
+// leave is Esc on a name or link: one step back.
+func (m *model) leave() {
+	if !m.busy {
+		m.note = ""
+	}
+	if m.writing == "@name" {
+		m.writing, m.cur = "@link", len(m.draft["@link"])
+		return
+	}
+	delete(m.draft, m.writing)
+	delete(m.draft, "@name")
+	m.writing = ""
+}
+
+// entered is Enter on a name or link. The line stays until the hub took it, so that it can be corrected.
+func (m *model) entered() tea.Cmd {
+	id, text := m.writing, string(m.draft[m.writing])
+	if m.busy || m.state == nil {
+		return nil
+	}
+	c := m.c
+	switch id {
+	case "@link":
+		if text != "" {
+			m.writing, m.cur, m.note = "@name", len(m.draft["@name"]), ""
+		}
+	case "@invite":
+		if text == "" {
+			text = m.linkFor
+		}
+		if text == "" {
+			return nil
+		}
+		old := m.connection(text) != nil && !m.connection(text).Other
+		m.busy, m.note = true, "Making a link..."
+		return func() tea.Msg {
+			got, e := c.Invite(text, false, nil)
+			return invitedMsg{invitation{text, got.Link, old}, e}
+		}
+	case "@name":
+		if text == "" {
+			return nil
+		}
+		link, ran := string(m.draft["@link"]), "Asked "+show(text)+"'s hub. They have to say yes."
+		if m.reached(text) {
+			ran = "Saved the new address of " + show(text) + "."
+		}
+		m.busy, m.note = true, "Connecting..."
+		return func() tea.Msg { return doneMsg{ran, c.Connect(link, text, false), id, text} }
+	}
+	return nil
+}
+
+func (m *model) gotLink(msg invitedMsg) {
+	m.busy, m.note = false, ""
+	switch {
+	case msg.e != nil:
+		m.note = says(msg.e)
+	case m.writing == "@invite": // else the user left, and no one is shown the link
+		delete(m.draft, m.writing)
+		m.writing, m.tab, m.detail, m.invited = "", peopleTab, false, &msg.invitation
+	}
+}
+
+// linkKey is a key while the box with the link is open.
+func (m *model) linkKey(k string) tea.Cmd {
+	switch k {
+	case "esc":
+		m.invited, m.note = nil, ""
+	case "c":
+		m.note = "Copied. If it did not arrive, select the link above."
+		return tea.SetClipboard(m.invited.link)
+	}
+	return nil
+}
+
+/* drawing */
+
+// peopleKeys are the hints below the People tab.
+func (m *model) peopleKeys() [][2]string {
+	leave := "leave"
+	if m.stops {
+		leave = "stop the hub"
+	}
+	if m.invited != nil {
+		return [][2]string{{"c", "copy the link"}, {"Esc", "close"}, {"q", leave}}
+	}
+	door := "open"
+	if m.opening != 0 || strings.HasPrefix(m.state.Door, "https://") {
+		door = "close"
+	}
+	link := "I got a link"
+	if m.w < wide {
+		link = "link"
+	}
+	keys := [][2]string{{"i", "invite"}, {"l", link}, {"x", door}}
+	var at row
+	if rows := m.rows(); len(rows) > 0 {
+		at = rows[m.idx[peopleTab]]
+	}
+	if m.isRequest(at.key) {
+		keys = append(keys, [2]string{"y", "confirm"}, [2]string{"n", "refuse"})
+	} else {
+		keys = append(keys, [2]string{"Enter", "change"})
+		pause := "pause"
+		if c := m.connection(at.key); c != nil && c.Paused {
+			pause = "resume"
+		}
+		keys = append(keys, [2]string{"p", pause})
+	}
+	if m.w >= wide {
+		keys = append(keys, [2]string{"↑↓", "choose"})
+	}
+	if m.w >= narrow {
+		keys = append(keys, [2]string{"Tab", "next"})
+	}
+	return append(keys, [2]string{"q", leave})
+}
+
+// personLine is one row of the list: the name, what they may reach, and at the end the count.
+func (m *model) personLine(r row, sel bool) string {
+	l := m.look()
+	mid, tail := l.Dim, l.Faint
+	if m.isRequest(r.key) {
+		mid = l.Waits
+	}
+	name, mark := l.Bold, " "
+	if sel {
+		mark = l.Accent.Render("┃")
+		name = l.Accent.Bold(true)
+	}
+	end := r.tail
+	if m.w < narrow {
+		end = ""
+	}
+	room := max(0, m.w-5-ansi.StringWidth(end))
+	text, may := r.mid, strings.HasPrefix(r.mid, "may reach ")
+	line := " " + name.Render(pad(r.name, 9)) + " "
+	if may {
+		line += mid.Render("may reach  ") + strings.TrimPrefix(text, "may reach ")
+	} else {
+		line += mid.Render(text)
+	}
+	return " " + mark + pad(line, room) + " " + tail.Render(end)
+}
+
+// peopleLines is the rows, and below them the details of the chosen one, or the box with a link.
+func (m *model) peopleLines(room int) []string {
+	rows := m.rows()
+	at := 0
+	if len(rows) > 0 {
+		at = max(0, min(m.idx[peopleTab], len(rows)-1))
+	}
+	list := func(n int) (out []string) {
+		n = max(0, min(n, len(rows)))
+		from := max(0, min(at-n/2, len(rows)-n))
+		for i := from; i < from+n; i++ {
+			out = append(out, m.personLine(rows[i], i == at))
+		}
+		return out
+	}
+	if m.invited != nil {
+		box := m.linkBox(room)
+		out := list(room - len(box) - 1)
+		if len(out) > 0 {
+			out = append(out, "")
+		}
+		return append(out, box...)
+	}
+	if len(rows) == 0 {
+		return wrap([]string{"", "  No connections yet.", "", "  i invites someone. l follows a link that you got."}, m.w)
+	}
+	out := list(max(3, room-9))
+	out = append(out, "")
+	left := max(0, room-len(out))
+	var d []string
+	if r := rows[at]; m.isRequest(r.key) && m.w >= 20 {
+		w := min(70, m.w)
+		d = m.boxed("Waits for you", wrap(r.detail, w-6), true)
+	} else {
+		d = []string{"  " + m.look().Rule(max(0, m.w-4), r.name, "")}
+		for _, x := range wrap(r.detail, m.w-5) {
+			d = append(d, "   "+x)
+		}
+	}
+	m.scroll = max(0, min(m.scroll, len(d)-left))
+	shown := slices.Clone(window(d, m.scroll, left))
+	if left > 0 && m.scroll+left < len(d) {
+		shown[len(shown)-1] = "   (more below)"
+	}
+	return append(out, shown...)
+}
+
+// linkBox is the box of a link to send, as small as room asks for; the link is whole or not there.
+func (m *model) linkBox(room int) []string {
+	l := m.look()
+	in := m.invited
+	w := min(78, m.w)
+	who := show(in.name)
+	small := wrap([]string{"Make the window bigger to see the link. c copies it, Esc closes."}, m.w)
+	if w < 20 {
+		return small
+	}
+	tw := w - 6
+	intro := wrap([]string{"Send " + who + " this link. It works once, for 24 hours."}, tw)
+	var link []string
+	for _, x := range strings.Split(ansi.Hardwrap(look.Clean(in.link), tw, true), "\n") {
+		link = append(link, l.Accent.Underline(true).Render(x))
+	}
+	after := "When " + who + " uses it, you are asked here first. Until you say yes and tick a session, " + who + " reaches nothing."
+	if in.old {
+		after = "It is a new address for your connection. What " + who + " may reach stays the same."
+	}
+	explain := wrap([]string{after}, tw)
+	for i := range explain {
+		explain[i] = l.Dim.Render(explain[i])
+	}
+	var closed []string
+	if !strings.HasPrefix(in.link, "https://") {
+		closed = wrap([]string{"ActumHub is closed, so this link works on this computer only. Press x on People to open it, then invite again."}, tw)
+	}
+	key := l.Selected.Bold(true)
+	buttons := []string{key.Render(" c ") + " Copy the link   " + key.Render(" Esc ") + " Close"}
+
+	parts := [][]string{intro, link, explain, closed, buttons}
+	join := func(gap bool) (out []string) {
+		for _, p := range parts {
+			if len(p) > 0 && len(out) > 0 && gap {
+				out = append(out, "")
+			}
+			out = append(out, p...)
+		}
+		return out
+	}
+	body := join(true)
+	for _, drop := range []int{-1, 2, 0} { // the blank lines go first, then the words around the link
+		if len(body)+2 <= room {
+			break
+		}
+		if drop >= 0 {
+			parts[drop] = nil
+		}
+		body = join(false)
+	}
+	if len(body)+2 > room {
+		return small
+	}
+	return m.boxedAt(w, "Invite "+who, body, false)
+}
+
+// confirmLines is the list to tick, moved so that the cursor is in sight.
+func (m *model) confirmLines(body int) []string {
+	q, offered := m.ask, m.choices(m.ask)
+	top := []string{"Confirm " + q.name + "? They can reach nothing until you tick it"}
+	if q.edit {
+		top = []string{"What may " + q.name + " reach?"}
+	} else if i := slices.IndexFunc(m.state.Requests, func(r hub.Waiting) bool { return r.ID == q.id }); i >= 0 && m.state.Requests[i].BackInvite {
+		top = append(top, "They also sent a way to reach them; to use it, confirm on the page.")
+	}
+	if q.sessions && len(m.state.Sessions) == 0 {
+		top = append(top, noSessions)
+	}
+	n, cursor := 0, 0
+	at := max(0, slices.IndexFunc(offered, func(o choice) bool { return o.key == q.at }))
+	var list, ticked []string
+	for i, o := range offered {
+		if i == 0 || o.session != offered[i-1].session {
+			head := "Actions"
+			if o.session {
+				head = "Sessions"
+			}
+			list = append(list, m.look().Dim.Render(head))
+		}
+		mark, box := "  ", "[ ] "
+		if q.ticked[o.key] {
+			box, n = "[x] ", n+1
+			if j := slices.IndexFunc(m.state.Sessions, func(s hub.Session) bool { return s.ID == o.key }); o.session && j >= 0 {
+				ticked = append(ticked, m.state.Sessions[j].Name)
+			}
+		}
+		line := box + o.label
+		if i == at {
+			mark, cursor = "> ", len(list)
+			line = m.look().Accent.Render(mark + line)
+		} else {
+			line = mark + line
+		}
+		list = append(list, line)
+	}
+	if len(offered) == 0 {
+		list = []string{"Your agents offer nothing to use right now."}
+	}
+	top = append(wrap(top, m.w-4), "Ticked: "+strconv.Itoa(n)+" of "+strconv.Itoa(len(offered)), "")
+	warn := wrap(m.warnings(ticked...), m.w-4)
+	if len(warn) > 0 {
+		warn = append([]string{""}, warn...)
+	}
+	warn = warn[:min(len(warn), max(0, body/3))]
+	room := max(1, body-len(top)-len(warn))
+	if len(top)+room+len(warn) > body {
+		top = top[:max(0, body-room-len(warn))]
+	}
+	out := append(append(top, window(list, cursor-room/2, room)...), warn...)
+	for i := range out {
+		out[i] = "  " + out[i]
+	}
+	return out
+}
+
+// people joins who reaches us, whom we reach and whom we asked, by name, as the page does.
+func (m *model) people() (out []row) {
+	type person struct {
+		conn    *hub.Connected
+		reach   *hub.Reachable
+		pending *hub.PendingLink
+	}
+	all, names := map[string]*person{}, []string{}
+	get := func(name string) *person {
+		if all[name] == nil {
+			all[name], names = &person{}, append(names, name)
+		}
+		return all[name]
+	}
+	for i, c := range m.state.Connections {
+		get(c.Name).conn = &m.state.Connections[i]
+	}
+	for i, r := range m.state.Reach {
+		get(r.Name).reach = &m.state.Reach[i]
+	}
+	for i, p := range m.state.Pending {
+		get(p.Name).pending = &m.state.Pending[i]
+	}
+	for _, name := range names {
+		p, who := all[name], show(name)
+		var d, may, uses []string
+		tail := ""
+		for _, s := range m.state.Sessions {
+			if slices.Contains(s.People, name) {
+				may = append(may, titled(s.Name))
+			}
+		}
+		if len(may) > 0 {
+			d = append(d, "Sessions: "+strings.Join(may, ", "))
+		}
+		if c := p.conn; c != nil {
+			for _, o := range m.offered() {
+				if slices.Contains(c.Allowed, o[0]) {
+					uses = append(uses, o[1])
+				}
+			}
+			may = append(may, uses...)
+			if len(uses) == 0 {
+				uses = []string{"nothing yet"}
+			}
+			count := strconv.Itoa(c.Used) + " of " + strconv.Itoa(c.PerHour)
+			tail = count + " this hour"
+			if c.Paused {
+				tail = "paused"
+				d = append(d, "Paused: cannot reach you until you resume (p)")
+			} else {
+				d = append(d, "Can reach you: "+count+" calls this hour")
+			}
+			d = append(d, "Can use: "+strings.Join(uses, ", "))
+			if c.Other {
+				d = append(d, "Not an Actum hub")
+			}
+			if c.Address != "" {
+				d = append(d, "Address: "+look.Clean(c.Address))
+			}
+		} else if p.reach != nil {
+			d = append(d, "Cannot reach you")
+		}
+		if p.reach != nil {
+			d = append(d, "You can reach them at "+look.Clean(p.reach.Address))
+		}
+		mid := "may reach nothing yet"
+		if len(may) > 0 {
+			mid = "may reach " + strings.Join(may, ", ")
+		}
+		if (p.conn != nil && !p.conn.Other || p.conn == nil && p.reach != nil) && !m.remote(name).Online {
+			tail = strings.TrimSpace("not online  " + tail)
+		}
+		if a := p.pending; a != nil {
+			words := map[string]string{"waiting": "You asked to reach them " + ago(a.Asked) + ". Waiting for their yes.",
+				"refused": "They said no to your request.", "failed": "Your request to reach them did not go through."}[a.State]
+			if p.conn == nil && p.reach == nil {
+				mid = map[string]string{"waiting": "asked, waiting for their yes", "refused": "said no", "failed": "not connected"}[a.State]
+			}
+			d = append(d, words)
+		}
+		out = append(out, row{key: name, name: who, detail: d, mid: mid, tail: tail})
+	}
+	return out
+}
+
+func ago(t time.Time) string {
+	switch d := time.Since(t); {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return strconv.Itoa(int(d.Minutes())) + " min ago"
+	case d < 24*time.Hour:
+		return strconv.Itoa(int(d.Hours())) + " h ago"
+	default:
+		return strconv.Itoa(int(d.Hours()/24)) + " days ago"
+	}
+}

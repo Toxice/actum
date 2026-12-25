@@ -67,6 +67,37 @@ func held(k *hub.Talk) (out []hub.Message) {
 	return out
 }
 
+// far splits a name of a friend's session into the friend and the session; person is "" for one of ours.
+func far(name string) (person, session string) {
+	if p, s, ok := strings.Cut(name, "/"); ok {
+		return p, s
+	}
+	return "", name
+}
+
+// titled is a session's name as it reads.
+func titled(name string) string {
+	_, s := far(name)
+	return tidy(show(s))
+}
+
+// whose is titled, with the friend's name before that of a friend's session.
+func whose(name string) string {
+	if p, _ := far(name); p != "" {
+		return tidy(show(p)) + "'s " + titled(name)
+	}
+	return titled(name)
+}
+
+// friend is the person of a conversation with a session of another computer, or "".
+func friend(k *hub.Talk) string {
+	p, _ := far(k.A)
+	if p == "" {
+		p, _ = far(k.B)
+	}
+	return p
+}
+
 func other(k *hub.Talk, name string) string {
 	if k.A == name {
 		return k.B
@@ -74,7 +105,7 @@ func other(k *hub.Talk, name string) string {
 	return k.A
 }
 
-// sessionRow is a conversation, or a session that has none yet (talk is nil, b is empty).
+// sessionRow is a conversation, or a session that has none yet (talk is nil, b is empty). a is ours.
 type sessionRow struct {
 	key, a, b string
 	talk      *hub.Talk
@@ -82,9 +113,9 @@ type sessionRow struct {
 
 func (r sessionRow) title() string {
 	if r.talk == nil {
-		return tidy(show(r.a))
+		return titled(r.a)
 	}
-	return tidy(show(r.a)) + " and " + tidy(show(r.b))
+	return titled(r.a) + " and " + titled(r.b)
 }
 
 func newest(k *hub.Talk) time.Time {
@@ -103,7 +134,11 @@ func (m *model) sessionRows() (out []sessionRow) {
 	for i := range m.state.Talks {
 		k := &m.state.Talks[i]
 		talking[k.A], talking[k.B] = true, true
-		out = append(out, sessionRow{key: k.ID, a: k.A, b: k.B, talk: k})
+		a, b := k.A, k.B
+		if p, _ := far(a); p != "" {
+			a, b = b, a
+		}
+		out = append(out, sessionRow{key: k.ID, a: a, b: b, talk: k})
 	}
 	slices.SortStableFunc(out, func(x, y sessionRow) int {
 		if a, b := len(held(x.talk)) > 0, len(held(y.talk)) > 0; a != b {
@@ -123,6 +158,14 @@ func (m *model) sessionRows() (out []sessionRow) {
 }
 
 func (m *model) session(name string) hub.Session {
+	if p, short := far(name); p != "" {
+		x := hub.Session{Name: name, Status: "away"}
+		sessions := m.remote(p).Sessions
+		if i := slices.IndexFunc(sessions, func(s hub.RemoteSession) bool { return s.Name == short }); i >= 0 {
+			x.Agent, x.Status = sessions[i].Agent, sessions[i].Status
+		}
+		return x
+	}
 	if i := slices.IndexFunc(m.state.Sessions, func(s hub.Session) bool { return s.Name == name }); i >= 0 {
 		return m.state.Sessions[i]
 	}
@@ -270,8 +313,15 @@ func (m *model) typing(k, text string) tea.Cmd {
 	m.cur = max(0, min(m.cur, len(d)))
 	switch k {
 	case "esc":
+		if entering(m.writing) {
+			m.leave()
+			return nil
+		}
 		m.writing = ""
 	case "enter":
+		if entering(m.writing) {
+			return m.entered()
+		}
 		if m.busy || m.talk(m.writing) == nil {
 			return nil
 		}
@@ -318,6 +368,9 @@ func (m *model) insert(text string) {
 		if r == '\t' {
 			r = ' '
 		}
+		if m.writing == "@link" && unicode.IsSpace(r) { // a link that was broken into lines
+			continue
+		}
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d' {
 			continue
 		}
@@ -331,7 +384,7 @@ func (m *model) insert(text string) {
 	m.cur += len(add)
 }
 
-// inputLine is the line to write to both, and the column of its cursor. It scrolls to keep the cursor in sight.
+// inputLine is the line to write to both, or to type a name or a link, and the column of its cursor. It scrolls to keep the cursor in sight.
 func (m *model) inputLine() (string, int) {
 	l := m.look()
 	id := m.writing
@@ -340,8 +393,9 @@ func (m *model) inputLine() (string, int) {
 			id = r.talk.ID
 		}
 	}
-	d, room := m.draft[id], max(1, m.w-5)
-	prompt := "  " + l.Accent.Bold(true).Render("> ")
+	label := map[string]string{"@invite": "Name ", "@name": "Name ", "@link": "Link "}[id]
+	d, room := m.draft[id], max(1, m.w-5-len(label))
+	prompt := "  " + l.Dim.Render(label) + l.Accent.Bold(true).Render("> ")
 	if m.writing == "" {
 		if len(d) == 0 {
 			return prompt + l.Faint.Render("Write to both sessions"), 0
@@ -355,7 +409,7 @@ func (m *model) inputLine() (string, int) {
 			break
 		}
 	}
-	return prompt + look.Cut(string(d[from:]), room), 4 + ansi.StringWidth(string(d[from:cur]))
+	return prompt + look.Cut(string(d[from:]), room), 4 + len(label) + ansi.StringWidth(string(d[from:cur]))
 }
 
 // sessionFoot is the input line, empty where there is none, and the key hints.
@@ -370,6 +424,13 @@ func (m *model) sessionFoot() (input string, keys [][2]string) {
 	waiting := len(held(r.talk)) > 0
 	open := m.w >= narrow || m.detail
 	switch {
+	case entering(m.writing):
+		input, _ = m.inputLine()
+		back := "leave"
+		if m.writing == "@name" {
+			back = "back"
+		}
+		return input, [][2]string{{"Enter", "ok"}, {"Esc", back}}
 	case m.writing != "" && m.talk(m.writing) == nil:
 		input, _ = m.inputLine()
 		return input, [][2]string{{"Esc", "close"}}
@@ -405,6 +466,9 @@ func (m *model) sessionFoot() (input string, keys [][2]string) {
 		keys = append(keys, [2]string{"Enter", "write"}, [2]string{"p", pause})
 	} else if !open {
 		keys = append(keys, [2]string{"Enter", "open"})
+	}
+	if m.w >= wide {
+		keys = append(keys, [2]string{"i", "invite"})
 	}
 	return input, append(keys, [2]string{"Tab", "next"}, [2]string{"?", "all keys"}, [2]string{"q", leave})
 }
@@ -510,11 +574,15 @@ func (m *model) rowLine(r sessionRow, sel bool) string {
 		wire = l.Accent
 	}
 	line := sp(1) + dot(a.Status) + sp(1)
-	name := tidy(show(r.a))
+	name := titled(r.a)
+	who := "you"
+	if p, _ := far(r.b); p != "" {
+		who = tidy(show(p))
+	}
 	switch {
 	case m.w < narrow:
 		if r.talk != nil {
-			name += " ╌ " + tidy(show(r.b))
+			name += " ╌ " + titled(r.b)
 		}
 		line += on(l.Bold).Render(name)
 	case m.w >= wide:
@@ -525,7 +593,7 @@ func (m *model) rowLine(r sessionRow, sel bool) string {
 		}
 		b := m.session(r.b)
 		line += on(wire).Render(strings.Repeat("╌", 11)) + sp(2) + dot(b.Status) + sp(1) +
-			cell(l.Bold, tidy(show(r.b)), 16) + sp(1) + cell(lipgloss.NewStyle(), "you", 6) + on(l.Dim).Render(tidy(b.Agent))
+			cell(l.Bold, titled(r.b), 16) + sp(1) + cell(lipgloss.NewStyle(), who, 6) + on(l.Dim).Render(tidy(b.Agent))
 	default:
 		line += cell(l.Bold, name, 13) + sp(1)
 		if r.talk == nil {
@@ -534,7 +602,7 @@ func (m *model) rowLine(r sessionRow, sel bool) string {
 		}
 		b := m.session(r.b)
 		line += on(wire).Render(strings.Repeat("╌", 8)) + sp(2) + dot(b.Status) + sp(1) +
-			cell(l.Bold, tidy(show(r.b)), 16) + sp(1) + cell(lipgloss.NewStyle(), "you", 6) + on(l.Dim).Render(tidy(b.Agent))
+			cell(l.Bold, titled(r.b), 16) + sp(1) + cell(lipgloss.NewStyle(), who, 6) + on(l.Dim).Render(tidy(b.Agent))
 	}
 	tail := l.Faint
 	if waits {
@@ -565,10 +633,10 @@ func (m *model) warnings(names ...string) (out []string) {
 	for _, n := range names {
 		s := m.session(n)
 		if s.Blind {
-			out = append(out, tidy(show(n))+": ActumHub cannot see whether this session asks before it acts.")
+			out = append(out, titled(n)+": ActumHub cannot see whether this session asks before it acts.")
 		}
 		if s.Asks {
-			out = append(out, tidy(show(n))+" runs without permission questions: every message to it waits for you.")
+			out = append(out, titled(n)+" runs without permission questions: every message to it waits for you.")
 		}
 	}
 	return out
@@ -587,21 +655,30 @@ func (m *model) status(k *hub.Talk) string {
 		return ""
 	}
 	last := k.Messages[len(k.Messages)-1]
-	whose, to := "your", []string{k.B, k.A}
+	from, _ := far(last.From)
+	if p := friend(k); p != "" && from == "" { // it left from here
+		switch {
+		case last.State == "sent":
+			return tidy(show(p)) + "'s computer has the last message."
+		case last.State == "waiting" && !m.remote(p).Online:
+			return tidy(show(p)) + " is not online. It is sent when they are."
+		}
+	}
+	by, to := "your", []string{k.B, k.A}
 	if last.From != "" {
 		to = []string{other(k, last.From)}
-		whose = tidy(show(last.From)) + "'s"
+		by = titled(last.From) + "'s"
 	}
 	switch last.State {
 	case "waiting":
 		if last.From == "" {
 			return "Not read by both sessions yet."
 		}
-		return tidy(show(to[0])) + " has not read it yet."
+		return titled(to[0]) + " has not read it yet."
 	case "read":
 		for _, n := range to {
 			if m.session(n).Status == "working" {
-				return tidy(show(n)) + " has " + whose + " last message and is working."
+				return titled(n) + " has " + by + " last message and is working."
 			}
 		}
 	}
@@ -635,13 +712,13 @@ func (m *model) conversation(r sessionRow, room int) []string {
 		if s := m.status(k); s != "" {
 			foot = indent(l.Faint, s)
 		}
-		foot = append(foot, indent(l.Dim, m.warnings(k.A, k.B)...)...)
+		foot = append(foot, indent(l.Dim, m.warnings(r.a, r.b)...)...)
 		for _, x := range k.Messages {
 			who, name := l.Bold, "You"
 			if x.From != "" {
-				name = tidy(show(x.From))
+				name = author(x)
 			}
-			if x.From == k.A {
+			if x.From == r.a {
 				who = l.Accent.Bold(true)
 			}
 			text, _ := textLines(x.Text)
@@ -670,6 +747,14 @@ func (m *model) conversation(r sessionRow, room int) []string {
 		out = append(out, "")
 	}
 	return append(out, foot...)
+}
+
+// author is who wrote x: a session, or with Person the friend themselves.
+func author(x hub.Message) string {
+	if p, _ := far(x.From); p != "" && x.Person {
+		return tidy(show(p))
+	}
+	return titled(x.From)
 }
 
 // boxState is how far the held messages of one conversation were shown. It starts again when what it counted moves,
@@ -723,14 +808,26 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 		return wrap(small, m.w)
 	}
 	from, to := list[0].From, other(k, list[0].From)
-	bold := func(n string) string { return l.Bold.Render(tidy(show(n))) }
+	bold := func(n string) string { return l.Bold.Render(whose(n)) }
 	intro := l.Bold.Render("Your session ") + bold(from) + " wants to talk to your " + bold(to) + "."
+	wrote := bold(from) + " wrote to your " + bold(to) + "."
+	mine := to // the session of this computer whose setting decides
+	comes, _ := far(from)
+	goes, _ := far(to)
+	switch {
+	case comes != "":
+		intro = l.Bold.Render(tidy(show(comes))+"'s session ") + l.Bold.Render(titled(from)) + " wants to talk to your " + bold(to) + "."
+	case goes != "":
+		mine = from
+		intro = l.Bold.Render("Your session ") + bold(from) + " wants to write to " + bold(to) + "."
+		wrote = "Your " + bold(from) + " wrote to " + bold(to) + "."
+	}
 	var foot []string
 	switch {
-	case k.State == "asked" && !m.session(to).Asks:
+	case k.State == "asked" && !m.session(mine).Asks:
 		foot = []string{"If you allow it, later messages arrive without asking.", "Your agent's own permission settings stay as they are."}
 	case k.State != "asked":
-		intro = bold(from) + " wrote to your " + bold(to) + "."
+		intro = wrote
 		if k.EachTime {
 			foot = []string{"Each message here waits for your yes."}
 		}
@@ -746,8 +843,8 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 		if i > 0 {
 			content = append(content, "")
 		}
-		if len(list) > 1 {
-			content = append(content, l.Dim.Render(tidy(show(x.From))+", "+x.At.Local().Format("15:04")+":"))
+		if len(list) > 1 || x.Person { // what a friend typed never passes for their agent's words
+			content = append(content, l.Dim.Render(author(x)+", "+x.At.Local().Format("15:04")+":"))
 		}
 		text, ok := textLines(x.Text)
 		if !ok {

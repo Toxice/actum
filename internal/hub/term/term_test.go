@@ -17,6 +17,8 @@ type fake struct {
 	state hub.State
 	err   *errs.Error
 	calls []string
+	link  string      // what Invite answers
+	no    *errs.Error // why Invite and Connect are refused
 }
 
 func (f *fake) State() (hub.State, *errs.Error) { return f.state, f.err }
@@ -25,14 +27,21 @@ func (f *fake) call(s ...string) *errs.Error {
 	return nil
 }
 func (f *fake) Agent(name, op string) *errs.Error { return f.call(op, name) }
-func (f *fake) Confirm(id string, allowed, _ []string, _ int, back bool) *errs.Error {
+func (f *fake) Confirm(id string, allowed, sessions []string, _ int, back bool) *errs.Error {
 	if back {
 		return f.call("confirm back", id)
 	}
-	return f.call("confirm", id, strings.Join(allowed, ","))
+	words := []string{"confirm", id, strings.Join(allowed, ",")}
+	if len(sessions) > 0 {
+		words = append(words, strings.Join(sessions, ","))
+	}
+	return f.call(words...)
 }
 func (f *fake) Refuse(id string) *errs.Error { return f.call("refuse", id) }
 func (f *fake) Update(name string, c hub.Change) *errs.Error {
+	if c.Allowed != nil {
+		return f.call("update", name, strings.Join(*c.Allowed, ","))
+	}
 	if *c.Paused {
 		return f.call("pause", name)
 	}
@@ -124,7 +133,7 @@ func called(t *testing.T, f *fake, want ...string) {
 func TestConfirm(t *testing.T) {
 	m, f := newTest(false)
 	send(t, m, "tab", "y")
-	has(t, m, "Confirm Dana? They can use nothing until you tick actions", "[ ] Notes: Read note", "[ ] Planner: Plan day", "confirm on the page")
+	has(t, m, "Confirm Dana? They can reach nothing until you tick it", "[ ] Notes: Read note", "[ ] Planner: Plan day", "confirm on the page")
 	called(t, f)
 	send(t, m, "y")
 	called(t, f, "confirm r1 ")
@@ -229,7 +238,7 @@ func TestQuit(t *testing.T) {
 			want = [2]string{"q stop the hub", "q stops the hub"}
 		}
 		has(t, m, want[0])
-		send(t, m, "tab")
+		send(t, m, "tab", "tab")
 		has(t, m, want[1])
 		for _, k := range []tea.KeyPressMsg{key("q"), {Code: 'c', Mod: tea.ModCtrl}} {
 			_, cmd := m.Update(k)
@@ -338,7 +347,7 @@ func TestNoColor(t *testing.T) {
 	m.color = false
 	for range 4 {
 		mark := "> "
-		if m.tab == sessionsTab {
+		if m.tab == sessionsTab || m.tab == peopleTab {
 			mark = "┃"
 		}
 		if s := m.View().Content; strings.Contains(s, "\x1b[3") || strings.Contains(s, "\x1b[4") || !strings.Contains(shows(m), mark) && len(m.rows()) > 0 {

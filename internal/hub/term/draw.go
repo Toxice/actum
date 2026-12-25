@@ -9,7 +9,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/toxice/actum/internal/hub"
 	"github.com/toxice/actum/internal/hub/look"
 )
 
@@ -163,9 +162,10 @@ var allKeys = []string{
 	"Tab, Shift+Tab, ← →   next or last tab", "↑ ↓   choose", "PgUp PgDn   read on, or back",
 	"Sessions: Enter write to both, Esc keep the text and leave",
 	"Sessions: p pause or go on", "Sessions: y allow, a ask each time, n refuse",
-	"People: y confirm, n refuse, p pause or resume", "People, confirming: space tick, y send",
+	"Sessions, People: i invite someone", "People: l I got a link, Enter change, x open or close",
+	"People: y confirm, n refuse, p pause or resume", "Ticking: space tick, y send or save, Esc leave",
 	"Agents: s stop or start, r reload", "Narrow window: Enter details, Esc back",
-	"o open the page", "? this list", "q leave",
+	"o open the page   ? this list   q leave",
 }
 
 func (m *model) footer() (foot []string, input int) {
@@ -177,13 +177,19 @@ func (m *model) footer() (foot []string, input int) {
 	}
 	var message string
 	switch {
-	case m.writing != "" && m.talk(m.writing) == nil:
+	case entering(m.writing) && m.note == "":
+		message = m.entryHint()
+	case m.writing != "" && !entering(m.writing) && m.talk(m.writing) == nil:
 		message = "That conversation is gone. Esc closes this line."
 	case m.state == nil:
 	case m.ask != nil && m.ask.refuse:
 		message = "Refuse " + m.ask.name + "? y/n"
 	case m.refusing != "":
 		message = "Refuse? y/n"
+	case m.opens:
+		message = "Open ActumHub to the internet? y/n"
+	case m.opening != 0: // stays in sight while the user does other things
+		message = strings.TrimSpace("Opening... " + m.note)
 	case m.note != "":
 		message = m.note
 	case len(m.state.Problems) > 0:
@@ -201,10 +207,20 @@ func (m *model) footer() (foot []string, input int) {
 		keys = []string{"any key closes"}
 	case m.state != nil && m.ask != nil && m.ask.refuse:
 		keys = []string{"y refuse   n or Esc close"}
+	case m.state != nil && m.ask != nil && m.ask.edit:
+		keys = []string{"↑↓ move   space tick   y save   Esc leave"}
 	case m.state != nil && m.ask != nil:
 		keys = []string{"↑↓ move   space tick   y send   n or Esc close"}
-	case m.writing != "" || m.state != nil && m.tab == sessionsTab:
-		line, hints := m.sessionFoot()
+	case m.state != nil && m.opens:
+		keys = []string{"y open   n or Esc close"}
+	case m.writing != "" || m.state != nil && (m.tab == sessionsTab || m.tab == peopleTab):
+		var line string
+		var hints [][2]string
+		if m.writing == "" && m.tab == peopleTab {
+			hints = m.peopleKeys()
+		} else {
+			line, hints = m.sessionFoot()
+		}
 		if line != "" {
 			input = len(foot)
 		}
@@ -227,11 +243,6 @@ func (m *model) footer() (foot []string, input int) {
 	default:
 		tabKeys := ""
 		switch m.tab {
-		case peopleTab:
-			tabKeys = "p pause or resume   "
-			if rows := m.rows(); len(rows) > 0 && m.isRequest(rows[m.idx[m.tab]].key) {
-				tabKeys = "y confirm   n refuse   "
-			}
 		case agentsTab:
 			tabKeys = "s stop or start   r reload   "
 		}
@@ -267,6 +278,8 @@ func (m *model) draw() (string, *tea.Cursor) {
 		mid = m.confirmLines(max(1, room))
 	case m.tab == sessionsTab:
 		mid = m.sessionLines(room)
+	case m.tab == peopleTab:
+		mid = m.peopleLines(room)
 	default:
 		mid = m.listLines(max(1, room))
 	}
@@ -293,7 +306,10 @@ func (m *model) draw() (string, *tea.Cursor) {
 
 // boxed is a box of at most 70 cells, indented where there is room.
 func (m *model) boxed(title string, lines []string, waits bool) []string {
-	w := min(70, m.w)
+	return m.boxedAt(min(70, m.w), title, lines, waits)
+}
+
+func (m *model) boxedAt(w int, title string, lines []string, waits bool) []string {
 	if w < 8 {
 		return lines
 	}
@@ -305,44 +321,10 @@ func (m *model) boxed(title string, lines []string, waits bool) []string {
 	return out
 }
 
-// confirmLines is the question about a request, with the list moved so that the cursor is in sight.
-func (m *model) confirmLines(body int) []string {
-	q, offered := m.ask, m.offered()
-	top := []string{"Confirm " + q.name + "? They can use nothing until you tick actions"}
-	if i := slices.IndexFunc(m.state.Requests, func(r hub.Waiting) bool { return r.ID == q.id }); i >= 0 && m.state.Requests[i].BackInvite {
-		top = append(top, "They also sent a way to reach them; to use it, confirm on the page.")
-	}
-	n := 0
-	at := max(0, slices.IndexFunc(offered, func(o [2]string) bool { return o[0] == q.at }))
-	list := make([]string, len(offered))
-	for i, o := range offered {
-		mark, box := "  ", "[ ] "
-		if q.ticked[o[0]] {
-			box, n = "[x] ", n+1
-		}
-		if i == at {
-			mark = "> "
-		}
-		list[i] = mark + box + o[1]
-		if i == at {
-			list[i] = m.look().Accent.Render(list[i])
-		}
-	}
-	if len(offered) == 0 {
-		list = []string{"Your agents offer nothing to use right now."}
-	}
-	top = append(wrap(top, m.w), "Ticked: "+strconv.Itoa(n)+" of "+strconv.Itoa(len(offered)), "")
-	room := max(1, body-len(top))
-	if len(top)+room > body {
-		top = top[:max(0, body-room)]
-	}
-	return append(top, window(list, at-room/2, room)...)
-}
-
 func (m *model) listLines(body int) []string {
 	rows := m.rows()
 	if len(rows) == 0 {
-		empty := [tabs]string{"", "No connections yet. Invite or connect on the page.", "No agents.", "Nothing has happened yet."}[m.tab]
+		empty := [tabs]string{"", "", "No agents.", "Nothing has happened yet."}[m.tab]
 		return wrap([]string{empty}, m.w)
 	}
 	left, right := m.w, 0
@@ -352,9 +334,6 @@ func (m *model) listLines(body int) []string {
 	}
 	details := func(w int) []string {
 		d := wrap(rows[m.idx[m.tab]].detail, w)
-		if m.tab == peopleTab && w >= 20 && m.isRequest(rows[m.idx[m.tab]].key) {
-			d = strings.Split(m.look().Box(w, "Waits for you", wrap(rows[m.idx[m.tab]].detail, w-4), true), "\n")
-		}
 		m.scroll = max(0, min(m.scroll, len(d)-body))
 		shown := slices.Clone(window(d, m.scroll, body))
 		if m.scroll+body < len(d) {

@@ -40,6 +40,11 @@ type client interface {
 	Confirm(id string, allowed, sessions []string, perHour int, back bool) *errs.Error
 	Refuse(id string) *errs.Error
 	Update(name string, change hub.Change) *errs.Error
+	Invite(name string, other bool, actions []string) (hub.Invitation, *errs.Error)
+	Connect(link, name string, back bool) *errs.Error
+	Tick(person string, ids []string) *errs.Error
+	Open(url string) (string, *errs.Error)
+	Shut() *errs.Error
 	Login() (string, *errs.Error)
 	Answer(talk, how string, seen []string) *errs.Error
 	Write(talk, text string) *errs.Error
@@ -103,14 +108,6 @@ type doneMsg struct {
 	talk, text string // the message that was written
 }
 
-// question waits for the user's yes. It is about one request, by its id.
-type question struct {
-	id, name string
-	refuse   bool
-	ticked   map[string]bool // "agent/action"
-	at       string          // the tick under the cursor
-}
-
 type model struct {
 	c     client
 	dial  func() (client, *errs.Error)
@@ -130,6 +127,12 @@ type model struct {
 	scroll              int          // of the details
 	ask                 *question
 	note                string
+
+	linkFor  string      // who a new link is for when the name line is left empty
+	invited  *invitation // the box with a link to send
+	opens    bool        // "Open ActumHub to the internet? y/n"
+	opening  int         // the number of the opening that runs, 0 while none does
+	openings int
 
 	version  string
 	now      func() time.Time // nil: time.Now
@@ -199,12 +202,32 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.again = false
 			return m, m.fetch()
 		}
+	case invitedMsg:
+		m.gotLink(msg)
+		m.again = m.asking
+		return m, m.fetch()
+	case openedMsg:
+		if msg.n != m.opening { // it was closed meanwhile
+			return m, nil
+		}
+		m.opening, m.note = 0, "ActumHub is open."
+		if msg.e != nil {
+			m.note = says(msg.e)
+		}
+		m.again = m.asking
+		return m, m.fetch()
 	case doneMsg:
 		m.busy, m.note = false, msg.note
 		if msg.e != nil {
 			m.note = says(msg.e)
 		} else if msg.talk != "" && string(m.draft[msg.talk]) == msg.text {
 			delete(m.draft, msg.talk)
+			if msg.talk == "@name" { // the link is not kept
+				delete(m.draft, "@link")
+				if m.writing == msg.talk || m.writing == "@link" {
+					m.writing = ""
+				}
+			}
 		}
 		m.again = m.asking // the running request may have been answered before the change
 		return m, m.fetch()
@@ -217,14 +240,12 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *model) got(msg stateMsg) {
 	if msg.e != nil {
 		m.lost, m.state, m.ask, m.note, m.detail = msg.e, nil, nil, "", false
-		m.swallow = m.swallow || m.refusing != ""
-		m.refusing, m.drawn = "", nil
+		m.swallow = m.swallow || m.refusing != "" || m.opens
+		m.refusing, m.drawn, m.invited, m.opens, m.opening = "", nil, nil, false, 0
 		return
 	}
 	m.c, m.lost, m.state = msg.c, nil, &msg.s
-	if q := m.ask; q != nil && !slices.ContainsFunc(msg.s.Requests, func(r hub.Waiting) bool { return r.ID == q.id }) {
-		m.ask, m.note = nil, q.name+"'s request is gone; nothing was sent."
-	}
+	m.checkAsk()
 	if m.refusing != "" && m.talk(m.refusing) == nil {
 		m.refusing, m.swallow = "", true
 	}
@@ -286,6 +307,12 @@ func (m *model) press(msg tea.KeyPressMsg) tea.Cmd {
 	if m.refusing != "" {
 		return m.refuseTalk(k)
 	}
+	if m.opens {
+		return m.openAnswer(k)
+	}
+	if m.invited != nil {
+		return m.linkKey(k)
+	}
 	if !m.busy {
 		m.note = ""
 	}
@@ -300,7 +327,16 @@ func (m *model) press(msg tea.KeyPressMsg) tea.Cmd {
 			return cmd
 		}
 	}
+	if m.tab == peopleTab {
+		if cmd, done := m.peopleKey(k, at); done {
+			return cmd
+		}
+	}
 	switch k {
+	case "i":
+		if m.tab == sessionsTab || m.tab == peopleTab {
+			m.askName(at)
+		}
 	case "?":
 		m.help = true
 	case "tab", "right":
@@ -358,75 +394,8 @@ func (m *model) press(msg tea.KeyPressMsg) tea.Cmd {
 		c := m.c
 		words := map[string][2]string{"stop": {"Stopping ", "Stopped "}, "start": {"Starting ", "Started "}, "reload": {"Reloading ", "Reloaded "}}[op]
 		return m.do(words[0]+at.name+"...", words[1]+at.name+".", func() *errs.Error { return c.Agent(a.Name, op) })
-	case "p":
-		if m.tab != peopleTab {
-			return nil
-		}
-		i := slices.IndexFunc(m.state.Connections, func(c hub.Connected) bool { return c.Name == at.key })
-		if i < 0 {
-			return nil
-		}
-		c, name, paused := m.c, at.key, !m.state.Connections[i].Paused
-		words := [2]string{"Resuming ", "Resumed "}
-		if paused {
-			words = [2]string{"Pausing ", "Paused "}
-		}
-		return m.do(words[0]+at.name+"...", words[1]+at.name+".", func() *errs.Error { return c.Update(name, hub.Change{Paused: &paused}) })
-	case "y", "n":
-		if m.tab != peopleTab || !m.isRequest(at.key) || m.busy {
-			return nil
-		}
-		m.ask = &question{id: at.key, name: at.name, refuse: k == "n", ticked: map[string]bool{}}
 	}
 	return nil
-}
-
-// answer is a key while a question is open.
-func (m *model) answer(k string) tea.Cmd {
-	q, c := m.ask, m.c
-	if k == "n" || k == "esc" {
-		m.ask = nil
-		return nil
-	}
-	offered := m.offered()
-	i := max(0, slices.IndexFunc(offered, func(o [2]string) bool { return o[0] == q.at }))
-	switch {
-	case k == "y" && !m.busy:
-		m.ask = nil
-		if q.refuse {
-			return m.do("Refusing "+q.name+"...", "Refused "+q.name+".", func() *errs.Error { return c.Refuse(q.id) })
-		}
-		allowed := []string{} // only what is ticked and still offered
-		for _, o := range offered {
-			if q.ticked[o[0]] {
-				allowed = append(allowed, o[0])
-			}
-		}
-		// 0 is the hub's usual limit; asking to reach them too stays on the page, where it is off at first
-		return m.do("Confirming "+q.name+"...", "Confirmed "+q.name+".", func() *errs.Error { return c.Confirm(q.id, allowed, nil, 0, false) })
-	case q.refuse || len(offered) == 0:
-	case k == "up" || k == "down":
-		if k == "up" {
-			i = max(0, i-1)
-		} else {
-			i = min(len(offered)-1, i+1)
-		}
-		q.at = offered[i][0]
-	case k == "space":
-		q.at = offered[i][0]
-		q.ticked[q.at] = !q.ticked[q.at]
-	}
-	return nil
-}
-
-// offered is every action that can be ticked: what is sent, and how it reads.
-func (m *model) offered() (out [][2]string) {
-	for _, a := range m.state.Agents {
-		for _, x := range a.Actions {
-			out = append(out, [2]string{a.Name + "/" + x.Name, show(a.Name) + ": " + show(x.Name)})
-		}
-	}
-	return out
 }
 
 // show is a name as the page writes it, cleaned.
@@ -449,6 +418,7 @@ func says(e *errs.Error) string {
 type row struct {
 	key, name, label string
 	detail           []string
+	mid, tail        string // of a person: what they may reach, and the count
 }
 
 func (m *model) rows() []row { return m.rowsOf(m.tab) }
@@ -486,7 +456,7 @@ func (m *model) rowsOf(tab int) (out []row) {
 				}
 				d = append(d, "", show(x.Name)+" - "+who, "  "+look.Clean(x.Description))
 			}
-			out = append(out, row{a.File, show(a.Name), show(a.Name) + "  " + status, d})
+			out = append(out, row{key: a.File, name: show(a.Name), label: show(a.Name) + "  " + status, detail: d})
 		}
 	case sessionsTab:
 		for _, r := range m.sessionRows() {
@@ -504,7 +474,7 @@ func (m *model) rowsOf(tab int) (out []row) {
 				d = append(d, "They also sent a way to reach them.")
 			}
 			d = append(d, "", "y confirms, n refuses")
-			out = append(out, row{r.ID, name, name + " wants to connect", d})
+			out = append(out, row{key: r.ID, name: name, detail: d, mid: "wants to connect"})
 		}
 		return append(out, m.people()...)
 	case activityTab:
@@ -524,95 +494,8 @@ func (m *model) rowsOf(tab int) (out []row) {
 			if e.State != "COMPLETED" {
 				mark = " (" + strings.ToLower(end) + ")"
 			}
-			out = append(out, row{key, show(e.Conn), e.At.Local().Format("15:04") + " " + used + mark, d})
+			out = append(out, row{key: key, name: show(e.Conn), label: e.At.Local().Format("15:04") + " " + used + mark, detail: d})
 		}
 	}
 	return out
-}
-
-func (m *model) isRequest(id string) bool {
-	return slices.ContainsFunc(m.state.Requests, func(r hub.Waiting) bool { return r.ID == id })
-}
-
-// people joins who reaches us, whom we reach and whom we asked, by name, as the page does.
-func (m *model) people() (out []row) {
-	type person struct {
-		conn    *hub.Connected
-		reach   *hub.Reachable
-		pending *hub.PendingLink
-	}
-	all, names := map[string]*person{}, []string{}
-	get := func(name string) *person {
-		if all[name] == nil {
-			all[name], names = &person{}, append(names, name)
-		}
-		return all[name]
-	}
-	for i, c := range m.state.Connections {
-		get(c.Name).conn = &m.state.Connections[i]
-	}
-	for i, r := range m.state.Reach {
-		get(r.Name).reach = &m.state.Reach[i]
-	}
-	for i, p := range m.state.Pending {
-		get(p.Name).pending = &m.state.Pending[i]
-	}
-	for _, name := range names {
-		p, who := all[name], show(name)
-		status, d := "", []string{who, ""}
-		if c := p.conn; c != nil {
-			status = "connected"
-			var uses []string
-			for _, o := range m.offered() {
-				if slices.Contains(c.Allowed, o[0]) {
-					uses = append(uses, o[1])
-				}
-			}
-			if len(uses) == 0 {
-				uses = []string{"nothing yet"}
-			}
-			if c.Paused {
-				status = "paused"
-				d = append(d, "Paused: cannot reach you until you resume (p)")
-			} else {
-				d = append(d, "Can reach you: "+strconv.Itoa(c.Used)+" of "+strconv.Itoa(c.PerHour)+" calls this hour")
-			}
-			d = append(d, "Can use: "+strings.Join(uses, ", "))
-			if c.Other {
-				d = append(d, "Not an Actum hub")
-			}
-			if c.Address != "" {
-				d = append(d, "Address: "+look.Clean(c.Address))
-			}
-		} else if p.reach != nil {
-			status = "you reach them"
-			d = append(d, "Cannot reach you")
-		}
-		if p.reach != nil {
-			d = append(d, "", "You can reach them at "+look.Clean(p.reach.Address))
-		}
-		if a := p.pending; a != nil {
-			words := map[string]string{"waiting": "You asked to reach them " + ago(a.Asked) + ". Waiting for their yes.",
-				"refused": "They said no to your request.", "failed": "Your request to reach them did not go through."}[a.State]
-			if status == "" {
-				status = map[string]string{"waiting": "asked", "refused": "said no", "failed": "not connected"}[a.State]
-			}
-			d = append(d, "", words)
-		}
-		out = append(out, row{name, who, who + "  " + status, d})
-	}
-	return out
-}
-
-func ago(t time.Time) string {
-	switch d := time.Since(t); {
-	case d < time.Minute:
-		return "just now"
-	case d < time.Hour:
-		return strconv.Itoa(int(d.Minutes())) + " min ago"
-	case d < 24*time.Hour:
-		return strconv.Itoa(int(d.Hours())) + " h ago"
-	default:
-		return strconv.Itoa(int(d.Hours()/24)) + " days ago"
-	}
 }

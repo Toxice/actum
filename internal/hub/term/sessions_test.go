@@ -96,9 +96,9 @@ func TestSessionsScreen(t *testing.T) {
 		"Login form and Landing page", "12 of 60 messages this hour",
 		"14:02 Login form Which color does the sign-in button use", "14:03 Landing page /login. The link is in Header.tsx, line 18.",
 		"Login form has Landing page's last message and is working.", "> Write to both sessions",
-		"↑↓ choose Enter write p pause Tab next ? all keys q leave, the hub stays on")
+		"↑↓ choose Enter write p pause i invite Tab next ? all keys q leave, the hub stays on")
 	// not in this step, and the Waiting tab is gone
-	for _, gone := range []string{"invite", "Waiting"} {
+	for _, gone := range []string{"Waiting"} {
 		if strings.Contains(shows(m), gone) {
 			t.Error("shows " + gone)
 		}
