@@ -1,0 +1,65 @@
+package main
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/toxice/actum/internal/disk"
+	"github.com/toxice/actum/internal/hub/look"
+)
+
+// fakeHub is a control page that says yes to everything, as far as Dial can tell.
+func fakeHub(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ACTUM_HUB_DIR", dir)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "{}") }))
+	t.Cleanup(s.Close)
+	u, err := url.Parse(s.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "hub.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := disk.TryLock(lock); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	t.Cleanup(func() { disk.Unlock(lock); lock.Close() })
+	if err := os.WriteFile(filepath.Join(dir, "control.json"), []byte(`{"port":`+u.Port()+`,"key":"k"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReportPlain(t *testing.T) {
+	fakeHub(t)
+	var o, e strings.Builder
+	code := realMain([]string{"connect", "https://dana.example/connect#x", "--as", "dana"}, &o, &e)
+	out, errOut := o.String(), e.String()
+	if code != 0 || out != "Asked. Waiting for their yes; your hub's page shows it.\n" {
+		t.Errorf("%d %q %q", code, out, errOut)
+	}
+}
+
+func TestReportStyled(t *testing.T) {
+	fakeHub(t)
+	old := look.Of
+	look.Of = func(w io.Writer) (look.Look, func(string), bool) {
+		return look.New(true, true), func(s string) { io.WriteString(w, s) }, true
+	}
+	t.Cleanup(func() { look.Of = old })
+	var o, e strings.Builder
+	code := realMain([]string{"connect", "https://dana.example/connect#x", "--as", "dana"}, &o, &e)
+	out, errOut := o.String(), e.String()
+	if got := ansi.Strip(out); code != 0 || got != "\n  ✓ Asked dana's hub.\n    They have to say yes. See it with: actum hub --terminal\n" {
+		t.Errorf("%d %q %q", code, got, errOut)
+	}
+}

@@ -27,6 +27,7 @@ import (
 	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/actum/internal/hub/look"
 	"github.com/toxice/actum/internal/interp"
 	"github.com/toxice/actum/internal/peers"
 	"github.com/toxice/actum/internal/program"
@@ -86,6 +87,8 @@ type Options struct {
 	Out   io.Writer
 	// NoLink keeps the sign-in link out of Out: an agent that reads it could answer for the user
 	NoLink bool
+	// Version is shown beside the name, in a terminal
+	Version string
 }
 
 // shown is what Out says after "Hub: " for a link, and the line that follows it.
@@ -350,6 +353,14 @@ func takeLock(ctx context.Context, lock *os.File, dir string, o Options) (done b
 			c.http.Timeout = probeWait
 			var link string
 			if link, e = c.Login(); e == nil {
+				if l, print, ok := look.Of(o.Out); ok {
+					var agents []AgentState
+					if s, e := c.State(); e == nil {
+						agents = s.Agents
+					}
+					startScreen(o, l, print, link, agents, true)
+					return true, nil
+				}
 				address, note := o.shown(link)
 				io.WriteString(o.Out, "The hub runs already.\nHub: "+address+"\n"+note)
 				if len(o.Files) > 0 {
@@ -403,6 +414,14 @@ func openPage(o Options, link string) {
 // report prints the start of a hub as design 3 shows it, and opens the page.
 func (h *Hub) report(o Options) {
 	link := h.loginLink()
+	if l, print, ok := look.Of(o.Out); ok {
+		agents := []AgentState{}
+		for _, a := range h.agents.List() {
+			agents = append(agents, AgentState{Name: a.Name, File: a.File, Status: a.Status, Problems: a.Problems})
+		}
+		startScreen(o, l, print, link, agents, false)
+		return
+	}
 	var names []string
 	var broken strings.Builder
 	for _, a := range h.agents.List() {

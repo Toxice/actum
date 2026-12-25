@@ -1,4 +1,4 @@
-package term
+package look
 
 import (
 	"regexp"

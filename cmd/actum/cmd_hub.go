@@ -17,6 +17,7 @@ import (
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/hub"
 	"github.com/toxice/actum/internal/hub/desk"
+	"github.com/toxice/actum/internal/hub/look"
 	"github.com/toxice/actum/internal/hub/term"
 	"github.com/toxice/actum/internal/peers"
 )
@@ -55,7 +56,7 @@ func cmdHub(args []string, stdout, stderr io.Writer) int {
 		printErrs(stderr, []*errs.Error{errs.New("agent_session", "the screen is not opened inside an agent's session", "open it from a terminal of your own: actum hub --terminal")}, nil, false)
 		return 1
 	}
-	o := hub.Options{Files: pos, Port: *port, Open: !*quiet, Out: stdout, NoLink: agent}
+	o := hub.Options{Files: pos, Port: *port, Open: !*quiet, Out: stdout, NoLink: agent, Version: version}
 	run := hub.Run
 	if *terminal {
 		run = hubScreen
@@ -241,6 +242,10 @@ func cmdConnect(args []string, stdout, stderr io.Writer) int {
 	}
 	if e != nil {
 		return fail(e)
+	}
+	if l, print, ok := look.Of(stdout); ok {
+		print("\n  " + l.Good.Render("✓ ") + "Asked " + look.Clean(*as) + "'s hub.\n    " + l.Dim.Render("They have to say yes. See it with: actum hub --terminal") + "\n")
+		return 0
 	}
 	fmt.Fprintln(stdout, "Asked. Waiting for their yes; your hub's page shows it.")
 	return 0
