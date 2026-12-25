@@ -177,12 +177,12 @@ func (t *Talks) Close() {
 // status is what s is now: a silent session is away although nothing said so.
 func (t *Talks) status(s Session, now time.Time) string {
 	switch {
-	case t.failed[s.ID].n >= maxTries: // until it is shared again
-		return "away"
-	case s.Status == "working":
+	case s.Status == "working": // its hooks say so, whatever the pushes did
 		if now.Sub(s.Seen) > workLife {
 			return "away"
 		}
+	case t.failed[s.ID].n >= maxTries: // until it is shared again
+		return "away"
 	case s.Push == nil && t.waits[s.ID] == nil && now.Sub(s.Seen) > waitGrace:
 		return "away"
 	}
@@ -374,12 +374,13 @@ func (s *talkState) hold(name string) {
 	}
 }
 
-// forgetYes makes the conversations of name wait for the user again. A refusal and the user's pause stay.
+// forgetYes makes the conversations of name wait for the user again. A refusal and the user's pause stay. Each gets a
+// new id, so that a yes from a screen that showed the old one finds nothing.
 func (s *talkState) forgetYes(name string) {
 	s.hold(name)
 	for i := range s.talks {
 		if k := &s.talks[i]; (k.A == name || k.B == name) && k.State != "refused" {
-			k.Allowed, k.EachTime = false, false
+			k.ID, k.Allowed, k.EachTime = token()[:16], false, false
 			if k.State == "open" {
 				k.State = "asked"
 			}
@@ -547,20 +548,23 @@ func (t *Talks) Unshare(id string) *errs.Error {
 	})
 }
 
-// Mark records what a session's hooks say: working, idle or away. An unknown id is ignored: hooks run in every session.
+// Mark records what a session's hooks say: working, idle or away; failed is idle where asks is not known. An unknown id is ignored: hooks run in every session.
 func (t *Talks) Mark(id, status string, asks bool) {
 	t.mu.Lock()
 	known := t.s.session(id) >= 0
 	t.mu.Unlock()
-	if !known || status != "working" && status != "idle" && status != "away" {
+	if !known || status != "working" && status != "idle" && status != "away" && status != "failed" {
 		return
 	}
 	// a status that cannot be saved is lost: the hooks send the next one
 	_ = t.change(func(s *talkState, now time.Time) *errs.Error {
 		if i := s.session(id); i >= 0 {
 			x := &s.sessions[i]
-			if status == "away" { // the end of a session says nothing about its permissions
+			if status == "away" || status == "failed" { // neither says anything about its permissions
 				asks = x.Asks
+			}
+			if status == "failed" {
+				status = "idle"
 			}
 			if asks && !x.Asks {
 				s.hold(x.Name)
@@ -655,7 +659,7 @@ func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
 			k.State, k.EachTime, k.Allowed, k.Stopped, k.Count = "asked", false, false, false, 0
 		}
 		if k.State == "paused" || k.Count >= beforePause {
-			return errs.New("talk_paused", "this conversation is paused", "tell your user: it goes on when they press Go on in ActumHub")
+			return errs.New("talk_paused", "this conversation is paused", "tell your user: it goes on when they press p in ActumHub")
 		}
 		hour, oldest := lastHour(k.Messages, now)
 		if hour >= perHour {

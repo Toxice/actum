@@ -47,6 +47,8 @@ func Hook(ctx context.Context, agent, event string, in io.Reader, out, errOut io
 		status = "working"
 	case "claude Stop", "claude Interrupt", "antigravity Stop": // Stop does not run when the user presses Esc
 		status = "idle"
+	case "claude StopFailure": // an API error ends a turn without a Stop; its input says no permission mode
+		status = "failed"
 	case "claude SessionEnd":
 		status = "away"
 	}

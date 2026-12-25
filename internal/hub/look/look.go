@@ -65,7 +65,8 @@ var Of = func(w io.Writer) (l Look, print func(string), ok bool) {
 		return Look{}, nil, false
 	}
 	color := os.Getenv("NO_COLOR") == ""
-	dark := !color || lipgloss.HasDarkBackground(os.Stdin, f)
+	// asking sets the terminal to raw mode, and the system stops a background job that does that
+	dark := !color || !foreground(os.Stdin.Fd()) || lipgloss.HasDarkBackground(os.Stdin, f)
 	// lipgloss.Fprint brings the colors down to what the terminal has
 	return New(color, dark), func(s string) { _, _ = lipgloss.Fprint(f, s) }, true
 }
