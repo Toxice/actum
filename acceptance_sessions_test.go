@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,13 +51,18 @@ func TestTwoSessionsTalk(t *testing.T) {
 	hubEnv := []string{"ACTUM_FAKE_AGY=" + got, "PATH=" + fake + string(os.PathListSeparator) + os.Getenv("PATH")}
 	noFiles := func(int) []string { return nil }
 	h := startHub(t, dir, hubEnv, noFiles)
+	window, err := net.Listen("tcp", "127.0.0.1:0") // the hub looks whether the session's address still answers
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer window.Close()
 
 	// each agent sets its own variables; the other's are emptied, as this test may run inside one of them
 	claude := func(id string) []string {
 		return []string{"ACTUM_HUB_DIR=" + dir, "CLAUDE_CODE_SESSION_ID=" + id, "ANTIGRAVITY_CONVERSATION_ID="}
 	}
 	google := []string{"ACTUM_HUB_DIR=" + dir, "CLAUDE_CODE_SESSION_ID=", "ANTIGRAVITY_CONVERSATION_ID=g1",
-		"ANTIGRAVITY_LS_ADDRESS=127.0.0.1:1", "ANTIGRAVITY_CSRF_TOKEN=test-token"}
+		"ANTIGRAVITY_LS_ADDRESS=" + window.Addr().String(), "ANTIGRAVITY_CSRF_TOKEN=test-token"}
 	command := func(env []string, stdin string, args ...string) (*exec.Cmd, *bytes.Buffer) {
 		cmd := exec.Command(bin, args...)
 		cmd.Dir, cmd.Env, cmd.Stdin = work, cleanEnv(env...), strings.NewReader(stdin)

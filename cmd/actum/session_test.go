@@ -34,11 +34,14 @@ func init() {
 
 const pushToken = "very-secret-token"
 
+// window is an address that answers: the hub looks whether an Antigravity session is still open.
+var window, _ = net.Listen("tcp", "127.0.0.1:0")
+
 // The tests may run inside a real session, so every variable is set, also to nothing.
 func sessionEnv(claude, antigravity string) []string {
 	env := []string{"CLAUDE_CODE_SESSION_ID=" + claude, "ANTIGRAVITY_CONVERSATION_ID=" + antigravity, "ANTIGRAVITY_LS_ADDRESS=", "ANTIGRAVITY_CSRF_TOKEN="}
 	if antigravity != "" {
-		env = append(env, "ANTIGRAVITY_LS_ADDRESS=127.0.0.1:5555", "ANTIGRAVITY_CSRF_TOKEN="+pushToken)
+		env = append(env, "ANTIGRAVITY_LS_ADDRESS="+window.Addr().String(), "ANTIGRAVITY_CSRF_TOKEN="+pushToken)
 	}
 	return env
 }

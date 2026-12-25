@@ -3,11 +3,14 @@ package hub
 import (
 	"context"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/toxice/actum/internal/errs"
 )
 
 // The test program is also the fake agy: it writes down how it was run.
@@ -67,5 +70,39 @@ func TestPushAntigravity(t *testing.T) {
 	err = pushAntigravity(context.Background(), p, "x")
 	if err == nil || strings.Contains(err.Error(), p.Token) || strings.Contains(err.Error(), p.Address) {
 		t.Fatalf("error %v", err)
+	}
+}
+
+// Antigravity has no hook for the end of a session, so the hub looks whether its address still answers.
+func TestClosedAntigravityIsAway(t *testing.T) {
+	t.Parallel()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	tt := newTalks(t, func(context.Context, Push, string) error { return nil })
+	share := func(id, address string) *errs.Error {
+		return tt.Share(Session{ID: "antigravity:" + id, Agent: "Antigravity", Name: "web", Push: &Push{Address: address, Token: "t", Conversation: id}})
+	}
+	open := "https://" + l.Addr().String()
+	if e := share("c1", open); e != nil {
+		t.Fatal(e)
+	}
+	tt.look()
+	if s := tt.session("web").Status; s != "idle" {
+		t.Fatal("an open one is", s)
+	}
+	if e := share("c2", open); code(e) != "duplicate_name" {
+		t.Fatal(e)
+	}
+	tt.Mark("antigravity:c1", "working", false)
+	l.Close()
+	tt.look()
+	if s := tt.session("web").Status; s != "away" {
+		t.Fatal("a closed one is", s)
+	}
+	if e := share("c2", open); e != nil { // the name is free for a new window
+		t.Fatal(e)
 	}
 }

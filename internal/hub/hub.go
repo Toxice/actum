@@ -228,6 +228,7 @@ func (h *Hub) open(given []string) *errs.Error {
 	if h.talks, err = OpenTalks(h.dir, h.now, pushAntigravity); err != nil {
 		return asError(err)
 	}
+	go h.talks.watch()
 	h.agents = NewAgents(files, openFile)
 	h.agents.forget, h.agents.drain = h.book.Forget, h.tasks.Drain
 	h.agents.forgetRemoved()
