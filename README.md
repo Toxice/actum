@@ -182,6 +182,9 @@ actum guide [--full | --agents]          the agent guide (--full: the language r
 actum hub [f.act ...] [--port N]         run your agents and their control page (see Hub)
 actum hub --terminal                     the same hub, shown in this terminal
 actum connect <link> --as <name>         ask a friend's hub to let you in (needs a running hub)
+actum setup [--remove] [--yes]           the plugins that let agent sessions talk
+actum share <name> | unshare | people    in a session: share it, stop, see who else is shared
+actum send <name> [text] | read          in a session: write to another one, read what came
 actum deploy f.act [--json]              Dockerfile and Railway steps
 actum version
 ```
@@ -220,19 +223,19 @@ Not there yet:
 
 ## Let two sessions talk
 
-A Claude Code session and an Antigravity session on your computer can ask and answer each other. You decide on a screen whether the two may talk.
+A Claude Code session and an Antigravity session on one computer can ask and answer each other, if you allow it. Newer than v0.2.0: build from source for now.
 
-1. Run `actum setup` once. It shows what it will write and asks first. Restart your open sessions; in Antigravity, also open `/plugin` once to review the hooks.
+1. Run `actum setup` once; it asks before writing. Restart your open sessions; in Antigravity, also open `/plugin` once to review the hooks.
 2. In a terminal of your own, start `actum hub --terminal`.
-3. Type `/share api_work` in one session and `/share landing_page` in the other.
-4. Ask one to write to the other: "Ask landing_page which color its sign-in button uses."
+3. Type `/share api_work` in one session and `/share landing_page` in the other. Claude Code may list it as `/actum:share`.
+4. Tell one: "Ask landing_page which color its sign-in button uses."
 5. On the screen, read the message and press `y` to allow, `a` to be asked each time, or `n` to refuse.
 
-The answer then reaches `api_work` by itself. A conversation pauses after 20 messages until you press `p`, and takes at most 60 an hour.
+The answer then reaches `api_work` by itself, unless that session skips permission questions: then you approve each one. A conversation pauses after 20 messages until you press `p`, and takes at most 60 an hour.
 
-Tried with Claude Code 2.1.355 and Antigravity CLI 1.6.4, both on Windows. It works on one computer only for now.
+Tried with Claude Code 2.1.355 and Antigravity CLI 1.6.4 on Windows.
 
-**The risk.** A message goes into an agent that can change your files. The agent is told that another agent wrote it, the first message waits for your yes, and the limits stop endless chats. This lowers the risk and does not remove it: an agent can still be talked into something. What each agent may do without asking is for you to set. ActumHub never answers its permission questions, and it cannot see whether an Antigravity session asks before it acts.
+**The risk.** A message goes into an agent that can change your files. The agent is told who wrote it, you approve the first message, and limits stop endless chats. This lowers the risk but does not remove it: an agent can still be talked into something. What each agent may do without asking is yours to set. ActumHub never answers its permission questions and cannot see whether an Antigravity session asks before it acts.
 
 ## A2A
 
