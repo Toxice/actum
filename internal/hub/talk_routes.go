@@ -1,0 +1,101 @@
+package hub
+
+// The routes for the sessions that agents share, and for the user's answers on the screens.
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/toxice/actum/internal/errs"
+)
+
+const talkShown = 100 // messages of each conversation in State
+
+// waitSlice is how long one request waits for a message; the client then asks again. A var so that a test can
+// shorten it. It must stay under the client's clientWait.
+var waitSlice = 25 * time.Second
+
+type markForm struct {
+	Status string `json:"status"`
+	Asks   bool   `json:"asks"`
+}
+
+type sendForm struct {
+	To   string `json:"to"`
+	Text string `json:"text"`
+}
+
+type ackForm struct {
+	Messages []string `json:"messages"`
+}
+
+type writeForm struct {
+	Text string `json:"text"`
+}
+
+type waitAnswer struct {
+	N     int  `json:"n"`
+	Again bool `json:"again"`
+}
+
+// talkRoutes adds them behind keyed.
+func (h *Hub) talkRoutes(keyed func(string, http.HandlerFunc)) {
+	keyed("POST /api/sessions", func(w http.ResponseWriter, r *http.Request) {
+		var f storedSession // a Session has no Push in JSON; this form carries it in, and nothing carries it out
+		if body(w, r, &f) {
+			f.Session.Push = f.Push
+			respond(w, done, h.talks.Share(f.Session))
+		}
+	})
+	keyed("DELETE /api/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
+		respond(w, done, h.talks.Unshare(r.PathValue("id")))
+	})
+	keyed("POST /api/sessions/{id}/mark", func(w http.ResponseWriter, r *http.Request) {
+		var f markForm
+		if body(w, r, &f) {
+			h.talks.Mark(r.PathValue("id"), f.Status, f.Asks)
+			respond(w, done, nil)
+		}
+	})
+	keyed("POST /api/sessions/{id}/send", func(w http.ResponseWriter, r *http.Request) {
+		var f sendForm
+		if body(w, r, &f) {
+			got, e := h.talks.Send(r.PathValue("id"), f.To, f.Text)
+			respond(w, got, e)
+		}
+	})
+	keyed("POST /api/sessions/{id}/ack", func(w http.ResponseWriter, r *http.Request) {
+		var f ackForm
+		if body(w, r, &f) {
+			respond(w, done, h.talks.Ack(r.PathValue("id"), f.Messages))
+		}
+	})
+	keyed("GET /api/sessions/{id}/wait", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), waitSlice)
+		defer cancel()
+		n, again := h.talks.Wait(ctx, r.PathValue("id"))
+		if h.stopping.Load() {
+			refuse(w, http.StatusServiceUnavailable, "hub_not_running", "the hub is stopping", "start it again: actum hub")
+			return
+		}
+		respond(w, waitAnswer{n, again}, nil)
+	})
+	keyed("GET /api/sessions/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
+		respond(w, map[string]any{"messages": h.talks.Take(r.PathValue("id"))}, nil)
+	})
+	keyed("POST /api/talks/{id}/{op}", func(w http.ResponseWriter, r *http.Request) {
+		id, op := r.PathValue("id"), r.PathValue("op")
+		var e *errs.Error
+		if op == "write" {
+			var f writeForm
+			if !body(w, r, &f) {
+				return
+			}
+			e = h.talks.Write(id, f.Text)
+		} else {
+			e = h.talks.Answer(id, op)
+		}
+		respond(w, done, e)
+	})
+}

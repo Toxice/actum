@@ -4,6 +4,7 @@ package hub
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -67,6 +68,10 @@ func Dial(dir string) (*Client, *errs.Error) {
 
 // call sends in, when it is not nil, and reads the answer into out, when it is not nil.
 func (c *Client) call(method, path string, in, out any) *errs.Error {
+	return c.callContext(context.Background(), method, path, in, out)
+}
+
+func (c *Client) callContext(ctx context.Context, method, path string, in, out any) *errs.Error {
 	var send io.Reader
 	if in != nil {
 		data, err := json.Marshal(in)
@@ -75,7 +80,7 @@ func (c *Client) call(method, path string, in, out any) *errs.Error {
 		}
 		send = bytes.NewReader(data)
 	}
-	req, err := http.NewRequest(method, c.base+path, send)
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, send)
 	if err != nil {
 		return asError(err)
 	}
@@ -89,7 +94,8 @@ func (c *Client) call(method, path string, in, out any) *errs.Error {
 		return errs.New("hub_not_running", "the hub does not answer: "+err.Error(), "start it again: actum hub")
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	// the most one session can have to get is about 20 MB as JSON
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err == nil && resp.StatusCode == http.StatusOK {
 		if out == nil {
 			return nil
@@ -183,4 +189,63 @@ func (c *Client) Offers(name string) ([]RemoteOffer, *errs.Error) {
 // ForgetPending stops asking to connect.
 func (c *Client) ForgetPending(name string) *errs.Error {
 	return c.call("DELETE", "/api/pending/"+url.PathEscape(name), nil, nil)
+}
+
+// Share shares a session, or changes it. Its Push goes to the hub and never comes back.
+func (c *Client) Share(s Session) *errs.Error {
+	return c.call("POST", "/api/sessions", storedSession{s, s.Push}, nil)
+}
+
+func sessionPath(id string) string { return "/api/sessions/" + url.PathEscape(id) }
+
+func (c *Client) Unshare(id string) *errs.Error {
+	return c.call("DELETE", sessionPath(id), nil, nil)
+}
+
+// Mark records what a session's hooks say.
+func (c *Client) Mark(id, status string, asks bool) *errs.Error {
+	return c.call("POST", sessionPath(id)+"/mark", markForm{status, asks}, nil)
+}
+
+func (c *Client) SendMessage(fromID, to, text string) (Receipt, *errs.Error) {
+	var got Receipt
+	e := c.call("POST", sessionPath(fromID)+"/send", sendForm{to, text}, &got)
+	return got, e
+}
+
+// WaitMessage blocks until the session has n messages to get, or should not wait on (again), as Talks.Wait does.
+// When ctx ends, it returns zeros and no error.
+func (c *Client) WaitMessage(ctx context.Context, id string) (n int, again bool, e *errs.Error) {
+	for ctx.Err() == nil {
+		var got waitAnswer
+		e = c.callContext(ctx, "GET", sessionPath(id)+"/wait", nil, &got)
+		if ctx.Err() != nil {
+			break
+		}
+		if e != nil || got.N > 0 || got.Again {
+			return got.N, got.Again, e
+		}
+	}
+	return 0, false, nil
+}
+
+// Take is the messages that wait for the session. They stay until Ack.
+func (c *Client) Take(id string) ([]Message, *errs.Error) {
+	var got struct{ Messages []Message }
+	e := c.call("GET", sessionPath(id)+"/messages", nil, &got)
+	return got.Messages, e
+}
+
+func (c *Client) Ack(id string, messages []string) *errs.Error {
+	return c.call("POST", sessionPath(id)+"/ack", ackForm{messages}, nil)
+}
+
+// Answer is the user's word on a conversation, as Talks.Answer takes it.
+func (c *Client) Answer(talk, how string) *errs.Error {
+	return c.call("POST", "/api/talks/"+url.PathEscape(talk)+"/"+url.PathEscape(how), nil, nil)
+}
+
+// Write is the user's own message to both sessions of a conversation.
+func (c *Client) Write(talk, text string) *errs.Error {
+	return c.call("POST", "/api/talks/"+url.PathEscape(talk)+"/write", writeForm{text}, nil)
 }

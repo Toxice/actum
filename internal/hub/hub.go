@@ -38,6 +38,7 @@ type Hub struct {
 	tasks    *Tasks
 	agents   *Agents
 	activity *Activity
+	talks    *Talks
 	now      func() time.Time
 
 	dir     string      // the hub folder
@@ -140,6 +141,7 @@ func Run(ctx context.Context, o Options) *errs.Error {
 	served := false
 	defer func() {
 		if !served { // after stop, an agent that hangs must not be waited for again
+			h.talks.Close()
 			h.agents.Close()
 		}
 	}()
@@ -204,12 +206,13 @@ func (h *Hub) open(given []string) *errs.Error {
 		if files, _, e = actFiles([]string{cwd}); e != nil {
 			return e
 		}
-		if len(files) == 0 {
-			return errs.New("not_found", "no .act file with a server block in "+cwd, "name your agents' files or their folder, for example: actum hub planner.act")
-		}
 	}
 	if e := h.book.SetFiles(files); e != nil {
 		return e
+	}
+	// after all that can fail, as it may start to push at once
+	if h.talks, err = OpenTalks(h.dir, h.now, pushAntigravity); err != nil {
+		return asError(err)
 	}
 	h.agents = NewAgents(files, openFile)
 	h.agents.forget, h.agents.drain = h.book.Forget, h.tasks.Drain
@@ -441,7 +444,8 @@ func (h *Hub) stop(page, door *http.Server, doorLn net.Listener, followed <-chan
 	gone := make(chan struct{})
 	go func() {
 		defer close(gone)
-		doorLn.Close() // no new caller from here on
+		doorLn.Close()  // no new caller from here on
+		h.talks.Close() // ends the held waits and the pushes, so that nothing waits for them
 		answered := make(chan struct{})
 		go func() { defer close(answered); _ = door.Shutdown(limit) }()
 		stopped := make(chan struct{})

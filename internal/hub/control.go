@@ -52,6 +52,8 @@ type State struct {
 	Events      []Event       `json:"events"`   // newest first
 	Problems    []Problem     `json:"problems"` // files of the hub that cannot be read
 	Icon        bool          `json:"icon"`     // is the Start-menu (or applications) icon there
+	Sessions    []Session     `json:"sessions"`
+	Talks       []Talk        `json:"talks"` // each with its last talkShown messages
 }
 
 type Problem struct {
@@ -296,6 +298,7 @@ func (h *Hub) control() http.Handler {
 		}
 		respond(w, done, e)
 	})
+	h.talkRoutes(keyed)
 	keyed("/api/", func(w http.ResponseWriter, _ *http.Request) { nothingHere(w) })
 	mux.HandleFunc("/", h.pageFile)
 
@@ -369,9 +372,9 @@ func respond(w http.ResponseWriter, v any, e *errs.Error) {
 	switch e.Code {
 	case "bad_code":
 		status = http.StatusForbidden
-	case "not_found", "unknown_peer":
+	case "not_found", "unknown_peer", "not_shared", "unknown_session":
 		status = http.StatusNotFound
-	case "duplicate_name", "already_running":
+	case "duplicate_name", "already_running", "talk_paused", "talk_refused":
 		status = http.StatusConflict
 	case "too_many_requests":
 		status = http.StatusTooManyRequests
@@ -424,6 +427,10 @@ func (h *Hub) pageFile(w http.ResponseWriter, r *http.Request) {
 func (h *Hub) state() State {
 	s := State{Door: h.address, Agents: []AgentState{}, Connections: []Connected{}, Requests: []Waiting{}, Pending: []PendingLink{},
 		Reach: []Reachable{}, Events: h.activity.Last(eventsShown), Problems: []Problem{}, Icon: desk.Installed()}
+	s.Sessions, s.Talks = h.talks.Snapshot()
+	for i, k := range s.Talks {
+		s.Talks[i].Messages = k.Messages[max(0, len(k.Messages)-talkShown):]
+	}
 	problem := func(e *errs.Error) { s.Problems = append(s.Problems, Problem{e.Code, e.Message, e.Fix}) }
 	if s.Events == nil {
 		s.Events = []Event{}

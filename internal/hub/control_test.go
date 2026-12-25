@@ -42,6 +42,10 @@ func newControlRig(t *testing.T) *controlRig {
 		t.Fatal(err)
 	}
 	d.hub.logins, d.hub.port, d.hub.key = logins, testPort, token()
+	if d.hub.talks, err = OpenTalks(d.dir, d.clock.now, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.hub.talks.Close)
 	login, e := logins.Trade(logins.Link(), "test")
 	if e != nil {
 		t.Fatal(e)
@@ -755,10 +759,6 @@ func TestRunLifeAndClient(t *testing.T) {
 func TestRunFirstTime(t *testing.T) {
 	g := newAgentRig(t)
 	dir, _ := hubDir(t)
-	t.Chdir(t.TempDir())
-	if e := Run(context.Background(), Options{Port: freePort(t), Out: io.Discard}); e == nil || e.Code != "not_found" || !strings.Contains(e.Fix, "actum hub") {
-		t.Fatal(e)
-	}
 	g.write("here.act", notes("here", "hi"))
 	t.Chdir(g.dir)
 	r := start(t, dir, Options{})
