@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/toxice/actum/internal/errs"
 )
 
 type talkTest struct {
@@ -127,6 +129,60 @@ func TestAnswerEachTime(t *testing.T) {
 	if r := tt.send(a, "b", "two"); r.State != "held" {
 		t.Fatal(r.State)
 	}
+	// each again turns it off and releases what is held
+	tt.answer(r.Talk, "each")
+	if got := texts(tt.Take(b)); got != "one;two;" {
+		t.Fatal(got)
+	}
+	if r := tt.send(a, "b", "three"); r.State != "waiting" {
+		t.Fatal(r.State)
+	}
+}
+
+func TestPauseStopsWhatWaits(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	talk := tt.open(a, "b", b)
+	tt.send(a, "b", "x")
+	tt.answer(talk, "pause")
+	for _, how := range []string{"pause", "allow"} {
+		tt.answer(talk, how)
+		if n, _ := tt.waitFor(b, 50*time.Millisecond); n != 0 || len(tt.Take(b)) != 0 {
+			t.Fatal(how, "let a paused message through")
+		}
+	}
+	if _, talks := tt.Snapshot(); talks[0].State != "paused" {
+		t.Fatal(talks[0].State)
+	}
+	tt.answer(talk, "go_on")
+	if got := texts(tt.Take(b)); got != "x;" {
+		t.Fatal(got)
+	}
+	tt.answer(talk, "pause")
+	if e := tt.Write(talk, "go"); e != nil {
+		t.Fatal(e)
+	}
+	if got := texts(tt.Take(b)); got != "x;go;" {
+		t.Fatal(got)
+	}
+}
+
+func TestSessionThatStopsAskingHolds(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	talk := tt.open(a, "b", b)
+	tt.send(a, "b", "x")
+	tt.Mark(b, "idle", true)
+	if got := tt.Take(b); len(got) != 0 {
+		t.Fatal(got)
+	}
+	tt.answer(talk, "allow")
+	tt.Mark(b, "idle", true)
+	if got := texts(tt.Take(b)); got != "x;" {
+		t.Fatal("held again:", got)
+	}
 }
 
 func TestRefused(t *testing.T) {
@@ -228,6 +284,9 @@ func TestPauseAfterTwenty(t *testing.T) {
 		}
 	}
 	fill(19)
+	if n := len(tt.Take(b)); n != 19 {
+		t.Fatal("the automatic pause stopped what was sent:", n)
+	}
 	if _, talks := tt.Snapshot(); talks[0].State != "paused" {
 		t.Fatal(talks[0].State)
 	}
@@ -332,6 +391,12 @@ func TestShareTakenName(t *testing.T) {
 	if e := tt.Share(second); e != nil {
 		t.Fatal(e)
 	}
+	// it may run without permission questions, so what waited is held again
+	if got := tt.Take(second.ID); len(got) != 0 {
+		t.Fatal(got)
+	}
+	_, held := tt.Snapshot()
+	tt.answer(held[0].ID, "allow")
 	if got := texts(tt.Take(second.ID)); got != "for later;" {
 		t.Fatal(got)
 	}
@@ -410,9 +475,9 @@ func TestTalkLimits(t *testing.T) {
 	if _, e := tt.Send(a, "a", "me"); code(e) != "validation_error" {
 		t.Fatal(e)
 	}
-	r := tt.send(a, "b", "\x1b[31mred\x1b[0m\x1b]0;title\x07 שלום\r\n\tnext\x00\u202e")
+	r := tt.send(a, "b", "\x1b[31mred\x1b[0m\x1b]0;title\x07 שלום\r\n\tnext\x00\u202e\u200b\ufeff\u00ad\U000E0000\U000E0001\U000E0041\U000E007F a\u200cb\u200dc")
 	tt.answer(r.Talk, "allow")
-	if got := tt.Take(b)[0].Text; got != "red שלום\n\tnext" {
+	if got := tt.Take(b)[0].Text; got != "red שלום\n\tnext a\u200cb\u200dc" {
 		t.Fatalf("%q", got)
 	}
 	if e := tt.Ack(b, []string{r.Message}); e != nil {
@@ -539,6 +604,52 @@ func TestPush(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(tt.dir, "talks.json"))
 	if !strings.Contains(string(data), push.Token) {
 		t.Fatal("not stored")
+	}
+}
+
+func TestAntigravityNeedsPush(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	e := tt.Share(Session{ID: "antigravity:ab", Agent: "Antigravity", Name: "web"})
+	if code(e) != "validation_error" || e.Fix != "run this command outside the sandbox, and check that actum hub runs" {
+		t.Fatal(e)
+	}
+}
+
+func TestTooLongForAntigravity(t *testing.T) {
+	t.Parallel()
+	got := make(chan string, 10)
+	tt := newTalks(t, func(_ context.Context, _ Push, text string) error { got <- text; return nil })
+	a := tt.claude("a")
+	b := Session{ID: "antigravity:ab", Agent: "Antigravity", Name: "web", Push: &Push{"127.0.0.1:1", "t", "ab"}}
+	if e := tt.Share(b); e != nil {
+		t.Fatal(e)
+	}
+	tt.Mark(b.ID, "working", false)
+	quotes := strings.Repeat(`"`, 13000) + strings.Repeat(`\`, 1000) // 28000 as a Windows command line counts
+	r := tt.send(a, "web", quotes)
+	tt.answer(r.Talk, "allow")
+	refused := func(e *errs.Error) {
+		t.Helper()
+		if code(e) != "validation_error" || e.Message != "the message is too long for Antigravity" || e.Fix != "send it in two parts" {
+			t.Fatal(e)
+		}
+	}
+	_, e := tt.Send(a, "web", quotes+"x")
+	refused(e)
+	refused(tt.Write(r.Talk, quotes+"x"))
+	tt.send(b.ID, "a", quotes+"x") // Claude Code gets it from a command's output
+	tt.send(a, "web", quotes)
+	tt.Mark(b.ID, "idle", false)
+	for range 2 {
+		select {
+		case s := <-got:
+			if n := len(s) + strings.Count(s, `"`) + strings.Count(s, `\`); n >= 30000 || !strings.Contains(s, "1 message ") {
+				t.Fatal(n)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("no push")
+		}
 	}
 }
 
