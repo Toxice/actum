@@ -21,7 +21,7 @@ func Build(rt *interp.Runtime) *mcp.Server {
 	if s := rt.Prog.Server; s != nil && s.Name != "" {
 		name = s.Name
 	}
-	srv := mcp.NewServer(&mcp.Implementation{Name: name, Version: "0.2.0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: name, Version: "0.3.0"}, nil)
 	for _, a := range rt.Prog.Tools() { // scripts and hooks are not tools
 		out, wrap := outputSchema(rt.Prog, a)
 		tool := &mcp.Tool{

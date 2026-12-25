@@ -94,10 +94,30 @@ Press `p`. A conversation also pauses by itself after 20 messages and takes at m
 
 ## Install
 
-Talking sessions are newer than the v0.2.0 download, so build ActumHub from source for now. You need [Go](https://go.dev/dl/) 1.27 or newer, and Claude Code, Antigravity or both.
+You need Claude Code, Antigravity or both. ActumHub is one program, with nothing else to install.
+
+**Windows** (PowerShell)
+
+```powershell
+mkdir -Force "$HOME\actum" | Out-Null
+curl.exe -Lo "$HOME\actum\actum.exe" https://github.com/Toxice/actum/releases/latest/download/actum.exe
+[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$HOME\actum", "User")
+```
+
+**Linux**
 
 ```sh
-go install github.com/toxice/actum/cmd/actum@main
+mkdir -p ~/.local/bin
+curl -Lo ~/.local/bin/actum https://github.com/Toxice/actum/releases/latest/download/actum-linux && chmod +x ~/.local/bin/actum
+```
+
+**macOS** (Apple silicon): as on Linux, with `actum-darwin-arm64` in place of `actum-linux`. Never tried on a real Mac.
+
+The programs are not signed, so your system may warn you the first time. With Go 1.27 or newer you can build it yourself: `go install github.com/toxice/actum/cmd/actum@latest`.
+
+Then open a new terminal, and connect your agents:
+
+```sh
 actum setup      # adds a small plugin to each agent; shows every change and asks first
 ```
 
