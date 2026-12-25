@@ -164,7 +164,7 @@ func TestSetup(t *testing.T) {
 		t.Error(err, string(got))
 	}
 	line := agy["actum"]["Stop"][0].Command
-	shell := exec.Command("sh", "-c", line)
+	shell := exec.Command("/bin/sh", "-c", line) // the PATH holds only actum and the fake agents
 	if runtime.GOOS == "windows" {
 		script := filepath.Join(t.TempDir(), "hook.cmd")
 		if err := os.WriteFile(script, []byte("@"+line+"\r\n"), 0o700); err != nil {

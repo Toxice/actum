@@ -225,10 +225,16 @@ func TestStateShowsTheLastMessages(t *testing.T) {
 	}
 }
 
-func TestWaitAsksAgainAndLetsGo(t *testing.T) { // not parallel: it changes waitSlice
+// setWaitSlice must come before servedRig: its cleanup then runs after the server has closed, and nothing reads
+// waitSlice while it changes. The test must not be parallel.
+func setWaitSlice(t *testing.T, d time.Duration) {
 	old := waitSlice
-	t.Cleanup(func() { waitSlice = old }) // registered first, so it runs after the server has closed
-	waitSlice = 10 * time.Millisecond
+	t.Cleanup(func() { waitSlice = old })
+	waitSlice = d
+}
+
+func TestWaitAsksAgain(t *testing.T) {
+	setWaitSlice(t, 10*time.Millisecond)
 	rig, c, _ := servedRig(t)
 	talks := rig.hub.talks
 	for _, name := range []string{"one", "two"} {
@@ -262,8 +268,16 @@ func TestWaitAsksAgainAndLetsGo(t *testing.T) { // not parallel: it changes wait
 	if n, again, e := c.WaitMessage(short, "claude:one"); n != 0 || again || e != nil {
 		t.Fatal(n, again, e)
 	}
+}
 
-	waitSlice = time.Minute // only the caller's leaving can end it now
+func TestWaitLetsGo(t *testing.T) {
+	setWaitSlice(t, time.Minute) // only the caller's leaving can end the wait
+	rig, c, _ := servedRig(t)
+	talks := rig.hub.talks
+	if e := talks.Share(Session{ID: "claude:one", Name: "one"}); e != nil {
+		t.Fatal(e)
+	}
+	talks.Mark("claude:one", "idle", false)
 	gone, leave := context.WithCancel(context.Background())
 	ended := make(chan struct{})
 	go func() { defer close(ended); _, _, _ = c.WaitMessage(gone, "claude:one") }()
