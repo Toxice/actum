@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -237,11 +238,20 @@ func cmdConnect(args []string, stdout, stderr io.Writer) int {
 		return fail(errs.New("internal_error", "no hub folder: "+err.Error(), "set ACTUM_HUB_DIR"))
 	}
 	c, e := hub.Dial(dir)
+	var before hub.State
+	if e == nil {
+		before, e = c.State()
+	}
 	if e == nil {
 		e = c.Connect(pos[0], *as, true)
 	}
 	if e != nil {
 		return fail(e)
+	}
+	// for someone we reach already, the link was one for their changed address: nothing waits for a yes
+	if slices.ContainsFunc(before.Reach, func(r hub.Reachable) bool { return r.Name == *as }) {
+		fmt.Fprintln(stdout, "Saved the new address of "+look.Clean(*as)+".")
+		return 0
 	}
 	if l, print, ok := look.Of(stdout); ok {
 		print("\n  " + l.Good.Render("✓ ") + "Asked " + look.Clean(*as) + "'s hub.\n    " + l.Dim.Render("They have to say yes. See it with: actum hub --terminal") + "\n")

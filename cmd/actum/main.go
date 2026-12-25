@@ -32,6 +32,7 @@ const usage = `usage: actum <command> [args]
   hub [file.act | folder ...] [--port N] [--no-browser] [--terminal]
   hub --install [--desktop] [--at-login] [files] | --uninstall    the icon that starts it
   connect <link> --as <name>    (needs a running hub)
+  open [--url https://...]      let a friend reach this hub until Ctrl+C (needs a running hub)
   setup [--remove] [--yes]      plugins for Claude Code and Antigravity
   share <name>                  (in a Claude Code or Antigravity session, as the four below)
   unshare
@@ -71,6 +72,8 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 		return cmdHub(rest, stdout, stderr)
 	case "connect":
 		return cmdConnect(rest, stdout, stderr)
+	case "open":
+		return cmdOpen(rest, stdout, stderr)
 	case "session-hook": // run by the plugins, so it is not in the usage
 		return cmdSessionHook(rest, os.Stdin, stdout, stderr)
 	case "setup":

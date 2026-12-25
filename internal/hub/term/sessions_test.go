@@ -28,6 +28,7 @@ func mockup() hub.State {
 	}
 	return hub.State{
 		Door:        "https://abc-def.trycloudflare.com",
+		Checked:     true,
 		Agents:      []hub.AgentState{{Name: "calendar", Status: "running"}, {Name: "cook", Status: "running"}},
 		Connections: []hub.Connected{{Name: "dana", PerHour: 60}, {Name: "eli", PerHour: 60}},
 		Requests:    []hub.Waiting{{ID: "r1", Name: "noa", SaidName: "Noa", Asked: clock(14, 0)}},
@@ -518,5 +519,17 @@ func TestTypingWhenGone(t *testing.T) {
 	send(t, m, "esc")
 	if strings.Contains(shows(m), "hiyqnq") {
 		t.Error("esc does not close the line")
+	}
+}
+
+func TestNewAddressShows(t *testing.T) {
+	for _, size := range [][2]int{{80, 24}, {100, 30}} {
+		s := mockup()
+		s.Checked = false
+		m, _ := screen(t, s, size[0], size[1])
+		fits(t, m)
+		if !strings.Contains(shows(m), "A new address can take a minute to work.") {
+			t.Error(size, shows(m))
+		}
 	}
 }

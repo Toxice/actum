@@ -43,7 +43,7 @@ type Hub struct {
 	now      func() time.Time
 
 	dir     string      // the hub folder
-	address string      // our door as others see it; "" while it is closed
+	address string      // our door on this computer; others see doorAddress
 	myName  string      // the name we give when we ask to connect; "" is the computer account's
 	watched func() bool // is a page open
 	exe     string      // what the icon starts; "" is this program
@@ -61,6 +61,9 @@ type Hub struct {
 	seen   time.Time // when a signed-in page last asked for the state
 
 	stopping atomic.Bool // the control page takes no more changes
+
+	outside sync.Mutex
+	out     *opening // nil while we are closed to other computers
 }
 
 const (
@@ -361,11 +364,8 @@ func takeLock(ctx context.Context, lock *os.File, dir string, o Options) (done b
 			var link string
 			if link, e = c.Login(); e == nil {
 				if l, print, ok := look.Of(o.Out); ok {
-					var agents []AgentState
-					if s, e := c.State(); e == nil {
-						agents = s.Agents
-					}
-					startScreen(o, l, print, link, agents, true)
+					s, _ := c.State() // zero when that hub did not say
+					startScreen(o, l, print, link, s, true)
 					return true, nil
 				}
 				address, note := o.shown(link)
@@ -422,11 +422,12 @@ func openPage(o Options, link string) {
 func (h *Hub) report(o Options) {
 	link := h.loginLink()
 	if l, print, ok := look.Of(o.Out); ok {
-		agents := []AgentState{}
+		s := State{Agents: []AgentState{}}
+		s.Door, s.Checked = h.doorState()
 		for _, a := range h.agents.List() {
-			agents = append(agents, AgentState{Name: a.Name, File: a.File, Status: a.Status, Problems: a.Problems})
+			s.Agents = append(s.Agents, AgentState{Name: a.Name, File: a.File, Status: a.Status, Problems: a.Problems})
 		}
-		startScreen(o, l, print, link, agents, false)
+		startScreen(o, l, print, link, s, false)
 		return
 	}
 	var names []string
@@ -488,6 +489,7 @@ func (h *Hub) stop(page, door *http.Server, doorLn net.Listener, followed <-chan
 	go func() {
 		defer close(gone)
 		doorLn.Close()  // no new caller from here on
+		h.Shut()        // cloudflared too
 		h.talks.Close() // ends the held waits and the pushes, so that nothing waits for them
 		answered := make(chan struct{})
 		go func() { defer close(answered); _ = door.Shutdown(limit) }()

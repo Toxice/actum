@@ -118,3 +118,16 @@ func TestReportStyled(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestStartScreenOpen(t *testing.T) {
+	t.Parallel()
+	for checked, slow := range map[bool]bool{false: true, true: false} {
+		var got string
+		s := State{Door: "https://made-up-name.trycloudflare.com", Checked: checked, Agents: []AgentState{}}
+		startScreen(Options{}, look.New(false, true), func(x string) { got = x }, "http://127.0.0.1:1/#login=x", s, true)
+		if got = ansi.Strip(got); !strings.Contains(got, "Outside   Open, at the address below.\n") || !strings.Contains(got, "\n  "+s.Door+"\n") ||
+			strings.Contains(got, "A new address can take a minute to work.") != slow {
+			t.Error(checked, got)
+		}
+	}
+}

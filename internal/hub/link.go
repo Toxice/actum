@@ -208,6 +208,11 @@ func unreachable() *errs.Error {
 func toHub(ctx context.Context, method, target, bearer string, body []byte, want int, most int64, out any) (status int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, linkWait)
 	defer cancel()
+	return askJSON(ctx, a2a.NoRedirect, method, target, bearer, body, want, most, out)
+}
+
+// askJSON is toHub with a client and a time limit of the caller's.
+func askJSON(ctx context.Context, client *http.Client, method, target, bearer string, body []byte, want int, most int64, out any) (status int, err error) {
 	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
 	if err != nil {
 		return 0, err
@@ -218,7 +223,7 @@ func toHub(ctx context.Context, method, target, bearer string, body []byte, want
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
-	resp, err := a2a.NoRedirect.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, err
 	}
@@ -230,9 +235,15 @@ func toHub(ctx context.Context, method, target, bearer string, body []byte, want
 }
 
 // Connect asks the hub behind link to let us in, and remembers it as name until they answer. With invite, they can
-// ask to reach us back.
+// ask to reach us back. For a name that we reach already, link is one for their changed address.
 func (h *Hub) Connect(link, name string, invite bool) *errs.Error {
 	if e := CheckName(name); e != nil {
+		return e
+	}
+	switch old, e := peers.Find(h.dir, name); {
+	case e == nil:
+		return h.newAddress(link, old)
+	case e.Code != "unknown_peer":
 		return e
 	}
 	// the one we would reach under this name need not be the one who reaches us: confirm calls connect
@@ -262,8 +273,8 @@ func (h *Hub) connect(link, name string, invite bool) *errs.Error {
 	if form.Name == "" {
 		form.Name = accountName()
 	}
-	if usable(h.address, origin) {
-		form.Address = h.address
+	if ours := h.doorAddress(); usable(ours, origin) {
+		form.Address = ours
 		if invite {
 			back, e := h.book.InviteBack(name)
 			if e != nil && e.Code != "duplicate_name" { // the name is in the book: they reach us, or ask to
@@ -321,7 +332,7 @@ func (h *Hub) confirm(id string, allowed, sessions []string, perHour int, back b
 		if r.BackInvite == "" || r.Address == "" {
 			return errs.New("validation_error", "they sent no way to reach them", "confirm without \"Also ask to reach\", or ask them for a link")
 		}
-		if onThisComputer(r.Address) && !onThisComputer(h.address) {
+		if onThisComputer(r.Address) && !onThisComputer(h.doorAddress()) {
 			return errs.New("validation_error", "the address they sent is one of this computer", "confirm without \"Also ask to reach\", or ask them for a link")
 		}
 	}

@@ -63,7 +63,8 @@ type invite struct {
 	Name     string    `json:"name"`
 	CodeHash string    `json:"code_hash"`
 	Made     time.Time `json:"made"`
-	Back     bool      `json:"back,omitempty"` // sent along by Connect, not a link the user made
+	Back     bool      `json:"back,omitempty"`  // sent along by Connect, not a link the user made
+	Moved    bool      `json:"moved,omitempty"` // for a connection, to a changed address: see InviteMoved
 }
 
 // state is what hub.json holds.
@@ -226,7 +227,7 @@ func (b *Book) invite(name string, back bool) (code string, err *errs.Error) {
 			return e
 		}
 		s.Invites = slices.DeleteFunc(s.Invites, func(i invite) bool { return i.Name == name && i.Back == back })
-		s.Invites = append(s.Invites, invite{name, hash(code), now, back})
+		s.Invites = append(s.Invites, invite{Name: name, CodeHash: hash(code), Made: now, Back: back})
 		return nil
 	}); e != nil {
 		return "", e
@@ -281,7 +282,7 @@ func (b *Book) Ask(code, saidName, address, keyHash, backInvite string) (id, wai
 	if e := b.change(func(s *state, now time.Time) *errs.Error {
 		found, h := -1, hash(code)
 		for i, inv := range s.Invites {
-			if same(inv.CodeHash, h) {
+			if !inv.Moved && same(inv.CodeHash, h) {
 				found = i
 			}
 		}
@@ -434,6 +435,7 @@ func (b *Book) Remove(name string) *errs.Error {
 			return unknown(name)
 		}
 		s.Connections = slices.Delete(s.Connections, i, i+1)
+		s.dropInvites(name) // a new link for a changed address
 		return nil
 	})
 	if e == nil {

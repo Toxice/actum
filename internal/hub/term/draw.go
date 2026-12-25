@@ -65,6 +65,11 @@ func (m *model) header() []string {
 	}
 	// the door on this computer is for agents, not for the user: only a public one is shown
 	public := strings.HasPrefix(door, "https://")
+	// until the hub has reached itself there
+	slow := ""
+	if public && !m.state.Checked {
+		slow = l.Dim.Render("A new address can take a minute to work.")
+	}
 	rule := "  " + l.Rule(max(0, m.w-4), "", "")
 	tight := m.h < 16
 
@@ -85,7 +90,7 @@ func (m *model) header() []string {
 			}
 			connected = l.Dim.Render("Connected to ") + list
 		}
-		text := []string{l.Bold.Render("ActumHub") + l.Dim.Render(" "+m.version), outside, connected, ""}
+		text := []string{l.Bold.Render("ActumHub") + l.Dim.Render(" "+m.version), outside, connected, slow}
 		out = append(out, "")
 		for i, logo := range l.Logo() {
 			out = append(out, "   "+logo+"    "+text[i])
@@ -95,6 +100,8 @@ func (m *model) header() []string {
 	}
 	mark := "  " + l.Mark()
 	switch {
+	case slow != "":
+		mark += "  " + l.Good.Render("Open") + "  " + slow
 	case public && len(names) > 0:
 		mark += "  " + l.Good.Render("Open") + l.Dim.Render("  "+strings.Join(names, ", "))
 	case len(names) > 0:

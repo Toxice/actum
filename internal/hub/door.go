@@ -55,6 +55,8 @@ func (h *Hub) door() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /connect", d.connect)
 	mux.HandleFunc("GET /connect/status", d.status)
+	mux.HandleFunc("POST /connect/moved", d.moved)
+	mux.HandleFunc("GET /hello", d.hello)
 	mux.HandleFunc("GET /offers", d.withKey(d.offers))
 	mux.HandleFunc("POST /sessions", d.sessions)
 	mux.HandleFunc("GET "+actionRoute+"/.well-known/agent-card.json", address(d.card))

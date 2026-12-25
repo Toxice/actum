@@ -153,6 +153,16 @@ func (c *Client) Invite(name string, other bool, actions []string) (Invitation, 
 	return got, e
 }
 
+// Open makes the hub reachable from outside, at url or with url "" through cloudflared.
+func (c *Client) Open(url string) (address string, e *errs.Error) {
+	var got struct{ Address string }
+	e = c.call("POST", "/api/open", openForm{url}, &got)
+	return got.Address, e
+}
+
+// Shut closes the hub to other computers again.
+func (c *Client) Shut() *errs.Error { return c.call("DELETE", "/api/open", nil, nil) }
+
 // Connect asks the hub behind link to let us in, as name here; with back they may ask to reach us.
 func (c *Client) Connect(link, name string, back bool) *errs.Error {
 	return c.call("POST", "/api/connect", connectForm{link, name, back}, nil)

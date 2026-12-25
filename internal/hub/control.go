@@ -44,6 +44,7 @@ var pageTypes = map[string]string{
 // State is what GET /api/state answers: what the page shows, and nothing secret.
 type State struct {
 	Door        string         `json:"door"`
+	Checked     bool           `json:"door_checked"` // closed, or our check reached us at the public address
 	Agents      []AgentState   `json:"agents"`
 	Connections []Connected    `json:"connections"`
 	Requests    []Waiting      `json:"requests"`
@@ -148,6 +149,10 @@ type inviteForm struct {
 	Actions []string `json:"actions"`
 }
 
+type openForm struct {
+	URL string `json:"url"` // "" starts cloudflared
+}
+
 type connectForm struct {
 	Link string `json:"link"`
 	Name string `json:"name"`
@@ -248,6 +253,17 @@ func (h *Hub) control() http.Handler {
 			got, e := h.invite(f)
 			respond(w, got, e)
 		}
+	})
+	keyed("POST /api/open", func(w http.ResponseWriter, r *http.Request) {
+		var f openForm
+		if body(w, r, &f) {
+			address, e := h.Open(f.URL)
+			respond(w, map[string]string{"address": address}, e)
+		}
+	})
+	keyed("DELETE /api/open", func(w http.ResponseWriter, _ *http.Request) {
+		h.Shut()
+		respond(w, done, nil)
 	})
 	keyed("POST /api/connect", func(w http.ResponseWriter, r *http.Request) {
 		var f connectForm
@@ -390,9 +406,11 @@ func respond(w http.ResponseWriter, v any, e *errs.Error) {
 		status = http.StatusConflict
 	case "too_many_requests":
 		status = http.StatusTooManyRequests
+	case "hub_stopping":
+		status = http.StatusServiceUnavailable
 	case "internal_error":
 		status = http.StatusInternalServerError
-	case "a2a_error":
+	case "a2a_error", "tunnel_failed":
 		status = http.StatusBadGateway
 	}
 	refuse(w, status, e.Code, e.Message, e.Fix)
@@ -437,8 +455,9 @@ func (h *Hub) pageFile(w http.ResponseWriter, r *http.Request) {
 
 // state is what can be read: a damaged file is a problem in it, and the rest still shows.
 func (h *Hub) state() State {
-	s := State{Door: h.address, Agents: []AgentState{}, Connections: []Connected{}, Requests: []Waiting{}, Pending: []PendingLink{},
+	s := State{Agents: []AgentState{}, Connections: []Connected{}, Requests: []Waiting{}, Pending: []PendingLink{},
 		Reach: []Reachable{}, Events: h.activity.Last(eventsShown), Problems: []Problem{}, Icon: desk.Installed()}
+	s.Door, s.Checked = h.doorState()
 	s.Sessions, s.Talks = h.talks.Snapshot()
 	s.Remote = h.talks.People()
 	for i, k := range s.Talks {
@@ -530,6 +549,17 @@ func (h *Hub) invite(f inviteForm) (Invitation, *errs.Error) {
 	if e := h.offered(f.Actions, nil); e != nil {
 		return Invitation{}, e
 	}
+	// someone who is connected gets a link for our changed address, whether or not we reach them too
+	if conns, _, _ := h.book.Snapshot(); !f.Other && slices.ContainsFunc(conns, func(c Connection) bool { return c.Name == f.Name && !c.Other }) {
+		if len(f.Actions) > 0 {
+			return Invitation{}, errs.New("validation_error", "a link carries no actions", "change what they may use in their connection")
+		}
+		code, e := h.book.InviteMoved(f.Name)
+		if e != nil {
+			return Invitation{}, e
+		}
+		return Invitation{Link: h.doorAddress() + "/connect#" + code}, nil
+	}
 	// a new person under a name that we reach would share what the old one can do
 	_, unreached := peers.Find(h.dir, f.Name)
 	if unreached == nil {
@@ -546,7 +576,7 @@ func (h *Hub) invite(f inviteForm) (Invitation, *errs.Error) {
 		if e != nil {
 			return Invitation{}, e
 		}
-		return Invitation{Link: h.address + "/connect#" + code}, nil
+		return Invitation{Link: h.doorAddress() + "/connect#" + code}, nil
 	}
 	key, e := h.book.AddOther(f.Name)
 	if e != nil {
@@ -563,7 +593,7 @@ func (h *Hub) invite(f inviteForm) (Invitation, *errs.Error) {
 	got := Invitation{Key: key}
 	for _, t := range f.Actions {
 		agent, action, _ := strings.Cut(t, "/")
-		got.Addresses = append(got.Addresses, Address{agent, action, h.address + "/agents/" + agent + "/" + action})
+		got.Addresses = append(got.Addresses, Address{agent, action, h.doorAddress() + "/agents/" + agent + "/" + action})
 	}
 	return got, nil
 }

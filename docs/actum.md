@@ -184,6 +184,7 @@ actum guide [--full | --agents]          the agent guide (--full: the language r
 actum hub [f.act ...] [--port N]         run your agents and their control page (see Hub)
 actum hub --terminal                     the same hub, shown in this terminal
 actum connect <link> --as <name>         ask a friend's hub to let you in (needs a running hub)
+actum open [--url https://...]           let a friend reach your running hub, until Ctrl+C (needs cloudflared, or your own address)
 actum setup [--remove] [--yes]           the plugins that let agent sessions talk
 actum share <name> | unshare | people    in a session: share it, stop, see who else is shared
 actum send <name> [text] | read          in a session: write to another one, read what came

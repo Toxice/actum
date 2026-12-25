@@ -12,8 +12,9 @@ import (
 const screenWidth = 80 // shortcut: the window is taken to be 80 wide; ask its size if a wider one should show more
 
 // startScreen prints the start of a hub and opens the page. running says that another process runs the hub;
-// agents is nil when that hub did not say.
-func startScreen(o Options, l look.Look, print func(string), link string, agents []AgentState, running bool) {
+// s is what that hub says, with no agents when it did not say.
+func startScreen(o Options, l look.Look, print func(string), link string, s State, running bool) {
+	agents := s.Agents
 	opened := o.Open && openBrowser(link) == nil
 	address, _, _ := strings.Cut(link, "#")
 	page, own := l.Accent.Underline(true).Render(strings.TrimSuffix(address, "/")), ""
@@ -50,6 +51,10 @@ func startScreen(o Options, l look.Look, print func(string), link string, agents
 		list = "none started"
 	}
 
+	outside, public := "Closed.", ""
+	if strings.HasPrefix(s.Door, "https://") { // the door on this computer is not "outside"
+		outside, public = "Open, at the address below.", look.Clean(s.Door)
+	}
 	out := "\n"
 	if running {
 		out += "  The hub runs already.\n\n"
@@ -58,10 +63,16 @@ func startScreen(o Options, l look.Look, print func(string), link string, agents
 	for i, text := range []string{
 		l.Bold.Render("ActumHub") + " " + l.Dim.Render(o.Version),
 		l.Dim.Render("Page      ") + page,
-		l.Dim.Render("Outside   ") + "Closed.",
+		l.Dim.Render("Outside   ") + outside,
 		l.Dim.Render("Agents    ") + look.Cut(list, screenWidth-30),
 	} {
 		out += "  " + logo[i] + "    " + text + "\n"
+	}
+	if public != "" {
+		out += "\n  " + public + "\n" // on its own line, as it is long
+		if !s.Checked {
+			out += "  " + l.Dim.Render("A new address can take a minute to work.") + "\n"
+		}
 	}
 	if own != "" {
 		out += "\n  " + l.Accent.Underline(true).Render(own) + "\n"
