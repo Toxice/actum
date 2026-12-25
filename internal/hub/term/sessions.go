@@ -762,8 +762,11 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 	if k.EachTime {
 		each = "Stop asking each time"
 	}
-	yes, no := l.Waits.Reverse(true).Bold(true), l.Selected.Bold(true)
-	buttons := yes.Render(" y ") + " Allow   " + no.Render(" n ") + " Refuse   " + no.Render(" a ") + " " + each
+	yes, no := m.filled(l.Waits).Bold(true).Render(" y "), l.Selected.Bold(true)
+	if !m.color {
+		yes = l.Bold.Render("[y]")
+	}
+	buttons := yes + " Allow   " + no.Render(" n ") + " Refuse   " + no.Render(" a ") + " " + each
 
 	body := head
 	if full {
