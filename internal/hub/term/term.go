@@ -17,6 +17,7 @@ import (
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/hub"
+	"github.com/toxice/actum/internal/hub/look"
 	"github.com/toxice/actum/internal/peers"
 )
 
@@ -258,7 +259,7 @@ func (m *model) press(k string) tea.Cmd {
 		return func() tea.Msg {
 			link, e := c.Login()
 			if e == nil && open(link) != nil {
-				return doneMsg{note: "No browser could be opened; open " + Clean(link)}
+				return doneMsg{note: "No browser could be opened; open " + look.Clean(link)}
 			}
 			return doneMsg{"Opened the page in your browser.", e}
 		}
@@ -361,13 +362,13 @@ func show(name string) string {
 	if errs.Snake.MatchString(name) {
 		name = strings.ToUpper(name[:1]) + strings.TrimRight(strings.ReplaceAll(name[1:], "_", " "), " ")
 	}
-	return Clean(name)
+	return look.Clean(name)
 }
 
 func says(e *errs.Error) string {
-	s := Clean(e.Message)
+	s := look.Clean(e.Message)
 	if e.Fix != "" {
-		s += " (" + Clean(e.Fix) + ")"
+		s += " (" + look.Clean(e.Fix) + ")"
 	}
 	return s
 }
@@ -388,15 +389,15 @@ func (m *model) rowsOf(tab int) (out []row) {
 	switch tab {
 	case agentsTab:
 		for _, a := range s.Agents {
-			status := Clean(a.Status)
+			status := look.Clean(a.Status)
 			if status == "broken" {
 				status = "has an error"
 			}
-			d := []string{show(a.Name) + ", " + status, "File: " + Clean(a.File)}
+			d := []string{show(a.Name) + ", " + status, "File: " + look.Clean(a.File)}
 			for _, p := range a.Problems {
 				where := ""
 				if p.Where != "" {
-					where = Clean(p.Where) + ": "
+					where = look.Clean(p.Where) + ": "
 				}
 				d = append(d, "", "Problem: "+where+says(p))
 			}
@@ -411,7 +412,7 @@ func (m *model) rowsOf(tab int) (out []row) {
 				if len(may) > 0 {
 					who = "used by " + strings.Join(may, ", ")
 				}
-				d = append(d, "", show(x.Name)+" - "+who, "  "+Clean(x.Description))
+				d = append(d, "", show(x.Name)+" - "+who, "  "+look.Clean(x.Description))
 			}
 			out = append(out, row{a.File, show(a.Name), show(a.Name) + "  " + status, d})
 		}
@@ -420,9 +421,9 @@ func (m *model) rowsOf(tab int) (out []row) {
 	case waitingTab:
 		for _, r := range s.Requests {
 			name := show(r.Name)
-			d := []string{name + " wants to connect", `From "` + Clean(r.SaidName) + `", with your invite`, "Asked " + ago(r.Asked)}
+			d := []string{name + " wants to connect", `From "` + look.Clean(r.SaidName) + `", with your invite`, "Asked " + ago(r.Asked)}
 			if r.Address != "" {
-				d = append(d, "Address: "+Clean(r.Address))
+				d = append(d, "Address: "+look.Clean(r.Address))
 			}
 			if r.BackInvite {
 				d = append(d, "They also sent a way to reach them.")
@@ -434,13 +435,13 @@ func (m *model) rowsOf(tab int) (out []row) {
 		for _, e := range s.Events {
 			end := map[string]string{"COMPLETED": "Answered", "FAILED": "Failed", "CANCELED": "Stopped"}[e.State]
 			if end == "" {
-				end = Clean(e.State)
+				end = look.Clean(e.State)
 			}
 			used := show(e.Conn) + " used " + show(e.Action)
 			d := []string{used, "Agent: " + show(e.Agent), e.At.Local().Format("2 Jan 15:04:05"),
 				end + " after " + strconv.FormatFloat(e.Took.Seconds(), 'f', 1, 64) + " s"}
 			if e.Text != "" {
-				d = append(d, "", `"`+Clean(e.Text)+`"`)
+				d = append(d, "", `"`+look.Clean(e.Text)+`"`)
 			}
 			key := e.At.Format(time.RFC3339Nano) + e.Conn + e.Agent + e.Action
 			mark := ""
@@ -501,14 +502,14 @@ func (m *model) people() (out []row) {
 				d = append(d, "Not an Actum hub")
 			}
 			if c.Address != "" {
-				d = append(d, "Address: "+Clean(c.Address))
+				d = append(d, "Address: "+look.Clean(c.Address))
 			}
 		} else if p.reach != nil {
 			status = "you reach them"
 			d = append(d, "Cannot reach you")
 		}
 		if p.reach != nil {
-			d = append(d, "", "You can reach them at "+Clean(p.reach.Address))
+			d = append(d, "", "You can reach them at "+look.Clean(p.reach.Address))
 		}
 		if a := p.pending; a != nil {
 			words := map[string]string{"waiting": "You asked to reach them " + ago(a.Asked) + ". Waiting for their yes.",
@@ -596,7 +597,7 @@ func (m *model) draw() string {
 		if m.note != "" {
 			message = []string{m.note}
 		} else if p := m.state.Problems; len(p) > 0 {
-			message = []string{"Problem: " + Clean(p[0].Message) + " (" + Clean(p[0].Fix) + ")"}
+			message = []string{"Problem: " + look.Clean(p[0].Message) + " (" + look.Clean(p[0].Fix) + ")"}
 		}
 		tabKeys := [tabs]string{"s stop or start   r reload   ", "p pause or resume   ", "y confirm   n refuse   ", ""}[m.tab]
 		if m.w < narrow {
