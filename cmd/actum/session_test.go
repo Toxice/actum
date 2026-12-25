@@ -325,3 +325,40 @@ func TestNoCommandAllows(t *testing.T) {
 		})
 	}
 }
+
+// Claude Code cuts a long output, and what it cuts must not count as read.
+func TestReadHandsOutWhatAToolCanShow(t *testing.T) {
+	c := testHub(t)
+	for _, s := range []hub.Session{{ID: "claude:c-1", Name: "one", Agent: "Claude Code"}, {ID: "claude:c-2", Name: "two", Agent: "Claude Code"}} {
+		if e := c.Share(s); e != nil {
+			t.Fatal(e)
+		}
+		if e := c.Mark(s.ID, "idle", false); e != nil {
+			t.Fatal(e)
+		}
+	}
+	got, e := c.SendMessage("claude:c-2", "one", "n0 "+strings.Repeat("a", 16000))
+	if e == nil {
+		e = c.Answer(got.Talk, "allow")
+	}
+	for _, n := range []string{"n1", "n2", "n3"} {
+		if e == nil {
+			_, e = c.SendMessage("claude:c-2", "one", n+" "+strings.Repeat("a", 10000))
+		}
+	}
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, want := range []struct {
+		first, last string
+		left        int
+	}{{"n0 ", "\n3 more messages wait. Run actum read again.\n", 3}, {"n1 ", "\n1 more message waits. Run actum read again.\n", 1}, {"n3 ", `"your answer"` + "\n", 0}} {
+		out, errOut, code := session(t, t.TempDir(), sessionEnv("c-1", ""), "", "read")
+		if code != 0 || !strings.Contains(out, want.first) || !strings.HasSuffix(out, want.last) || len(out) > 24100 {
+			t.Fatal(want, code, len(out), errOut, out[max(0, len(out)-200):])
+		}
+		if list, _ := c.Take("claude:c-1"); len(list) != want.left {
+			t.Fatal("left:", len(list), "want", want.left)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package main
 // The commands that a session of Claude Code or Antigravity runs. None of them answers for the user.
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -24,6 +25,7 @@ import (
 const (
 	reachWait  = 4 * time.Second // to reach the hub; a sandbox may drop what we send and never say so
 	sandboxFix = "run this command outside the sandbox, and check that actum hub runs"
+	maxRead    = 24000 // bytes of the frame that one actum read writes
 )
 
 // reach gives the running hub and what it holds, or fails within reachWait.
@@ -193,6 +195,20 @@ func cmdSend(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// cmdSessionHook is what the plugins run. It never exits 2 by mistake: Claude Code reads that as "block".
+func cmdSessionHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) != 2 {
+		return 0
+	}
+	return bridge.Hook(context.Background(), args[0], args[1], stdin, stdout, stderr, func() (*hub.Client, *errs.Error) {
+		dir, err := peers.Dir()
+		if err != nil {
+			return nil, asErr(err)
+		}
+		return hub.Dial(dir)
+	})
+}
+
 // noSecret refuses a text that holds a value from the .env of the current folder or of the shared one.
 func noSecret(text, shared string) *errs.Error {
 	cwd, err := os.Getwd()
@@ -245,8 +261,20 @@ func cmdRead(args []string, stdout, stderr io.Writer) int {
 	for _, s := range state.Sessions {
 		agents[s.Name] = s.Agent
 	}
+	// Claude Code cuts a command's output at about 30,000 characters, and what is cut must not count as read
+	n := 1
+	for n < len(list) && len(hub.Frame(me.Name, list[:n+1], agents, "")) < maxRead {
+		n++
+	}
+	more := ""
+	if rest := len(list) - n; rest == 1 {
+		more = "\n1 more message waits. Run actum read again."
+	} else if rest > 1 {
+		more = fmt.Sprintf("\n%d more messages wait. Run actum read again.", rest)
+	}
+	list = list[:n]
 	// acked only once written: a message that was not printed stays
-	if _, err := fmt.Fprintln(stdout, hub.Frame(me.Name, list, agents, "")); err != nil {
+	if _, err := fmt.Fprintln(stdout, hub.Frame(me.Name, list, agents, "")+more); err != nil {
 		return sessionFailed(errs.New("internal_error", "the messages cannot be written out: "+err.Error(), "run actum read again"), stderr)
 	}
 	var ids []string

@@ -1,0 +1,5 @@
+{
+  "name": "actum",
+  "version": "0.2.0",
+  "description": "Messages between your agent sessions, through ActumHub"
+}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/toxice/actum/internal/check"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/interp"
@@ -31,6 +32,7 @@ const usage = `usage: actum <command> [args]
   hub [file.act | folder ...] [--port N] [--no-browser] [--terminal]
   hub --install [--desktop] [--at-login] [files] | --uninstall    the icon that starts it
   connect <link> --as <name>    (needs a running hub)
+  setup [--remove] [--yes]      plugins for Claude Code and Antigravity
   share <name>                  (in a Claude Code or Antigravity session, as the four below)
   unshare
   people
@@ -69,6 +71,14 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 		return cmdHub(rest, stdout, stderr)
 	case "connect":
 		return cmdConnect(rest, stdout, stderr)
+	case "session-hook": // run by the plugins, so it is not in the usage
+		return cmdSessionHook(rest, os.Stdin, stdout, stderr)
+	case "setup":
+		self, err := os.Executable()
+		if err != nil {
+			return sessionFailed(asErr(err), stderr)
+		}
+		return cmdSetup(rest, self, os.Stdin, term.IsTerminal(os.Stdin.Fd()), stdout, stderr)
 	case "share":
 		return cmdShare(rest, stdout, stderr)
 	case "unshare":

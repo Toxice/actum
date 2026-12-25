@@ -1,0 +1,424 @@
+package bridge
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/toxice/actum/internal/disk"
+	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/hub"
+)
+
+// The test program is also the fake agy: it writes down the text it was given.
+func init() {
+	if out := os.Getenv("ACTUM_FAKE_AGY"); out != "" && len(os.Args) > 1 && os.Args[1] == "agentapi" {
+		if os.WriteFile(out, []byte(os.Args[len(os.Args)-1]), 0o600) != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+}
+
+func fakeAgy(t *testing.T) (got string) {
+	t.Helper()
+	dir := t.TempDir()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "agy"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	data, err := os.ReadFile(self)
+	if err == nil {
+		err = os.WriteFile(filepath.Join(dir, name), data, 0o700)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = filepath.Join(dir, "got")
+	t.Setenv("PATH", dir)
+	t.Setenv("ACTUM_FAKE_AGY", got)
+	return got
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	for range 200 {
+		p := 20000 + 2*rand.IntN(4000)
+		a, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(p))
+		if err != nil {
+			continue
+		}
+		b, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(p+1))
+		a.Close()
+		if err == nil {
+			b.Close()
+			return p
+		}
+	}
+	t.Fatal("no free ports")
+	return 0
+}
+
+func dialer(dir string) func() (*hub.Client, *errs.Error) {
+	return func() (*hub.Client, *errs.Error) { return hub.Dial(dir) }
+}
+
+// startHub runs a hub in this process on the folder of ACTUM_HUB_DIR.
+func startHub(t *testing.T) (c *hub.Client, stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan *errs.Error, 1)
+	port := freePort(t)
+	go func() { done <- hub.Run(ctx, hub.Options{Port: port}) }()
+	stopped := false
+	stop = func() {
+		if !stopped {
+			stopped = true
+			cancel()
+			<-done
+		}
+	}
+	t.Cleanup(stop)
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if c, e := hub.Dial(os.Getenv("ACTUM_HUB_DIR")); e == nil {
+			if _, e = c.State(); e == nil {
+				return c, stop
+			}
+		}
+	}
+	t.Fatal("the hub did not start")
+	return nil, nil
+}
+
+func newDir(t *testing.T) string {
+	dir := t.TempDir()
+	t.Setenv("ACTUM_HUB_DIR", dir)
+	return dir
+}
+
+type ran struct {
+	exit        int
+	out, errOut string
+	took        time.Duration
+}
+
+func hook(dir, agent, event, input string) ran {
+	var o, e bytes.Buffer
+	start := time.Now()
+	exit := Hook(context.Background(), agent, event, strings.NewReader(input), &o, &e, dialer(dir))
+	return ran{exit, o.String(), e.String(), time.Since(start)}
+}
+
+func claudeIn(id, mode string) string {
+	in := map[string]string{"session_id": id}
+	if mode != "" {
+		in["permission_mode"] = mode
+	}
+	b, _ := json.Marshal(in)
+	return string(b)
+}
+
+const agyIn = `{"conversationId":"ab-1","hookEventName":"Stop"}`
+
+// shareAll shares two Claude Code sessions, one and two.
+func shareAll(t *testing.T, c *hub.Client) {
+	t.Helper()
+	for _, s := range []hub.Session{{ID: "claude:c-1", Name: "one", Agent: "Claude Code"}, {ID: "claude:c-2", Name: "two", Agent: "Claude Code"}} {
+		if e := c.Share(s); e != nil {
+			t.Fatal(e)
+		}
+		if e := c.Mark(s.ID, "idle", false); e != nil {
+			t.Fatal(e)
+		}
+	}
+}
+
+// send sends and allows the conversation.
+func send(t *testing.T, c *hub.Client, from, to, text string) hub.Receipt {
+	t.Helper()
+	got, e := c.SendMessage(from, to, text)
+	if e == nil && got.State == "held" {
+		e = c.Answer(got.Talk, "allow")
+	}
+	if e != nil {
+		t.Fatal(e)
+	}
+	return got
+}
+
+func session(t *testing.T, c *hub.Client, id string) hub.Session {
+	t.Helper()
+	s, e := c.State()
+	if e != nil {
+		t.Fatal(e)
+	}
+	i := slices.IndexFunc(s.Sessions, func(x hub.Session) bool { return x.ID == id })
+	if i < 0 {
+		t.Fatal("no session ", id)
+	}
+	return s.Sessions[i]
+}
+
+func TestHookSilent(t *testing.T) {
+	dir := newDir(t)
+	check := func(label string, dir, agent, event, input string) {
+		t.Helper()
+		got := hook(dir, agent, event, input)
+		want := ""
+		if agent == "antigravity" {
+			want = "{}\n"
+		}
+		if got.exit != 0 || got.out != want || got.errOut != "" || got.took > time.Second {
+			t.Errorf("%s, %s %s: %+v", label, agent, event, got)
+		}
+		t.Logf("%s, %s %s: %v", label, agent, event, got.took)
+	}
+	all := func(label, dir string) {
+		t.Helper()
+		for _, e := range []string{"UserPromptSubmit", "Stop", "SessionEnd", "Unknown"} {
+			check(label, dir, "claude", e, claudeIn("c-9", "default"))
+		}
+		for _, e := range []string{"PreInvocation", "Stop", "Unknown"} {
+			check(label, dir, "antigravity", e, agyIn)
+		}
+		for _, in := range []string{"", "not json", "{}", `{"session_id":7}`} {
+			check(label+" damaged "+in, dir, "claude", "Stop", in)
+			check(label+" damaged "+in, dir, "antigravity", "Stop", in)
+		}
+		if got := hook(dir, "codex", "Stop", "{}"); got.exit != 0 || got.out+got.errOut != "" {
+			t.Errorf("unknown agent: %+v", got)
+		}
+	}
+	all("no hub", dir)
+	startHub(t)
+	all("not shared", dir)
+}
+
+// A hub that holds its lock and never answers must not hold a turn up.
+func TestHookWithAHungHub(t *testing.T) {
+	dir := t.TempDir()
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer srv.Close()
+	defer close(release)
+	lock, err := os.Create(filepath.Join(dir, "hub.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if ok, err := disk.TryLock(lock); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	defer disk.Unlock(lock)
+	port := srv.URL[strings.LastIndex(srv.URL, ":")+1:]
+	if err := os.WriteFile(filepath.Join(dir, "control.json"), []byte(`{"port":`+port+`,"key":"k"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for agent, event := range map[string]string{"claude": "UserPromptSubmit", "antigravity": "Stop"} {
+		got := hook(dir, agent, event, `{"session_id":"c-1","conversationId":"ab-1"}`)
+		if got.exit != 0 || got.took > time.Second {
+			t.Errorf("%s: %+v", agent, got)
+		}
+		t.Logf("hung hub, %s: %v", agent, got.took)
+	}
+}
+
+func TestClaudeStopWakes(t *testing.T) {
+	dir := newDir(t)
+	c, _ := startHub(t)
+	shareAll(t, c)
+	for i, want := range []string{"You have 1 message in ActumHub. Read it with: actum read\n", "You have 2 messages in ActumHub. Read them with: actum read\n"} {
+		send(t, c, "claude:c-2", "one", "the secret plan "+strconv.Itoa(i))
+		got := hook(dir, "claude", "Stop", claudeIn("c-1", "default"))
+		if got.exit != 2 || got.errOut != want || got.out != "" || strings.Contains(got.errOut, "plan") {
+			t.Fatalf("%+v", got)
+		}
+	}
+}
+
+func TestClaudeBypass(t *testing.T) {
+	dir := newDir(t)
+	c, _ := startHub(t)
+	shareAll(t, c)
+	send(t, c, "claude:c-2", "one", "first")
+	mode := func(mode string) {
+		t.Helper()
+		if got := hook(dir, "claude", "UserPromptSubmit", claudeIn("c-1", mode)); got.exit != 0 || got.out+got.errOut != "" {
+			t.Fatalf("%+v", got)
+		}
+	}
+	next := func(want string) {
+		t.Helper()
+		got, e := c.SendMessage("claude:c-2", "one", "next")
+		if e != nil || got.State != want {
+			t.Fatal(got, e, "want", want)
+		}
+	}
+	for _, m := range []string{"bypassPermissions", ""} {
+		mode(m)
+		if s := session(t, c, "claude:c-1"); !s.Asks || s.Status != "working" {
+			t.Fatalf("%q: %+v", m, s)
+		}
+		next("held")
+		mode("default")
+		next("waiting")
+	}
+	// the end of a session says nothing about its permissions: what waits for it must go on waiting
+	before, _ := c.Take("claude:c-1")
+	hook(dir, "claude", "SessionEnd", claudeIn("c-1", ""))
+	after, _ := c.Take("claude:c-1")
+	if s := session(t, c, "claude:c-1"); s.Status != "away" || s.Asks || len(after) != len(before) {
+		t.Fatal(s, len(before), len(after))
+	}
+}
+
+func shareAgy(t *testing.T, c *hub.Client) {
+	t.Helper()
+	p := &hub.Push{Address: "127.0.0.1:5555", Token: "tok", Conversation: "ab-1"}
+	if e := c.Share(hub.Session{ID: "antigravity:ab-1", Name: "web", Agent: "Antigravity", Push: p}); e != nil {
+		t.Fatal(e)
+	}
+}
+
+func pushed(t *testing.T, path, want string) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		data, _ := os.ReadFile(path)
+		if strings.Contains(string(data), want) {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("agy got %q, want %q", data, want)
+		}
+	}
+}
+
+func TestAntigravityHooks(t *testing.T) {
+	got := fakeAgy(t)
+	dir := newDir(t)
+	c, _ := startHub(t)
+	shareAll(t, c)
+	shareAgy(t, c)
+	if r := hook(dir, "antigravity", "PreInvocation", agyIn); r.exit != 0 || r.out != "{}\n" || r.errOut != "" {
+		t.Fatalf("%+v", r)
+	}
+	// the argument decides, not the hookEventName in the input, which says Stop
+	if s := session(t, c, "antigravity:ab-1"); s.Status != "working" {
+		t.Fatal(s)
+	}
+	send(t, c, "claude:c-1", "web", "which fields?")
+	time.Sleep(100 * time.Millisecond)
+	if _, err := os.Stat(got); err == nil {
+		t.Fatal("delivered in the middle of a turn")
+	}
+	if r := hook(dir, "antigravity", "Stop", agyIn); r.exit != 0 || r.out != "{}\n" || r.errOut != "" {
+		t.Fatalf("%+v", r)
+	}
+	pushed(t, got, "which fields?")
+}
+
+func TestHookAfterHubRestart(t *testing.T) {
+	got := fakeAgy(t)
+	dir := newDir(t)
+	c, stop := startHub(t)
+	shareAll(t, c)
+	shareAgy(t, c)
+	first := send(t, c, "claude:c-2", "web", "before")
+	pushed(t, got, "before")
+
+	waited := make(chan ran, 1)
+	go func() { waited <- hook(dir, "claude", "Stop", claudeIn("c-1", "default")) }()
+	time.Sleep(200 * time.Millisecond)
+	if e := c.Mark("claude:c-1", "working", false); e != nil { // so that the message is not handed out yet
+		t.Fatal(e)
+	}
+	send(t, c, "claude:c-2", "one", "from before")
+	stop()
+	c, _ = startHub(t)
+	start := time.Now()
+	select {
+	case r := <-waited:
+		if r.exit != 2 || r.errOut != "You have 1 message in ActumHub. Read it with: actum read\n" {
+			t.Fatalf("%+v", r)
+		}
+		t.Logf("woke %v after the new hub", time.Since(start))
+	case <-time.After(6 * time.Second):
+		t.Fatal("the waiting hook did not find the new hub")
+	}
+	if e := c.Write(first.Talk, "after the restart"); e != nil {
+		t.Fatal(e)
+	}
+	pushed(t, got, "after the restart")
+}
+
+func TestPluginsAreValid(t *testing.T) {
+	t.Parallel()
+	const program = `C:\a "b" & c\actum.exe`
+	files := PluginFiles(program)
+	known := map[string][]string{"claude": {"UserPromptSubmit", "Stop", "SessionEnd"}, "antigravity": {"PreInvocation", "Stop"}}
+	var names []string
+	for name, data := range files {
+		names = append(names, name)
+		if strings.Contains(string(data), "{{") {
+			t.Error(name, "has a placeholder left")
+		}
+		if strings.HasSuffix(name, ".json") && !json.Valid(data) {
+			t.Error(name, "is not JSON:", string(data))
+		}
+		if strings.HasSuffix(name, "SKILL.md") {
+			if n := len(strings.Fields(string(data))); n >= 250 {
+				t.Error(name, "has", n, "words")
+			}
+		}
+	}
+	slices.Sort(names)
+	want := []string{"antigravity/hooks.json", "antigravity/plugin.json", "antigravity/skills/share/SKILL.md", "claude/.claude-plugin/marketplace.json",
+		"claude/actum/.claude-plugin/plugin.json", "claude/actum/hooks/hooks.json", "claude/actum/skills/share/SKILL.md"}
+	if !slices.Equal(names, want) {
+		t.Fatal(names)
+	}
+	type command struct {
+		Command string
+		Args    []string
+		Rewake  bool `json:"asyncRewake"`
+		Timeout int
+	}
+	var claude struct {
+		Hooks map[string][]struct{ Hooks []command }
+	}
+	if err := json.Unmarshal(files["claude/actum/hooks/hooks.json"], &claude); err != nil || len(claude.Hooks) != 3 {
+		t.Fatal(claude, err)
+	}
+	for event, list := range claude.Hooks {
+		h := list[0].Hooks[0]
+		if !slices.Contains(known["claude"], event) || h.Command != program || !slices.Equal(h.Args, []string{"session-hook", "claude", event}) ||
+			h.Rewake != (event == "Stop") || event == "Stop" && h.Timeout != 86400 {
+			t.Errorf("%s: %+v", event, h)
+		}
+	}
+	var agy map[string]map[string][]command
+	if err := json.Unmarshal(files["antigravity/hooks.json"], &agy); err != nil || len(agy["actum"]) != 2 {
+		t.Fatal(agy, err)
+	}
+	for event, list := range agy["actum"] {
+		if !slices.Contains(known["antigravity"], event) || list[0].Command != `"`+program+`" session-hook antigravity `+event {
+			t.Errorf("%s: %+v", event, list)
+		}
+	}
+}

@@ -523,6 +523,9 @@ func (t *Talks) Mark(id, status string, asks bool) {
 	_ = t.change(func(s *talkState, now time.Time) *errs.Error {
 		if i := s.session(id); i >= 0 {
 			x := &s.sessions[i]
+			if status == "away" { // the end of a session says nothing about its permissions
+				asks = x.Asks
+			}
 			if asks && !x.Asks {
 				s.hold(x.Name)
 			}
