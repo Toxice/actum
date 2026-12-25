@@ -22,7 +22,10 @@ import (
 )
 
 const (
-	maxText     = 16 << 10
+	maxText = 16 << 10
+	// Windows ends a command line at 32767 characters, and agy gets the text as an argument
+	maxPushText = 28000 // a message for a session that is pushed to
+	maxPushLine = 30000 // the frame of one push stays under it
 	maxWaiting  = 200
 	beforePause = 20
 	talkLife    = 7 * 24 * time.Hour // of a message, and of a session that is away
@@ -75,7 +78,8 @@ type talk struct {
 	State    string    `json:"state"`
 	EachTime bool      `json:"each_time"`
 	Allowed  bool      `json:"allowed"`
-	Count    int       `json:"count"` // since the last Go on or message of the user
+	Stopped  bool      `json:"stopped"` // the user paused it: what waits is not handed out. The automatic pause is not this
+	Count    int       `json:"count"`   // since the last Go on or message of the user
 	Changed  time.Time `json:"changed"`
 	Messages []letter  `json:"messages"`
 }
@@ -259,15 +263,6 @@ func (t *Talks) pushTo(id string) {
 			agents[x.Name] = x.Agent
 		}
 	}
-	// shortcut: the frame is an argument of agy and Windows ends a command line at 32767 characters, so one push holds at
-	// most 16 KB of text; a 16 KB text full of quotes can still be too long. Hand agy the text another way if it can.
-	size := 0
-	for n, m := range list {
-		if size += len(m.Text); size > maxText && n > 0 {
-			list = list[:n]
-			break
-		}
-	}
 	t.mu.Unlock()
 	if len(list) == 0 || s.Push == nil {
 		t.mu.Lock()
@@ -275,7 +270,12 @@ func (t *Talks) pushTo(id string) {
 		t.mu.Unlock()
 		return
 	}
-	err := t.push(t.ctx, *s.Push, Frame(s.Name, list, agents, newMark()))
+	mark, n := newMark(), 1
+	for n < len(list) && lineLength(Frame(s.Name, list[:n+1], agents, mark)) < maxPushLine {
+		n++
+	}
+	list = list[:n]
+	err := t.push(t.ctx, *s.Push, Frame(s.Name, list, agents, mark))
 	// the change below kicks again, so the flags are settled inside it
 	e := t.change(func(st *talkState, now time.Time) *errs.Error {
 		delete(t.pushing, id)
@@ -333,13 +333,37 @@ func (s *talkState) talk(id string) (*talk, *errs.Error) {
 func (s *talkState) waiting(name string) (list []Message) {
 	for _, k := range s.talks {
 		for _, m := range k.Messages {
-			if m.State == "waiting" && slices.Contains(m.Left, name) {
+			if m.State == "waiting" && slices.Contains(m.Left, name) && (!k.Stopped || m.From == "") {
 				list = append(list, m.Message)
 			}
 		}
 	}
 	slices.SortStableFunc(list, func(a, b Message) int { return a.At.Compare(b.At) })
 	return list
+}
+
+// hold takes back the agents' messages that wait for name: the user has to allow them again.
+func (s *talkState) hold(name string) {
+	for i := range s.talks {
+		for j := range s.talks[i].Messages {
+			if m := &s.talks[i].Messages[j]; m.From != "" && m.State == "waiting" && slices.Contains(m.Left, name) {
+				m.State = "held"
+			}
+		}
+	}
+}
+
+// lineLength is what text takes on a Windows command line, where quotes and backslashes can be escaped.
+func lineLength(text string) int {
+	return len(text) + strings.Count(text, `"`) + strings.Count(text, `\`)
+}
+
+// fits refuses a text that could never be pushed to to, and would block everything behind it.
+func fits(to Session, text string) *errs.Error {
+	if to.Push == nil || lineLength(text) <= maxPushText {
+		return nil
+	}
+	return errs.New("validation_error", "the message is too long for Antigravity", "send it in two parts")
 }
 
 // read takes name off the waiting messages among ids.
@@ -418,6 +442,9 @@ func (t *Talks) Share(s Session) *errs.Error {
 	if agent != "claude" && agent != "antigravity" || rest == "" || len(s.ID) > 200 {
 		return errs.New("validation_error", "the session's id is not usable", "share the session from inside Claude Code or Antigravity")
 	}
+	if s.Push == nil && agent == "antigravity" { // it could never get a message
+		return errs.New("validation_error", "the hub cannot write to this session", "run this command outside the sandbox, and check that actum hub runs")
+	}
 	if s.Push != nil {
 		if !s.Push.good() {
 			return errs.New("validation_error", "what Antigravity gave to write to this session is not usable", "share the session again from inside Antigravity")
@@ -427,11 +454,13 @@ func (t *Talks) Share(s Session) *errs.Error {
 	}
 	s.Agent, s.Folder = plain(s.Agent, 100), plain(s.Folder, 500)
 	return t.change(func(st *talkState, now time.Time) *errs.Error {
+		took := false
 		if i := st.named(s.Name); i >= 0 && st.sessions[i].ID != s.ID {
 			if t.status(st.sessions[i], now) != "away" {
 				return errs.New("duplicate_name", "another open session is named "+strconv.Quote(s.Name), "choose another name, or stop sharing that session first")
 			}
 			st.sessions = slices.Delete(st.sessions, i, i+1)
+			took = true
 		}
 		i := st.session(s.ID)
 		if i >= 0 {
@@ -450,6 +479,9 @@ func (t *Talks) Share(s Session) *errs.Error {
 			s.Status = "idle"
 		}
 		s.Seen = now
+		if took && s.Asks {
+			st.hold(s.Name)
+		}
 		delete(t.down, s.ID)
 		if i >= 0 {
 			st.sessions[i] = s
@@ -491,6 +523,9 @@ func (t *Talks) Mark(id, status string, asks bool) {
 	_ = t.change(func(s *talkState, now time.Time) *errs.Error {
 		if i := s.session(id); i >= 0 {
 			x := &s.sessions[i]
+			if asks && !x.Asks {
+				s.hold(x.Name)
+			}
 			x.Status, x.Asks, x.Seen = status, asks, now
 			if status == "away" {
 				t.down[id] = true
@@ -504,14 +539,16 @@ func (t *Talks) Mark(id, status string, asks bool) {
 
 var escapes = regexp.MustCompile("\x1b(\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(\x07|\x1b\\\\)?|[ -/]*[0-~])")
 
-// cleanText is a message as it is stored: without escape sequences, control and direction characters.
+// cleanText is a message as it is stored: without escape sequences, control and invisible characters.
 func cleanText(text string) (string, *errs.Error) {
 	bad := errs.New("validation_error", "the message is not usable", "send text of at most 16 KB, in UTF-8")
 	if len(text) > maxText || !utf8.ValidString(text) {
 		return "", bad
 	}
 	text = strings.Map(func(r rune) rune {
-		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
+		// the user approves what they see: nothing invisible but the two joiners that languages and emoji need
+		hidden := unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d' || r >= 0xe0000 && r <= 0xe007f
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || hidden) {
 			return -1
 		}
 		return r
@@ -552,6 +589,9 @@ func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
 		if i == j {
 			return errs.New("validation_error", "a session cannot write to itself", "write to another session")
 		}
+		if e := fits(s.sessions[j], text); e != nil {
+			return e
+		}
 		n := s.between(from, to)
 		if n < 0 {
 			n = len(s.talks)
@@ -562,7 +602,7 @@ func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
 			if now.Sub(k.Changed) < refusedLife {
 				return errs.New("talk_refused", "the user refused this conversation", "do not send again; tell your user")
 			}
-			k.State, k.EachTime, k.Allowed, k.Count = "asked", false, false, 0
+			k.State, k.EachTime, k.Allowed, k.Stopped, k.Count = "asked", false, false, false, 0
 		}
 		if k.State == "paused" || k.Count >= beforePause {
 			return errs.New("talk_paused", "this conversation is paused", "tell your user: it goes on when they press Go on in ActumHub")
@@ -678,7 +718,7 @@ func (t *Talks) Ack(id string, messages []string) *errs.Error {
 	})
 }
 
-// Answer is the user's word on a conversation: allow, each, refuse, pause, go_on.
+// Answer is the user's word on a conversation: allow, each (again: off), refuse, pause, go_on.
 func (t *Talks) Answer(id, how string) *errs.Error {
 	return t.change(func(s *talkState, now time.Time) *errs.Error {
 		k, e := s.talk(id)
@@ -695,7 +735,9 @@ func (t *Talks) Answer(id, how string) *errs.Error {
 		}
 		open := func() {
 			k.State = "asked"
-			if k.Allowed {
+			if k.Stopped {
+				k.State = "paused"
+			} else if k.Allowed {
 				k.State = "open"
 				if k.Count >= beforePause {
 					k.State = "paused"
@@ -705,16 +747,16 @@ func (t *Talks) Answer(id, how string) *errs.Error {
 		switch how {
 		case "allow", "each":
 			move("waiting")
-			k.Allowed, k.EachTime = true, k.EachTime || how == "each"
+			k.Allowed, k.EachTime = true, k.EachTime != (how == "each")
 			open()
 		case "refuse":
 			move("refused")
-			k.State, k.Allowed = "refused", false
+			k.State, k.Allowed, k.Stopped = "refused", false, false
 		case "pause":
-			k.State = "paused"
+			k.State, k.Stopped = "paused", true
 		case "go_on":
 			if k.State != "refused" {
-				k.Count = 0
+				k.Count, k.Stopped = 0, false
 				open()
 			}
 		default:
@@ -737,12 +779,17 @@ func (t *Talks) Write(id, text string) *errs.Error {
 			return e
 		}
 		for _, name := range []string{k.A, k.B} {
+			if i := s.named(name); i >= 0 {
+				if e := fits(s.sessions[i], text); e != nil {
+					return e
+				}
+			}
 			if e := s.room(name); e != nil {
 				return e
 			}
 		}
 		k.Messages = append(k.Messages, letter{Message{ID: token()[:16], Text: text, At: now, State: "waiting"}, []string{k.A, k.B}})
-		k.Count = 0
+		k.Count, k.Stopped = 0, false
 		if k.State == "paused" {
 			k.State = "asked"
 			if k.Allowed {
