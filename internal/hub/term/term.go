@@ -26,9 +26,9 @@ const (
 )
 
 const (
-	agentsTab = iota
-	connectionsTab
-	waitingTab
+	sessionsTab = iota
+	peopleTab
+	agentsTab
 	activityTab
 	tabs
 )
@@ -41,6 +41,8 @@ type client interface {
 	Refuse(id string) *errs.Error
 	Update(name string, change hub.Change) *errs.Error
 	Login() (string, *errs.Error)
+	Answer(talk, how, last string) *errs.Error
+	Write(talk, text string) *errs.Error
 }
 
 // Check says whether there is a terminal to draw on.
@@ -55,7 +57,7 @@ func Check(in io.Reader, out io.Writer) *errs.Error {
 
 // Run shows the hub of c on out until the user leaves or ctx ends. stops says that the hub ends with the screen;
 // note is shown at the start.
-func Run(ctx context.Context, c *hub.Client, out *os.File, stops bool, note string) *errs.Error {
+func Run(ctx context.Context, c *hub.Client, out *os.File, stops bool, note, version string) *errs.Error {
 	if e := Check(os.Stdin, out); e != nil {
 		return e
 	}
@@ -63,7 +65,7 @@ func Run(ctx context.Context, c *hub.Client, out *os.File, stops bool, note stri
 	if err != nil {
 		return errs.New("internal_error", "no hub folder: "+err.Error(), "set ACTUM_HUB_DIR")
 	}
-	m := &model{c: c, stops: stops, note: note, color: os.Getenv("NO_COLOR") == "", open: hub.OpenBrowser, w: 80, h: 24,
+	m := &model{c: c, stops: stops, note: note, version: version, color: os.Getenv("NO_COLOR") == "", open: hub.OpenBrowser, w: 80, h: 24,
 		tick: func() tea.Cmd { return tea.Tick(every, func(time.Time) tea.Msg { return tickMsg{} }) },
 		dial: func() (client, *errs.Error) {
 			c, e := hub.Dial(dir)
@@ -90,8 +92,9 @@ type stateMsg struct {
 
 // doneMsg is the answer to what a key asked for.
 type doneMsg struct {
-	note string
-	e    *errs.Error
+	note       string
+	e          *errs.Error
+	talk, text string // the message that was written
 }
 
 // question waits for the user's yes. It is about one request, by its id.
@@ -121,9 +124,21 @@ type model struct {
 	scroll              int          // of the details
 	ask                 *question
 	note                string
+
+	version  string
+	now      func() time.Time // nil: time.Now
+	light    bool             // the terminal's background
+	help     bool             // all keys are shown
+	refusing string           // the conversation that "Refuse? y/n" is about
+	writing  string           // the conversation that the input line writes to
+	draft    map[string][]rune
+	cur      int      // the cursor in the draft
+	back     int      // lines of the conversation that are scrolled away at the end
+	box      boxState // how far the held messages were shown
+	drawn    *drawnBox
 }
 
-func (m *model) Init() tea.Cmd { return tea.Batch(m.fetch(), m.tick()) }
+func (m *model) Init() tea.Cmd { return tea.Batch(m.fetch(), m.tick(), tea.RequestBackgroundColor) }
 
 // fetch asks for the state, one request at a time; a hub that was lost is looked for again.
 func (m *model) fetch() tea.Cmd {
@@ -149,6 +164,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
+	case tea.BackgroundColorMsg:
+		m.light = !msg.IsDark()
+	case tea.PasteMsg:
+		if m.writing != "" {
+			m.insert(msg.Content)
+		}
 	case tickMsg:
 		return m, tea.Batch(m.fetch(), m.tick())
 	case stateMsg:
@@ -162,11 +183,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.busy, m.note = false, msg.note
 		if msg.e != nil {
 			m.note = says(msg.e)
+		} else if msg.talk != "" && string(m.draft[msg.talk]) == msg.text {
+			delete(m.draft, msg.talk)
 		}
 		m.again = m.asking // the running request may have been answered before the change
 		return m, m.fetch()
 	case tea.KeyPressMsg:
-		return m, m.press(msg.String())
+		return m, m.press(msg)
 	}
 	return m, nil
 }
@@ -174,11 +197,18 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *model) got(msg stateMsg) {
 	if msg.e != nil {
 		m.lost, m.state, m.ask, m.note, m.detail = msg.e, nil, nil, "", false
+		m.writing, m.refusing, m.drawn = "", "", nil
 		return
 	}
 	m.c, m.lost, m.state = msg.c, nil, &msg.s
 	if q := m.ask; q != nil && !slices.ContainsFunc(msg.s.Requests, func(r hub.Waiting) bool { return r.ID == q.id }) {
 		m.ask, m.note = nil, q.name+"'s request is gone; nothing was sent."
+	}
+	if m.refusing != "" && m.talk(m.refusing) == nil {
+		m.refusing = ""
+	}
+	if m.writing != "" && m.talk(m.writing) == nil {
+		m.writing, m.note = "", "That conversation is gone; nothing was sent."
 	}
 	// each tab keeps its row, or the place where it was
 	for tab := range tabs {
@@ -207,11 +237,20 @@ func (m *model) do(running, ran string, f func() *errs.Error) tea.Cmd {
 		return nil
 	}
 	m.busy, m.note = true, running
-	return func() tea.Msg { return doneMsg{ran, f()} }
+	return func() tea.Msg { return doneMsg{note: ran, e: f()} }
 }
 
-func (m *model) press(k string) tea.Cmd {
-	if k == "ctrl+c" || k == "q" {
+func (m *model) press(msg tea.KeyPressMsg) tea.Cmd {
+	k := msg.String()
+	switch {
+	case k == "ctrl+c":
+		return tea.Quit
+	case m.writing != "":
+		return m.typing(k, msg.Text)
+	case m.help:
+		m.help = false
+		return nil
+	case k == "q":
 		return tea.Quit
 	}
 	if m.state == nil {
@@ -219,6 +258,9 @@ func (m *model) press(k string) tea.Cmd {
 	}
 	if m.ask != nil {
 		return m.answer(k)
+	}
+	if m.refusing != "" {
+		return m.refuseTalk(k)
 	}
 	if !m.busy {
 		m.note = ""
@@ -229,7 +271,14 @@ func (m *model) press(k string) tea.Cmd {
 		at = rows[m.idx[m.tab]]
 	}
 	full := m.w < narrow && m.detail // narrow: the details have the arrows
+	if m.tab == sessionsTab {
+		if cmd, done := m.sessionKey(k); done {
+			return cmd
+		}
+	}
 	switch k {
+	case "?":
+		m.help = true
 	case "tab", "right":
 		m.tab, m.scroll, m.detail = (m.tab+1)%tabs, 0, false
 	case "shift+tab", "left":
@@ -260,7 +309,7 @@ func (m *model) press(k string) tea.Cmd {
 			if e == nil && open(link) != nil {
 				return doneMsg{note: "No browser could be opened; open " + look.Clean(link)}
 			}
-			return doneMsg{"Opened the page in your browser.", e}
+			return doneMsg{note: "Opened the page in your browser.", e: e}
 		}
 	case "s", "r":
 		if m.tab != agentsTab || at.key == "" {
@@ -286,7 +335,7 @@ func (m *model) press(k string) tea.Cmd {
 		words := map[string][2]string{"stop": {"Stopping ", "Stopped "}, "start": {"Starting ", "Started "}, "reload": {"Reloading ", "Reloaded "}}[op]
 		return m.do(words[0]+at.name+"...", words[1]+at.name+".", func() *errs.Error { return c.Agent(a.Name, op) })
 	case "p":
-		if m.tab != connectionsTab {
+		if m.tab != peopleTab {
 			return nil
 		}
 		i := slices.IndexFunc(m.state.Connections, func(c hub.Connected) bool { return c.Name == at.key })
@@ -300,7 +349,7 @@ func (m *model) press(k string) tea.Cmd {
 		}
 		return m.do(words[0]+at.name+"...", words[1]+at.name+".", func() *errs.Error { return c.Update(name, hub.Change{Paused: &paused}) })
 	case "y", "n":
-		if m.tab != waitingTab || at.key == "" || m.busy {
+		if m.tab != peopleTab || !m.isRequest(at.key) || m.busy {
 			return nil
 		}
 		m.ask = &question{id: at.key, name: at.name, refuse: k == "n", ticked: map[string]bool{}}
@@ -415,9 +464,12 @@ func (m *model) rowsOf(tab int) (out []row) {
 			}
 			out = append(out, row{a.File, show(a.Name), show(a.Name) + "  " + status, d})
 		}
-	case connectionsTab:
-		return m.people()
-	case waitingTab:
+	case sessionsTab:
+		for _, r := range m.sessionRows() {
+			out = append(out, row{key: r.key, name: r.title()})
+		}
+	case peopleTab:
+		// who waits for a yes comes first
 		for _, r := range s.Requests {
 			name := show(r.Name)
 			d := []string{name + " wants to connect", `From "` + look.Clean(r.SaidName) + `", with your invite`, "Asked " + ago(r.Asked)}
@@ -430,6 +482,7 @@ func (m *model) rowsOf(tab int) (out []row) {
 			d = append(d, "", "y confirms, n refuses")
 			out = append(out, row{r.ID, name, name + " wants to connect", d})
 		}
+		return append(out, m.people()...)
 	case activityTab:
 		for _, e := range s.Events {
 			end := map[string]string{"COMPLETED": "Answered", "FAILED": "Failed", "CANCELED": "Stopped"}[e.State]
@@ -451,6 +504,10 @@ func (m *model) rowsOf(tab int) (out []row) {
 		}
 	}
 	return out
+}
+
+func (m *model) isRequest(id string) bool {
+	return slices.ContainsFunc(m.state.Requests, func(r hub.Waiting) bool { return r.ID == id })
 }
 
 // people joins who reaches us, whom we reach and whom we asked, by name, as the page does.

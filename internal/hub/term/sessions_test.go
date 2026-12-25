@@ -1,0 +1,331 @@
+package term
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/toxice/actum/internal/hub"
+)
+
+func clock(h, m int) time.Time { return time.Date(2026, 12, 24, h, m, 0, 0, time.Local) }
+
+func msg(id, from string, at time.Time, state, text string) hub.Message {
+	return hub.Message{ID: id, From: from, Text: text, At: at, State: state}
+}
+
+// mockup is the data of the approved screens.
+func mockup() hub.State {
+	ses := func(name, agent, status string) hub.Session {
+		return hub.Session{ID: "claude:" + name, Name: name, Agent: agent, Status: status}
+	}
+	return hub.State{
+		Door:        "https://abc-def.trycloudflare.com",
+		Agents:      []hub.AgentState{{Name: "calendar", Status: "running"}, {Name: "cook", Status: "running"}},
+		Connections: []hub.Connected{{Name: "dana", PerHour: 60}, {Name: "eli", PerHour: 60}},
+		Requests:    []hub.Waiting{{ID: "r1", Name: "noa", SaidName: "Noa", Asked: clock(14, 0)}},
+		Sessions: []hub.Session{
+			ses("login_form", "Claude Code", "working"), ses("landing_page", "Antigravity", "working"),
+			ses("api_tests", "Antigravity", "working"), ses("database_schema", "Claude Code", "idle"),
+		},
+		Talks: []hub.Talk{
+			{ID: "t3", A: "login_form", B: "api_tests", State: "open", Messages: []hub.Message{msg("c1", "login_form", clock(13, 3), "read", "ready?")}},
+			{ID: "t1", A: "login_form", B: "landing_page", State: "open", Hour: 12, Messages: []hub.Message{
+				msg("m1", "login_form", clock(14, 2), "read", "Which color does the sign-in button use on your landing page?"),
+				msg("m2", "landing_page", clock(14, 2), "read", "#2F6FED with white text. The corners are 8px."),
+				msg("m3", "login_form", clock(14, 3), "read", "Thanks, I'll match it. Does the page link to /login or /signin?"),
+				msg("m4", "landing_page", clock(14, 3), "read", "/login. The link is in Header.tsx, line 18."),
+			}},
+			{ID: "t2", A: "api_tests", B: "database_schema", State: "open", Messages: []hub.Message{msg("b1", "api_tests", clock(13, 43), "read", "schema?")}},
+		},
+	}
+}
+
+// asking is the mockup's data with one conversation that waits.
+func asking(text ...string) hub.State {
+	s := mockup()
+	s.Sessions = append(s.Sessions, hub.Session{ID: "claude:data_import", Name: "data_import", Agent: "Claude Code", Status: "working"})
+	k := hub.Talk{ID: "w1", A: "data_import", B: "api_tests", State: "asked"}
+	for i, t := range text {
+		k.Messages = append(k.Messages, msg("h"+string(rune('1'+i)), "data_import", clock(14, 3), "held", t))
+	}
+	s.Talks = append(s.Talks, k)
+	return s
+}
+
+const ask = "I need the format of the import endpoint."
+
+func screen(t *testing.T, s hub.State, w, h int) (*model, *fake) {
+	t.Helper()
+	f := &fake{state: s}
+	m := &model{c: f, color: true, w: w, h: h, version: "0.3.0", tick: func() tea.Cmd { return nil },
+		now: func() time.Time { return clock(14, 3) }}
+	load(m, f)
+	return m, f
+}
+
+func fits(t *testing.T, m *model) {
+	t.Helper()
+	lines := strings.Split(shows(m), "\n")
+	if len(lines) > m.h {
+		t.Errorf("%dx%d: %d lines:\n%s", m.w, m.h, len(lines), shows(m))
+	}
+	for _, l := range lines {
+		if ansi.StringWidth(l) > m.w {
+			t.Errorf("%dx%d: too wide: %q", m.w, m.h, l)
+		}
+	}
+}
+
+func TestSessionsScreen(t *testing.T) {
+	m, _ := screen(t, mockup(), 100, 30)
+	t.Log("\n" + shows(m))
+	fits(t, m)
+	has(t, m, "ActumHub 0.3.0", "Open https://abc-def.trycloudflare.com", "Connected to Dana and Eli",
+		"Sessions 3", "People 3", "Agents 2", "Activity", "◆ 1 waits for you",
+		"This computer", "Talks to", "● working ○ idle", "Last",
+		"Login form Claude Code ╌╌╌╌╌╌╌╌╌╌╌ ● Landing page you Antigravity now", "Database sc", "20 min", "1 h",
+		"Login form and Landing page", "12 of 60 messages this hour",
+		"14:02 Login form Which color does the sign-in button use", "14:03 Landing page /login. The link is in Header.tsx, line 18.",
+		"Login form has Landing page's last message and is working.", "> Write to both sessions",
+		"↑↓ choose Enter write p pause Tab next ? all keys q leave, the hub stays on")
+	// not in this step, and the Waiting tab is gone
+	for _, gone := range []string{"invite", "Waiting"} {
+		if strings.Contains(shows(m), gone) {
+			t.Error("shows " + gone)
+		}
+	}
+	m, _ = screen(t, mockup(), 80, 24)
+	t.Log("\n" + shows(m))
+	fits(t, m)
+	has(t, m, "❯_ ActumHub Open Dana, Eli", "12 of 60 this hour", "Thanks, I'll match it.", "q leave")
+	if strings.Contains(shows(m), "This computer") {
+		t.Error("header of the large window")
+	}
+	// the user's own words are read: the status says "your"
+	s := mockup()
+	s.Talks[1].Messages = append(s.Talks[1].Messages, msg("u1", "", clock(14, 3), "read", "hello both"))
+	m, _ = screen(t, s, 100, 30)
+	has(t, m, "14:03 You hello both", "has your last message and is working.")
+	s.Talks[1].Messages[4].State = "waiting"
+	s.Talks[1].Messages[3].State = "waiting"
+	m, _ = screen(t, s, 100, 30)
+	has(t, m, "Not read by both sessions yet.")
+	s.Talks[1].Messages = s.Talks[1].Messages[:4]
+	m, _ = screen(t, s, 100, 30)
+	has(t, m, "Login form has not read it yet.")
+}
+
+func TestAskedBox(t *testing.T) {
+	for key, how := range map[string]string{"y": "allow", "a": "each"} {
+		m, f := screen(t, asking(ask), 100, 30)
+		t.Log("\n" + shows(m))
+		has(t, m, "waits", "◆ 2 wait for you", "Waits for you", "Your session Data import wants to talk to your Api tests.", `"`+ask+`"`,
+			"If you allow it, later messages arrive without asking.", "Your agent's own permission settings stay as they are.",
+			"y Allow", "n Refuse", "a Ask me each time", "y allow n refuse a ask me each time ↑↓ choose Tab next")
+		send(t, m, key)
+		called(t, f, "answer w1 "+how+" h1")
+	}
+	m, f := screen(t, asking(ask), 80, 24)
+	t.Log("\n" + shows(m))
+	fits(t, m)
+	send(t, m, "n")
+	has(t, m, "Refuse? y/n")
+	called(t, f)
+	send(t, m, "n", "n", "y")
+	called(t, f, "answer w1 refuse ")
+}
+
+// A message that the screen did not draw is never answered for.
+func TestAskedBoxLastDrawn(t *testing.T) {
+	m, f := screen(t, asking(ask), 100, 30)
+	f.state = asking(ask, "second")
+	m.Update(stateMsg{c: f, s: f.state}) // taken in, not yet drawn
+	_, cmd := m.Update(key("y"))
+	cmd()
+	called(t, f, "answer w1 allow h1")
+}
+
+func TestAskedBoxLongText(t *testing.T) {
+	var lines []string
+	for i := range 40 {
+		lines = append(lines, fmt.Sprintf("row-%02d ", i)+strings.Repeat("abc ", i))
+	}
+	lines = append(lines, "THEEND")
+	for _, size := range [][2]int{{100, 30}, {80, 24}, {50, 20}} {
+		m, f := screen(t, asking(strings.Join(lines, "\n")), size[0], size[1])
+		if size[0] < narrow {
+			send(t, m, "y", "enter")
+		}
+		has(t, m, "(more below)")
+		fits(t, m)
+		seen := shows(m)
+		send(t, m, "y")
+		has(t, m, "read to the end first")
+		seen += shows(m)
+		for i := 0; i < 100 && !m.drawn.end; i++ {
+			send(t, m, "y")
+			fits(t, m)
+			seen += shows(m)
+		}
+		called(t, f)
+		has(t, m, "y allow")
+		if !strings.Contains(seen, "THEEND") {
+			t.Error("the end was not shown")
+		}
+		for _, l := range lines[:40] {
+			if !strings.Contains(seen, l[:6]) {
+				t.Errorf("%v: never shown: %q", size, l)
+			}
+		}
+		send(t, m, "a")
+		called(t, f, "answer w1 each h1")
+	}
+	// a message that arrives below what was read has to be read too
+	m, f := screen(t, asking(ask), 80, 24)
+	f.state = asking(ask, strings.Join(lines, "\n"))
+	load(m, f)
+	send(t, m, "y")
+	called(t, f)
+	send(t, m, append(slices.Repeat([]string{"pgdown"}, 100), "y")...)
+	called(t, f, "answer w1 allow h2")
+	// what was counted below the message of a small window is not what was read, once more is held
+	m, f = screen(t, asking(strings.Join(lines[:4], "\n")), 80, 20)
+	for !m.drawn.end {
+		send(t, m, "pgdown")
+	}
+	f.state = asking(strings.Join(lines[:4], "\n"), "new one")
+	load(m, f)
+	send(t, m, "y")
+	called(t, f)
+	// a window too small for the text answers nothing
+	m, f = screen(t, asking(ask), 80, 9)
+	send(t, m, "y", "y", "y", "a")
+	called(t, f)
+}
+
+func TestWriteToBoth(t *testing.T) {
+	m, f := screen(t, mockup(), 100, 30)
+	send(t, m, "enter", "q", "p", "y", "n", "a", "?", "tab", "space", "o", "k")
+	called(t, f)
+	has(t, m, "> qpyna? ok", "Enter send", "Esc")
+	send(t, m, "left", "left", "backspace", "home", "delete", "end", "!")
+	has(t, m, "> pyna?ok!")
+	if c := m.View().Cursor; c == nil || c.X != 4+len("pyna?ok!") || c.Y != 27 {
+		t.Error("cursor:", c)
+	}
+	send(t, m, "esc")
+	has(t, m, "> pyna?ok!")
+	if m.View().Cursor != nil {
+		t.Error("a cursor after leaving")
+	}
+	send(t, m, "down", "enter", "z", "enter")
+	called(t, f, "write t2 z")
+	send(t, m, "up", "enter")
+	m.Update(tea.PasteMsg{Content: " and\r\nmore\x1b[2J\u202e"})
+	has(t, m, "pyna?ok! and more[2J")
+	m.Update(tea.PasteMsg{Content: strings.Repeat("x", 20000)})
+	f.calls = nil
+	send(t, m, "enter")
+	if len(f.calls) != 1 || len(f.calls[0]) != len("write t1 ")+16<<10 {
+		t.Error("not cut at 16 KB:", len(f.calls))
+	}
+	has(t, m, "> Write to both sessions")
+}
+
+func TestPausedShows(t *testing.T) {
+	s := mockup()
+	s.Talks[1].State, s.Talks[1].Stopped = "paused", true
+	m, f := screen(t, s, 100, 30)
+	has(t, m, "paused", "Paused by you. p goes on.", "p go on")
+	send(t, m, "enter")
+	has(t, m, "sending this also goes on with the conversation")
+	send(t, m, "esc", "p")
+	called(t, f, "answer t1 go_on ")
+	s.Talks[1].Stopped = false
+	m, f = screen(t, s, 80, 24)
+	has(t, m, "Paused after 20 messages. p goes on.")
+	s.Talks[1].State = "open"
+	f.state, f.calls = s, nil
+	load(m, f)
+	send(t, m, "p")
+	called(t, f, "answer t1 pause ")
+}
+
+func TestBlindWarning(t *testing.T) {
+	s := mockup()
+	s.Sessions[1].Blind, s.Sessions[0].Asks = true, true
+	m, _ := screen(t, s, 100, 30)
+	has(t, m, "Landing page: ActumHub cannot see whether this session asks before it acts.", "Login form runs without permission questions")
+	s = asking(ask)
+	s.Sessions[2].Blind = true
+	m, _ = screen(t, s, 100, 30)
+	has(t, m, "ActumHub cannot see whether this session")
+}
+
+func TestEmptySessions(t *testing.T) {
+	m, f := screen(t, hub.State{}, 80, 24)
+	has(t, m, "No session is shared yet.", "actum setup", "/share")
+	send(t, m, "y", "a", "n", "p", "enter", "down")
+	called(t, f)
+	// a session without a conversation has a row of its own
+	s := mockup()
+	s.Sessions = append(s.Sessions, hub.Session{ID: "claude:lone", Name: "lone_one", Agent: "Claude Code", Status: "away"})
+	m, f = screen(t, s, 100, 30)
+	has(t, m, "Sessions 4", "Lone one Claude Code no conversation yet", "· away")
+	send(t, m, "down", "down", "down", "p", "enter", "x")
+	has(t, m, "A conversation starts when one session writes to the other.")
+	called(t, f)
+}
+
+func TestCleanSessions(t *testing.T) {
+	s := asking("a\x1b[2Jb\u202ec", "שלום")
+	s.Sessions[4].Name, s.Talks[3].A = "bad\x1b]0;x\x07name", "bad\x1b]0;x\x07name"
+	for i := range s.Talks[3].Messages {
+		s.Talks[3].Messages[i].From = s.Talks[3].A
+	}
+	s.Talks[1].Messages[0].Text = "x\x1b[2Jy\nדנה"
+	m, f := screen(t, s, 100, 50)
+	for range 4 {
+		if v := m.View().Content; strings.Contains(v, "\x1b[2J") || strings.Contains(v, "\x1b]0") || strings.ContainsAny(v, "\u202eשד") {
+			t.Errorf("raw text on the screen:\n%q", v)
+		}
+		send(t, m, "down")
+	}
+	send(t, m, "up", "up", "up", "up")
+	has(t, m, "badname", "(not in English, open the session to read it)", "You have not seen this text here.")
+	send(t, m, "y", "y", "y")
+	if !slices.Contains(f.calls, "answer w1 allow h2") {
+		t.Error(f.calls)
+	}
+}
+
+func TestHelpAndSizes(t *testing.T) {
+	m, f := screen(t, asking(ask), 80, 24)
+	send(t, m, "?")
+	has(t, m, "All keys", "PgUp PgDn")
+	send(t, m, "y")
+	has(t, m, "Waits for you")
+	called(t, f)
+	for _, size := range [][2]int{{120, 40}, {100, 30}, {90, 30}, {80, 24}, {60, 16}, {59, 20}, {30, 10}, {10, 3}, {1, 1}} {
+		m, _ := screen(t, asking(ask), size[0], size[1])
+		for _, k := range []string{"enter", "esc", "down", "enter", "x", "esc", "?", "?", "tab", "tab", "tab", "tab"} {
+			send(t, m, k)
+			fits(t, m)
+		}
+	}
+	m, _ = screen(t, mockup(), 100, 30)
+	m.Update(tea.BackgroundColorMsg{Color: white{}})
+	if !strings.Contains(m.View().Content, "38;2;111;45;189") {
+		t.Error("not the light accent")
+	}
+}
+
+type white struct{}
+
+func (white) RGBA() (r, g, b, a uint32) { return 0xffff, 0xffff, 0xffff, 0xffff }

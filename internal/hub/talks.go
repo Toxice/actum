@@ -64,7 +64,8 @@ type Talk struct {
 	B        string    `json:"b"`
 	State    string    `json:"state"`
 	EachTime bool      `json:"each_time"`
-	Hour     int       `json:"hour"` // messages in the last hour
+	Stopped  bool      `json:"stopped"` // paused by the user, not by the count
+	Hour     int       `json:"hour"`    // messages in the last hour
 	Messages []Message `json:"messages"`
 }
 
@@ -882,7 +883,7 @@ func (t *Talks) Snapshot() ([]Session, []Talk) {
 	talks := []Talk{}
 	for _, k := range s.talks {
 		hour, _ := lastHour(k.Messages, now)
-		out := Talk{ID: k.ID, A: k.A, B: k.B, State: k.State, EachTime: k.EachTime, Hour: hour, Messages: []Message{}}
+		out := Talk{ID: k.ID, A: k.A, B: k.B, State: k.State, EachTime: k.EachTime, Stopped: k.Stopped, Hour: hour, Messages: []Message{}}
 		for _, m := range k.Messages {
 			out.Messages = append(out.Messages, m.Message)
 		}

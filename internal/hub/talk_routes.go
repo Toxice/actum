@@ -5,12 +5,22 @@ package hub
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/toxice/actum/internal/errs"
 )
 
 const talkShown = 100 // messages of each conversation in State
+
+// lastShown is the last talkShown messages, or more: a yes releases every held one before the one it names.
+func lastShown(list []Message) []Message {
+	from := max(0, len(list)-talkShown)
+	if i := slices.IndexFunc(list[:from], func(m Message) bool { return m.State == "held" }); i >= 0 {
+		from = i
+	}
+	return list[from:]
+}
 
 // waitSlice is how long one request waits for a message; the client then asks again. A var so that a test can
 // shorten it. It must stay under the client's clientWait.

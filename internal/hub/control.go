@@ -53,7 +53,7 @@ type State struct {
 	Problems    []Problem     `json:"problems"` // files of the hub that cannot be read
 	Icon        bool          `json:"icon"`     // is the Start-menu (or applications) icon there
 	Sessions    []Session     `json:"sessions"`
-	Talks       []Talk        `json:"talks"` // each with its last talkShown messages
+	Talks       []Talk        `json:"talks"` // each with its last talkShown messages, and all that are held
 }
 
 type Problem struct {
@@ -429,7 +429,7 @@ func (h *Hub) state() State {
 		Reach: []Reachable{}, Events: h.activity.Last(eventsShown), Problems: []Problem{}, Icon: desk.Installed()}
 	s.Sessions, s.Talks = h.talks.Snapshot()
 	for i, k := range s.Talks {
-		s.Talks[i].Messages = k.Messages[max(0, len(k.Messages)-talkShown):]
+		s.Talks[i].Messages = lastShown(k.Messages)
 	}
 	problem := func(e *errs.Error) { s.Problems = append(s.Problems, Problem{e.Code, e.Message, e.Fix}) }
 	if s.Events == nil {
