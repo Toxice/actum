@@ -50,7 +50,7 @@ func (m *model) header() []string {
 		}
 		waits = l.Waits.Bold(true).Render("◆ " + strconv.Itoa(n) + words)
 	}
-	var open, names []string
+	var names []string
 	door := ""
 	if s := m.state; s != nil {
 		door = look.Clean(s.Door)
@@ -63,19 +63,19 @@ func (m *model) header() []string {
 			}
 		}
 	}
-	// a door on this computer is no news; "Open" says that others get in
+	// the door on this computer is for agents, not for the user: only a public one is shown
 	public := strings.HasPrefix(door, "https://")
 	rule := "  " + l.Rule(max(0, m.w-4), "", "")
 	tight := m.h < 16
 
 	var out []string
 	if m.h >= 30 && m.w >= narrow {
-		if door != "" {
-			word := l.Dim.Render("Page  ")
-			if public {
-				word = l.Good.Render("Open  ")
-			}
-			open = append(open, word+door)
+		outside := ""
+		switch {
+		case public:
+			outside = l.Good.Render("Open  ") + door
+		case m.state != nil:
+			outside = l.Dim.Render("Outside  ") + "Closed"
 		}
 		connected := ""
 		if n := len(names); n > 0 {
@@ -85,7 +85,7 @@ func (m *model) header() []string {
 			}
 			connected = l.Dim.Render("Connected to ") + list
 		}
-		text := []string{"", l.Bold.Render("ActumHub") + l.Dim.Render(" "+m.version), strings.Join(open, ""), connected}
+		text := []string{l.Bold.Render("ActumHub") + l.Dim.Render(" "+m.version), outside, connected, ""}
 		out = append(out, "")
 		for i, logo := range l.Logo() {
 			out = append(out, "   "+logo+"    "+text[i])
@@ -134,16 +134,21 @@ func (m *model) tabLine() string {
 		case !m.color:
 			name = l.Bold.Render("[" + name + n + "]")
 		default:
-			on := "#13111c"
-			if m.light {
-				on = "#ffffff"
-			}
-			st := lipgloss.NewStyle().Background(l.Accent.GetForeground()).Foreground(lipgloss.Color(on))
+			st := m.filled(l.Accent)
 			name = st.Bold(true).Render(" "+name+" ") + st.Render(strings.TrimPrefix(n+" ", " "))
 		}
 		out = append(out, name)
 	}
 	return "  " + strings.Join(out, " ")
+}
+
+// filled is a style with c's color behind the letters.
+func (m *model) filled(c lipgloss.Style) lipgloss.Style {
+	on := "#13111c"
+	if m.light {
+		on = "#ffffff"
+	}
+	return lipgloss.NewStyle().Background(c.GetForeground()).Foreground(lipgloss.Color(on))
 }
 
 // allKeys is what ? shows.

@@ -329,3 +329,36 @@ func TestHelpAndSizes(t *testing.T) {
 type white struct{}
 
 func (white) RGBA() (r, g, b, a uint32) { return 0xffff, 0xffff, 0xffff, 0xffff }
+
+func TestHeaderSaysWhetherOpen(t *testing.T) {
+	line := func(m *model, i int) string { return strings.TrimSpace(strings.Split(shows(m), "\n")[i]) }
+	m, _ := screen(t, mockup(), 100, 30)
+	for i, want := range []string{"ActumHub 0.3.0", "Open  https://abc-def.trycloudflare.com", "Connected to Dana and Eli"} {
+		if !strings.HasSuffix(line(m, i+1), want) {
+			t.Errorf("logo line %d: %q, want %q", i+1, line(m, i+1), want)
+		}
+	}
+	s := mockup()
+	s.Door, s.Connections = "http://127.0.0.1:7771", nil
+	m, _ = screen(t, s, 100, 30)
+	if !strings.HasSuffix(line(m, 2), "Outside  Closed") {
+		t.Error(line(m, 2))
+	}
+	if v := shows(m); strings.Contains(v, "7771") || strings.Contains(v, "Page") || strings.Contains(v, "Connected to") {
+		t.Error(v)
+	}
+}
+
+func TestAllowKeyIsFilled(t *testing.T) {
+	m, _ := screen(t, asking(ask), 100, 30)
+	// bold, dark letters on amber; white on the light theme's amber
+	if !strings.Contains(m.View().Content, "\x1b[1;38;2;19;17;28;48;2;245;165;36m y ") {
+		t.Errorf("%q", m.View().Content)
+	}
+	m.light = true
+	if !strings.Contains(m.View().Content, "\x1b[1;38;2;255;255;255;48;2;143;82;0m y ") {
+		t.Errorf("%q", m.View().Content)
+	}
+	m.color = false
+	has(t, m, "[y] Allow")
+}
