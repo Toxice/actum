@@ -119,6 +119,7 @@ type Reachable struct {
 // Invitation is what POST /api/invites answers: a link, or for an agent that is not Actum a key and where to use it.
 type Invitation struct {
 	Link      string    `json:"link,omitempty"`
+	Moved     bool      `json:"moved,omitempty"` // the link is for someone connected already: a changed address
 	Key       string    `json:"key,omitempty"`
 	Addresses []Address `json:"addresses,omitempty"`
 }
@@ -134,6 +135,19 @@ type Change struct {
 	Allowed *[]string `json:"allowed,omitempty"`
 	PerHour *int      `json:"per_hour,omitempty"`
 	Paused  *bool     `json:"paused,omitempty"`
+}
+
+// UnmarshalJSON refuses "allowed": null, which would be read as absent and leave the ticks that were to go.
+func (c *Change) UnmarshalJSON(data []byte) error {
+	var sent map[string]json.RawMessage
+	if err := json.Unmarshal(data, &sent); err != nil {
+		return err
+	}
+	if string(sent["allowed"]) == "null" {
+		return errors.New("allowed is null")
+	}
+	type plain Change
+	return json.Unmarshal(data, (*plain)(c))
 }
 
 // RemoteOffer is an action another hub lets us call.
@@ -180,7 +194,7 @@ func (h *Hub) origin() string { return "http://127.0.0.1:" + strconv.Itoa(h.port
 
 func (h *Hub) loginLink() string { return h.origin() + "/#login=" + h.logins.Link() }
 
-// pageOpen says whether a signed-in page asked for the state a moment ago.
+// pageOpen says whether someone asked for the state a moment ago: the page, the terminal screen or a command.
 func (h *Hub) pageOpen() bool {
 	h.seenMu.Lock()
 	defer h.seenMu.Unlock()
@@ -232,11 +246,9 @@ func (h *Hub) control() http.Handler {
 		respond(w, done, h.logins.End(r.PathValue("id")))
 	})
 	keyed("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
-		if !h.hasControlKey(r) {
-			h.seenMu.Lock()
-			h.seen = h.now()
-			h.seenMu.Unlock()
-		}
+		h.seenMu.Lock()
+		h.seen = h.now()
+		h.seenMu.Unlock()
 		respond(w, h.state(), nil)
 	})
 	keyed("POST /api/agents/{name}/{op}", func(w http.ResponseWriter, r *http.Request) {
@@ -558,7 +570,7 @@ func (h *Hub) invite(f inviteForm) (Invitation, *errs.Error) {
 		if e != nil {
 			return Invitation{}, e
 		}
-		return Invitation{Link: h.doorAddress() + "/connect#" + code}, nil
+		return Invitation{Link: h.doorAddress() + "/connect#" + code, Moved: true}, nil
 	}
 	// a new person under a name that we reach would share what the old one can do
 	_, unreached := peers.Find(h.dir, f.Name)

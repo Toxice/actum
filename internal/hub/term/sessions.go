@@ -115,7 +115,7 @@ func (r sessionRow) title() string {
 	if r.talk == nil {
 		return titled(r.a)
 	}
-	return titled(r.a) + " and " + titled(r.b)
+	return whose(r.a) + " and " + whose(r.b)
 }
 
 func newest(k *hub.Talk) time.Time {
@@ -582,7 +582,7 @@ func (m *model) rowLine(r sessionRow, sel bool) string {
 	switch {
 	case m.w < narrow:
 		if r.talk != nil {
-			name += " ╌ " + titled(r.b)
+			name += " ╌ " + whose(r.b)
 		}
 		line += on(l.Bold).Render(name)
 	case m.w >= wide:
@@ -667,18 +667,18 @@ func (m *model) status(k *hub.Talk) string {
 	by, to := "your", []string{k.B, k.A}
 	if last.From != "" {
 		to = []string{other(k, last.From)}
-		by = titled(last.From) + "'s"
+		by = whose(last.From) + "'s"
 	}
 	switch last.State {
 	case "waiting":
 		if last.From == "" {
 			return "Not read by both sessions yet."
 		}
-		return titled(to[0]) + " has not read it yet."
+		return whose(to[0]) + " has not read it yet."
 	case "read":
 		for _, n := range to {
 			if m.session(n).Status == "working" {
-				return titled(n) + " has " + by + " last message and is working."
+				return whose(n) + " has " + by + " last message and is working."
 			}
 		}
 	}
@@ -754,7 +754,7 @@ func author(x hub.Message) string {
 	if p, _ := far(x.From); p != "" && x.Person {
 		return tidy(show(p))
 	}
-	return titled(x.From)
+	return whose(x.From) // never "You", nor the name of one of ours
 }
 
 // boxState is how far the held messages of one conversation were shown. It starts again when what it counted moves,
@@ -822,8 +822,24 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 		intro = l.Bold.Render("Your session ") + bold(from) + " wants to write to " + bold(to) + "."
 		wrote = "Your " + bold(from) + " wrote to " + bold(to) + "."
 	}
+	// held both ways, with a friend: a yes also sends our own agent's words, so each says where it goes
+	ours, theirs := "", ""
+	for _, x := range list {
+		if p, _ := far(x.From); p != "" {
+			theirs = x.From
+		} else {
+			ours = x.From
+		}
+	}
+	both := friend(k) != "" && ours != "" && theirs != ""
+	if both {
+		intro = l.Bold.Render("Your ") + bold(ours) + " and " + bold(theirs) + " both wrote."
+		wrote = intro
+	}
 	var foot []string
 	switch {
+	case both && k.State == "asked":
+		foot = []string{"If you allow it, later messages arrive without asking.", "Your agent's own permission settings stay as they are."}
 	case k.State == "asked" && !m.session(mine).Asks:
 		foot = []string{"If you allow it, later messages arrive without asking.", "Your agent's own permission settings stay as they are."}
 	case k.State != "asked":
@@ -844,7 +860,17 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 			content = append(content, "")
 		}
 		if len(list) > 1 || x.Person { // what a friend typed never passes for their agent's words
-			content = append(content, l.Dim.Render(author(x)+", "+x.At.Local().Format("15:04")+":"))
+			label := author(x) + ", " + x.At.Local().Format("15:04")
+			if both {
+				if p, _ := far(x.From); p != "" {
+					label += ", goes to your " + titled(ours)
+				} else {
+					label += ", goes to " + tidy(show(friend(k)))
+				}
+			}
+			for _, line := range wrap([]string{label + ":"}, tw) {
+				content = append(content, l.Dim.Render(line))
+			}
 		}
 		text, ok := textLines(x.Text)
 		if !ok {

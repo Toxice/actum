@@ -121,7 +121,7 @@ func (h *Hub) newAddress(link string, old peers.Reach) *errs.Error {
 		return unreachable()
 	case status == http.StatusForbidden:
 		return errs.New("duplicate_name", "you are connected as "+strconv.Quote(old.Name)+" already",
-			"ask them for a new link for a changed address, or choose another name for someone new")
+			"ask them for a new link for a changed address, or choose another name for someone new; for the same name, forget them on the page first (o opens it), then connect again")
 	case status == http.StatusTooManyRequests:
 		return errs.New("too_many_requests", "the other hub takes no requests right now", "wait a minute and try again")
 	case status != http.StatusOK || err != nil:

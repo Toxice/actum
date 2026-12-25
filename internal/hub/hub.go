@@ -45,7 +45,7 @@ type Hub struct {
 	dir     string      // the hub folder
 	address string      // our door on this computer; others see doorAddress
 	myName  string      // the name we give when we ask to connect; "" is the computer account's
-	watched func() bool // is a page open
+	watched func() bool // is someone looking
 	exe     string      // what the icon starts; "" is this program
 
 	links    sync.Mutex // pending.json and asking

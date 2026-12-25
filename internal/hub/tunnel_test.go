@@ -188,6 +188,9 @@ func TestOpenFails(t *testing.T) {
 			if address != "" || code(e) != x.code || !strings.Contains(e.Message+e.Fix, x.text) {
 				t.Fatal(address, e)
 			}
+			if x.mode == "missing" && !strings.HasSuffix(e.Fix, "then start the hub again from a new terminal") {
+				t.Error(e.Fix)
+			}
 			if strings.ContainsRune(e.Message, 0x1b) || len(e.Message) > 300 || strings.Contains(e.Message, "Requesting") {
 				t.Fatalf("shown: %q", e.Message)
 			}
@@ -320,5 +323,22 @@ func TestOpenNeedsALogin(t *testing.T) {
 	c.want(403, "POST", "/api/open", `{"url":"https://hub.invalid"}`, "Origin", "https://evil.example")
 	if c.state().Door != c.hub.address {
 		t.Fatal(c.state().Door)
+	}
+}
+
+// A wrapper's children would go on after the hub has closed: only the program itself is started.
+func TestOpenWrapper(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("wrappers that are not an .exe are a thing of Windows")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cloudflared.cmd"), []byte("@echo off\r\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	d := opener(t)
+	_, e := d.hub.Open("")
+	if code(e) != "tunnel_missing" || !strings.Contains(e.Message, "not an .exe") || !strings.Contains(e.Fix, "winget") {
+		t.Fatal(e)
 	}
 }

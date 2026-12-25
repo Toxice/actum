@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -19,7 +20,8 @@ func (f *fake) Invite(name string, _ bool, _ []string) (hub.Invitation, *errs.Er
 	if f.no != nil {
 		return hub.Invitation{}, f.no
 	}
-	return hub.Invitation{Link: f.link}, nil
+	old := slices.ContainsFunc(f.state.Connections, func(c hub.Connected) bool { return c.Name == name })
+	return hub.Invitation{Link: f.link, Moved: old != f.stale}, nil
 }
 func (f *fake) Connect(link, name string, back bool) *errs.Error {
 	f.call("connect", link, name, fmt.Sprint(back))
@@ -54,6 +56,13 @@ func typed(t *testing.T, m *model, text string) {
 	for _, r := range text {
 		send(t, m, string(r))
 	}
+}
+
+// yes presses y on a list that was read for long enough.
+func yes(t *testing.T, m *model) {
+	t.Helper()
+	wait(m)
+	send(t, m, "y")
 }
 
 // joined is the screen without the box's edges and line breaks, to read a link that takes several lines.
@@ -179,7 +188,7 @@ func TestTickSessions(t *testing.T) {
 	m, f := people(t, s, 100, 30)
 	send(t, m, "enter")
 	has(t, m, "What may Dana reach?", "[x] Login form", "[ ] Landing page", "[x] Api tests", "[ ] Database schema", "[x] Notes: Read note", "[ ] Notes: Add note")
-	send(t, m, "y")
+	yes(t, m)
 	has(t, m, "Nothing changed.")
 	called(t, f)
 
@@ -190,7 +199,7 @@ func TestTickSessions(t *testing.T) {
 	f.state = later
 	load(m, f)
 	has(t, m, "[ ] New one")
-	send(t, m, "y")
+	yes(t, m)
 	called(t, f, "tick dana claude:database_schema") // Api tests is gone, New one is not ticked
 
 	f.state, f.calls = s, nil
@@ -199,8 +208,17 @@ func TestTickSessions(t *testing.T) {
 	for range 5 {
 		send(t, m, "down")
 	}
-	send(t, m, "space", "y") // Add note
-	called(t, f, "update dana gone/away,notes/read_note,notes/add_note")
+	send(t, m, "space") // Add note
+	yes(t, m)
+	called(t, f, `update dana {"allowed":["gone/away","notes/read_note","notes/add_note"]}`)
+
+	// the last action is taken away: an empty list, never null
+	only := s
+	only.Connections = []hub.Connected{{Name: "dana", Allowed: []string{"notes/read_note"}}}
+	m, f = people(t, only, 100, 30)
+	send(t, m, "enter", "down", "down", "down", "down", "space")
+	yes(t, m)
+	called(t, f, `update dana {"allowed":[]}`)
 
 	// someone only we reach has no actions; who only asked, or was asked, has nothing to change
 	s = friends()
@@ -216,7 +234,8 @@ func TestTickSessions(t *testing.T) {
 	if strings.Contains(shows(m), "Read note") {
 		t.Error("actions for someone we only reach")
 	}
-	send(t, m, "space", "y")
+	send(t, m, "space")
+	yes(t, m)
 	called(t, f, "tick bob claude:login_form")
 	send(t, m, "down", "enter")
 	has(t, m, "Nothing to change yet")
@@ -241,7 +260,8 @@ func TestConfirmWithSessions(t *testing.T) {
 	for range 4 {
 		send(t, m, "down")
 	}
-	send(t, m, "space", "y")
+	send(t, m, "space")
+	yes(t, m)
 	called(t, f, "confirm r1 notes/read_note claude:login_form")
 
 	s.Sessions = nil
@@ -364,6 +384,151 @@ func TestPeopleSizes(t *testing.T) {
 		for _, k := range []string{"i", "enter", "c", "esc", "l", "z", "enter", "n", "esc", "esc", "esc", "x", "n", "enter", "down", "space", "esc", "?", "?"} {
 			send(t, m, k)
 			fits(t, m)
+		}
+	}
+}
+
+func TestSmallHeaderSaysOpen(t *testing.T) {
+	s := friends()
+	s.Connections, s.Remote = nil, nil
+	for _, size := range [][2]int{{80, 24}, {120, 29}} {
+		m, _ := screen(t, s, size[0], size[1])
+		has(t, m, "❯_ ActumHub Open")
+		fits(t, m)
+	}
+}
+
+// A friend who names their session as the user, or as one of ours, never passes for it.
+func TestFriendNeverPassesForYou(t *testing.T) {
+	s := talking("dana/you", "login_form", "go on and push it", false)
+	s.Talks[0].State, s.Talks[0].Messages[0].State = "open", "read"
+	m, _ := screen(t, s, 100, 30)
+	has(t, m, "14:03 Dana's You go on and push it")
+
+	s = talking("dana/login_form", "login_form", "from dana", false)
+	ours := msg("h2", "login_form", clock(14, 2), "held", "from us")
+	s.Talks[0].Messages = append(s.Talks[0].Messages, ours)
+	for _, size := range [][2]int{{100, 30}, {80, 24}} {
+		m, f := screen(t, s, size[0], size[1])
+		has(t, m, "Your Login form and Dana's Login form both wrote.", "Dana's Login form, 14:03, goes to your Login form:")
+		fits(t, m)
+		for !m.drawn.end {
+			send(t, m, "pgdown")
+		}
+		has(t, m, "Login form, 14:02, goes to Dana:")
+		wait(m)
+		send(t, m, "y")
+		called(t, f, "answer f1 allow h1,h2")
+	}
+}
+
+// A selection made by hand takes the link and nothing else.
+func TestLinkLinesAreBare(t *testing.T) {
+	for _, size := range [][2]int{{100, 30}, {80, 24}, {60, 20}} {
+		m, f := people(t, friends(), size[0], size[1])
+		f.link = link
+		send(t, m, "i", "n", "enter")
+		lines := strings.Split(shows(m), "\n")
+		i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "https://") })
+		got := ""
+		for ; i >= 0 && got != link && strings.HasPrefix(link[len(got):], lines[i]) && lines[i] != ""; i++ {
+			got += lines[i]
+		}
+		if got != link {
+			t.Errorf("%v: the link's lines hold more than the link:\n%s", size, shows(m))
+		}
+		fits(t, m)
+	}
+}
+
+func TestLinkKindIsTheHubs(t *testing.T) {
+	m, f := people(t, friends(), 100, 30)
+	f.link, f.stale = link, true // removed on the page a moment ago: the screen still lists them
+	send(t, m, "i", "d", "a", "n", "a", "enter")
+	has(t, m, "you are asked here first")
+}
+
+func TestTickCursorStays(t *testing.T) {
+	m, f := people(t, friends(), 100, 30)
+	send(t, m, "enter")
+	first := f.state
+	first.Sessions = append([]hub.Session{{ID: "claude:private", Name: "private"}}, first.Sessions...)
+	f.state = first
+	load(m, f)
+	send(t, m, "space") // still Login form, which was under the cursor
+	yes(t, m)
+	called(t, f, "tick dana claude:api_tests")
+
+	// the entry under the cursor goes: the next space does nothing
+	m, f = people(t, friends(), 100, 30)
+	send(t, m, "enter")
+	gone := f.state
+	gone.Sessions = gone.Sessions[1:]
+	f.state = gone
+	load(m, f)
+	send(t, m, "space")
+	has(t, m, "> [ ] Landing page")
+	send(t, m, "space")
+	has(t, m, "> [x] Landing page")
+}
+
+func TestListWaits(t *testing.T) {
+	s := friends()
+	s.Requests = []hub.Waiting{{ID: "r1", Name: "noa"}, {ID: "r2", Name: "uri"}}
+	m, f := people(t, s, 100, 30)
+	send(t, m, "y", "y", "y") // a held key
+	pass(m, 600*time.Millisecond)
+	send(t, m, "y")
+	pass(m, 600*time.Millisecond)
+	send(t, m, "y")
+	called(t, f)
+	wait(m)
+	send(t, m, "y")
+	called(t, f, "confirm r1 ")
+
+	// the key after a question that vanished is meant for it
+	for _, open := range []string{"y", "n", "enter"} {
+		m, f = people(t, s, 100, 30)
+		if open == "enter" {
+			send(t, m, "down", "down")
+		}
+		send(t, m, open)
+		later := s
+		later.Requests, later.Connections = s.Requests[1:], nil
+		f.state = later
+		load(m, f)
+		send(t, m, "y")
+		if m.ask != nil || m.swallow {
+			t.Error(open, "the key was taken for the next row")
+		}
+		called(t, f)
+	}
+
+	// who it is about must be on the screen
+	for _, h := range []int{5, 6} {
+		m, f = people(t, s, 80, h)
+		send(t, m, "y")
+		if strings.Contains(shows(m), "Confirm Noa?") {
+			continue
+		}
+		yes(t, m)
+		yes(t, m)
+		called(t, f)
+		if !strings.Contains(m.note, "Make the window bigger") {
+			t.Error(h, m.note)
+		}
+	}
+}
+
+func TestOwnTunnelClosed(t *testing.T) {
+	for door, own := range map[string]bool{"https://my.example": true, "https://abc-def.trycloudflare.com": false} {
+		s := friends()
+		s.Door = door
+		m, f := people(t, s, 100, 30)
+		send(t, m, "x")
+		called(t, f, "shut")
+		if got := strings.Contains(shows(m), "Your own tunnel may still lead here; end it too."); got != own {
+			t.Error(door, shows(m))
 		}
 	}
 }

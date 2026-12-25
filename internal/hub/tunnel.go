@@ -254,8 +254,13 @@ func installHint() string {
 // shortcut: a hub that is killed leaves cloudflared running; use a job object or a process group if that is seen.
 func (h *Hub) tunnel(ctx context.Context) (address string, ended <-chan struct{}, e *errs.Error) {
 	program, err := exec.LookPath("cloudflared")
+	fix := "use an address of your own: actum open --url https://..., or " + installHint() + ", then start the hub again from a new terminal"
 	if err != nil {
-		return "", nil, errs.New("tunnel_missing", "the program cloudflared is not installed", installHint()+", or use an address of your own: actum open --url https://...")
+		return "", nil, errs.New("tunnel_missing", "the program cloudflared is not installed", fix)
+	}
+	// a wrapper's own children would go on, with the address, after the hub has closed
+	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(program), ".exe") {
+		return "", nil, errs.New("tunnel_missing", "cloudflared on the PATH is not an .exe ("+program+"), so ActumHub could not end it", fix)
 	}
 	// ours and empty: with a config of the user's own, every request is answered "not found"
 	config := filepath.Join(h.dir, "cloudflared.yml")

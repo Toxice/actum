@@ -10,11 +10,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/hub"
 	"github.com/toxice/actum/internal/peers"
 )
 
@@ -141,4 +145,104 @@ func (l *lockedBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.String()
+}
+
+// openFake is a hub whose answers the test decides.
+type openFake struct {
+	mu     sync.Mutex
+	calls  []string
+	door   string
+	states int           // looks that still work
+	broken int           // looks that fail after them; -1 for all
+	opens  chan struct{} // Open answers once this is closed
+}
+
+func (f *openFake) call(s string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, s)
+}
+
+func (f *openFake) did() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return strings.Join(f.calls, " ")
+}
+
+func (f *openFake) Open(string) (string, *errs.Error) {
+	if f.opens != nil {
+		<-f.opens
+	}
+	f.call("opened")
+	return f.door, nil
+}
+
+func (f *openFake) Shut() *errs.Error { f.call("shut"); return nil }
+
+func (f *openFake) State() (hub.State, *errs.Error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.states > 0 {
+		f.states--
+	} else if f.broken != 0 {
+		f.broken--
+		return hub.State{}, errs.New("hub_not_running", "the hub does not answer", "start it again: actum hub")
+	}
+	return hub.State{Door: f.door, Checked: true}, nil
+}
+
+func quick(t *testing.T) {
+	a, b, c := lookEvery, lookFor, openWait
+	lookEvery, lookFor, openWait = 10*time.Millisecond, 200*time.Millisecond, 2*time.Second
+	t.Cleanup(func() { lookEvery, lookFor, openWait = a, b, c })
+}
+
+func TestOpenClosesOnEveryWayOut(t *testing.T) {
+	if !slices.Contains(openSignals, os.Signal(syscall.SIGHUP)) {
+		t.Error("a closed terminal leaves the hub open")
+	}
+	quick(t)
+
+	// Ctrl+C while it opens: the close may overtake the open, so it is closed again after the answer
+	f := &openFake{door: "https://hub.invalid", opens: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var out, errOut lockedBuffer
+	code := make(chan int, 1)
+	go func() { code <- keepOpen(ctx, f, "", &out, &errOut) }()
+	for end := time.Now().Add(5 * time.Second); f.did() != "shut"; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal(f.did())
+		}
+	}
+	close(f.opens)
+	if got := <-code; got != 0 || f.did() != "shut opened shut" {
+		t.Fatal(got, f.did(), errOut.String())
+	}
+
+	// one look that fails is not the end
+	f = &openFake{door: "https://hub.invalid", states: 1, broken: 2}
+	ctx, cancel = context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	out, errOut = lockedBuffer{}, lockedBuffer{}
+	if got := keepOpen(ctx, f, "", &out, &errOut); got != 0 || f.did() != "opened shut" || strings.Contains(out.String(), "own tunnel") {
+		t.Fatal(got, f.did(), errOut.String(), out.String())
+	}
+
+	// looks that go on failing: it is closed if it can be, and the user hears that it may not be
+	f = &openFake{door: "https://hub.invalid", states: 1, broken: -1}
+	out, errOut = lockedBuffer{}, lockedBuffer{}
+	got := keepOpen(context.Background(), f, "", &out, &errOut)
+	if got != 1 || f.did() != "opened shut" || !strings.Contains(errOut.String(), "may still be open") || !strings.Contains(errOut.String(), "actum hub --terminal") {
+		t.Fatal(got, f.did(), errOut.String())
+	}
+
+	// an address of the user's own: their tunnel is not ours to end
+	f = &openFake{door: "https://hub.invalid"}
+	ctx, cancel = context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	out = lockedBuffer{}
+	if got := keepOpen(ctx, f, "https://hub.invalid", &out, &errOut); got != 0 || !strings.Contains(out.String(), "Closed.\nYour own tunnel may still lead here; end it too.") {
+		t.Fatal(got, out.String())
+	}
 }

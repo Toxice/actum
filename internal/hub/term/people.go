@@ -28,6 +28,8 @@ type question struct {
 	was            map[string]bool // ticked when the list was opened
 	listed         map[string]bool // offered when the list was opened
 	at             string          // the tick under the cursor
+	whole          bool            // who it is about is on the screen
+	since          time.Time       // since when; a y counts a second later
 }
 
 // invitation is the box with a link to send. The link is a secret: it is nowhere else.
@@ -84,7 +86,8 @@ func (m *model) peopleKey(k string, at row) (cmd tea.Cmd, done bool) {
 		}
 	case "y", "n":
 		if m.isRequest(at.key) && !m.busy {
-			m.ask = &question{id: at.key, name: at.name, refuse: k == "n", sessions: true, acts: true, ticked: map[string]bool{}}
+			q := &question{id: at.key, name: at.name, refuse: k == "n", sessions: true, acts: true, ticked: map[string]bool{}}
+			q.at, m.ask = m.first(q), q
 		}
 	case "enter":
 		m.change(at)
@@ -96,8 +99,12 @@ func (m *model) peopleKey(k string, at row) (cmd tea.Cmd, done bool) {
 	case "x":
 		switch {
 		case m.opening != 0 || strings.HasPrefix(m.state.Door, "https://"):
-			c := m.c
-			if cmd = m.do("Closing...", "ActumHub is closed to other computers.", c.Shut); cmd != nil {
+			c, ran := m.c, "ActumHub is closed to other computers."
+			// shortcut: an own quick tunnel of Cloudflare passes for ours; have the hub say it if that is seen
+			if d := m.state.Door; strings.HasPrefix(d, "https://") && !strings.HasSuffix(d, ".trycloudflare.com") {
+				ran += " Your own tunnel may still lead here; end it too."
+			}
+			if cmd = m.do("Closing...", ran, c.Shut); cmd != nil {
 				m.opening = 0
 			}
 			return cmd, true
@@ -152,7 +159,7 @@ func (m *model) change(at row) {
 			q.ticked[o.key], q.was[o.key] = true, true
 		}
 	}
-	m.ask = q
+	q.at, m.ask = m.first(q), q
 }
 
 // checkAsk closes a list whose request or person is gone, and drops the ticks of what is gone from it.
@@ -161,6 +168,8 @@ func (m *model) checkAsk() {
 	if q == nil {
 		return
 	}
+	// the next key was meant for a question that is gone
+	defer func() { m.swallow = m.swallow || m.ask == nil }()
 	switch {
 	case !q.edit && !m.isRequest(q.id):
 		m.ask, m.note = nil, q.name+"'s request is gone; nothing was sent."
@@ -202,18 +211,35 @@ func (m *model) choices(q *question) (out []choice) {
 	return out
 }
 
+func (m *model) first(q *question) string {
+	if c := m.choices(q); len(c) > 0 {
+		return c[0].key
+	}
+	return ""
+}
+
 // answer is a key while a question is open.
 func (m *model) answer(k string) tea.Cmd {
 	q, c := m.ask, m.c
 	if k == "n" || k == "esc" {
-		m.ask = nil
+		m.ask, m.note = nil, ""
 		return nil
+	}
+	if k == "y" && !q.refuse {
+		switch {
+		case !q.whole:
+			m.note = "Make the window bigger to see who this is about."
+			return nil
+		case m.clock().Sub(q.since) < boxTime: // a key that is held down starts the second again each time
+			q.since, m.note = m.clock(), "Read the list first, then press y."
+			return nil
+		}
 	}
 	offered := m.choices(q)
 	i := max(0, slices.IndexFunc(offered, func(o choice) bool { return o.key == q.at }))
 	switch {
 	case k == "y" && !m.busy:
-		m.ask = nil
+		m.ask, m.note = nil, ""
 		if q.refuse {
 			return m.do("Refusing "+q.name+"...", "Refused "+q.name+".", func() *errs.Error { return c.Refuse(q.id) })
 		}
@@ -242,7 +268,7 @@ func (m *model) answer(k string) tea.Cmd {
 			return nil
 		}
 		if !sameActs { // a tick for what no agent offered just now, as of a broken file, stays
-			var kept []string
+			kept := []string{}
 			for _, x := range m.connection(q.id).Allowed {
 				if !q.listed[x] && !slices.Contains(allowed, x) {
 					kept = append(kept, x)
@@ -267,8 +293,10 @@ func (m *model) answer(k string) tea.Cmd {
 	case k == "down":
 		q.at = offered[min(len(offered)-1, i+1)].key
 	case k == "space":
-		q.at = offered[i].key
-		q.ticked[q.at] = !q.ticked[q.at]
+		if offered[i].key == q.at {
+			q.ticked[q.at] = !q.ticked[q.at]
+		}
+		q.at = offered[i].key // else the entry under the cursor went: this press only shows where it is now
 	}
 	return nil
 }
@@ -346,11 +374,10 @@ func (m *model) entered() tea.Cmd {
 		if text == "" {
 			return nil
 		}
-		old := m.connection(text) != nil && !m.connection(text).Other
 		m.busy, m.note = true, "Making a link..."
 		return func() tea.Msg {
 			got, e := c.Invite(text, false, nil)
-			return invitedMsg{invitation{text, got.Link, old}, e}
+			return invitedMsg{invitation{text, got.Link, got.Moved}, e}
 		}
 	case "@name":
 		if text == "" {
@@ -519,7 +546,8 @@ func (m *model) linkBox(room int) []string {
 	tw := w - 6
 	intro := wrap([]string{"Send " + who + " this link. It works once, for 24 hours."}, tw)
 	var link []string
-	for _, x := range strings.Split(ansi.Hardwrap(look.Clean(in.link), tw, true), "\n") {
+	// the link's lines are as wide as the window and stand outside the frame, so that a selection by hand holds only them
+	for _, x := range strings.Split(ansi.Hardwrap(look.Clean(in.link), m.w, true), "\n") {
 		link = append(link, l.Accent.Underline(true).Render(x))
 	}
 	after := "When " + who + " uses it, you are asked here first. Until you say yes and tick a session, " + who + " reaches nothing."
@@ -538,10 +566,14 @@ func (m *model) linkBox(room int) []string {
 	buttons := []string{key.Render(" c ") + " Copy the link   " + key.Render(" Esc ") + " Close"}
 
 	parts := [][]string{intro, link, explain, closed, buttons}
+	at := 0 // where the link starts
 	join := func(gap bool) (out []string) {
-		for _, p := range parts {
+		for i, p := range parts {
 			if len(p) > 0 && len(out) > 0 && gap {
 				out = append(out, "")
+			}
+			if i == 1 {
+				at = len(out)
 			}
 			out = append(out, p...)
 		}
@@ -560,7 +592,9 @@ func (m *model) linkBox(room int) []string {
 	if len(body)+2 > room {
 		return small
 	}
-	return m.boxedAt(w, "Invite "+who, body, false)
+	out := m.boxedAt(w, "Invite "+who, body, false)
+	copy(out[1+at:], link) // below the top edge
+	return out
 }
 
 // confirmLines is the list to tick, moved so that the cursor is in sight.
@@ -569,7 +603,11 @@ func (m *model) confirmLines(body int) []string {
 	top := []string{"Confirm " + q.name + "? They can reach nothing until you tick it"}
 	if q.edit {
 		top = []string{"What may " + q.name + " reach?"}
-	} else if i := slices.IndexFunc(m.state.Requests, func(r hub.Waiting) bool { return r.ID == q.id }); i >= 0 && m.state.Requests[i].BackInvite {
+	}
+	first := len(wrap(top, m.w-4)) // the lines that say who it is about
+	whole := first <= body
+	body = max(1, body)
+	if i := slices.IndexFunc(m.state.Requests, func(r hub.Waiting) bool { return r.ID == q.id }); !q.edit && i >= 0 && m.state.Requests[i].BackInvite {
 		top = append(top, "They also sent a way to reach them; to use it, confirm on the page.")
 	}
 	if q.sessions && len(m.state.Sessions) == 0 {
@@ -615,6 +653,12 @@ func (m *model) confirmLines(body int) []string {
 	if len(top)+room+len(warn) > body {
 		top = top[:max(0, body-room-len(warn))]
 	}
+	if whole = whole && first <= len(top); !whole {
+		q.since = time.Time{}
+	} else if q.since.IsZero() {
+		q.since = m.clock()
+	}
+	q.whole = whole
 	out := append(append(top, window(list, cursor-room/2, room)...), warn...)
 	for i := range out {
 		out[i] = "  " + out[i]

@@ -378,9 +378,8 @@ func TestControlAgents(t *testing.T) {
 func TestControlWatched(t *testing.T) {
 	t.Parallel()
 	c := newControlRig(t)
-	c.want(200, "GET", "/api/state", "", "X-Actum-Login", "", "X-Actum-Hub", c.hub.key)
 	if c.hub.pageOpen() {
-		t.Error("the control key is not a page")
+		t.Error("nothing was asked yet")
 	}
 	c.state()
 	c.clock.add(9 * time.Second)
@@ -1258,5 +1257,46 @@ func TestRunBrokenFileKeepsItsName(t *testing.T) {
 	}
 	if got := allowed(t, c); got != "planner/ask" {
 		t.Fatal(got)
+	}
+}
+
+// A screen that asks with the control key is someone watching too.
+func TestControlScreenWatches(t *testing.T) {
+	t.Parallel()
+	c := newControlRig(t)
+	c.want(200, "GET", "/api/state", "", "X-Actum-Login", "", "X-Actum-Hub", c.hub.key)
+	if !c.hub.pageOpen() {
+		t.Error("nobody watches")
+	}
+}
+
+func TestControlAllowedNull(t *testing.T) {
+	t.Parallel()
+	c := newControlRig(t)
+	if _, e := c.hub.book.AddOther("bob"); e != nil {
+		t.Fatal(e)
+	}
+	ticks := []string{"notes/read"}
+	if e := c.hub.book.Update("bob", &ticks, nil, nil); e != nil {
+		t.Fatal(e)
+	}
+	allowed := func() []string {
+		conns, _, _ := c.hub.book.Snapshot()
+		return conns[0].Allowed
+	}
+	if got := c.want(400, "PATCH", "/api/connections/bob", `{"allowed":null}`); !strings.Contains(got, "validation_error") {
+		t.Error(got)
+	}
+	c.want(200, "PATCH", "/api/connections/bob", `{"paused":false}`)
+	if len(allowed()) != 1 {
+		t.Fatal("changed:", allowed())
+	}
+	sent, err := json.Marshal(Change{Allowed: &[]string{}})
+	if err != nil || string(sent) != `{"allowed":[]}` {
+		t.Fatal(string(sent), err)
+	}
+	c.want(200, "PATCH", "/api/connections/bob", string(sent))
+	if len(allowed()) != 0 {
+		t.Fatal("still allowed:", allowed())
 	}
 }

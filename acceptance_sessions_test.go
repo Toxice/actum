@@ -260,7 +260,7 @@ func TestTwoComputers(t *testing.T) {
 	got, hubEnv := fakeAgy(t)
 	noFiles := func(int) []string { return nil }
 	startHub(t, a.dir, nil, noFiles)
-	hubB := startHub(t, b.dir, hubEnv, noFiles)
+	startHub(t, b.dir, hubEnv, noFiles)
 	claude, google := a.claude("c1"), b.google()
 	const claudeIn = `{"session_id":"c1","permission_mode":"default"}`
 	const googleIn = `{"conversationId":"g1"}`
@@ -323,9 +323,6 @@ func TestTwoComputers(t *testing.T) {
 	if e := dial(t, a.dir).Confirm(request, nil, []string{own}, 0, false); e != nil {
 		t.Fatal(e)
 	}
-	// with no page open, B's hub asks again only after a minute; a hub that starts asks at once
-	hubB.stop()
-	startHub(t, b.dir, hubEnv, noFiles)
 	until(t, "B to hear of the confirm", func() bool { return len(b.state().Reach) == 1 })
 	// the ticks from before the confirm are gone: a new person inherits nothing
 	b.says(google, "not_ticked", "send", "dana/api_work", "EARLY-TEXT")
@@ -355,7 +352,7 @@ func TestTwoComputers(t *testing.T) {
 	a.says(claude, "It is #2F6FED.", "read")
 
 	a.hook(claude, "claude", "UserPromptSubmit", claudeIn)
-	// B's hub started again, so its session was away until the hooks; wait until A has heard otherwise
+	// wait until A has heard that B's session is idle
 	until(t, "A to see B's session idle", func() bool { return lists(a, claude, "sam/landing_page  Antigravity  idle") })
 	a.says(claude, "Sent to sam/landing_page.", "send", "sam/landing_page", "And the corners?")
 	until(t, "the second question, with no yes", func() bool { return strings.Contains(pushed(), "And the corners?") })

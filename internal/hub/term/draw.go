@@ -101,8 +101,11 @@ func (m *model) header() []string {
 	switch {
 	case slow != "":
 		mark += "  " + l.Good.Render("Open") + "  " + slow
-	case public && len(names) > 0:
-		mark += "  " + l.Good.Render("Open") + l.Dim.Render("  "+strings.Join(names, ", "))
+	case public:
+		mark += "  " + l.Good.Render("Open")
+		if len(names) > 0 {
+			mark += l.Dim.Render("  " + strings.Join(names, ", "))
+		}
 	case len(names) > 0:
 		mark += "  " + l.Dim.Render(strings.Join(names, ", "))
 	}
@@ -275,7 +278,7 @@ func (m *model) draw() (string, *tea.Cursor) {
 	case m.help:
 		mid = m.boxed("All keys", wrap(allKeys, min(70, m.w)-6), false)
 	case m.ask != nil && !m.ask.refuse:
-		mid = m.confirmLines(max(1, room))
+		mid = m.confirmLines(room)
 	case m.tab == sessionsTab:
 		mid = m.sessionLines(room)
 	case m.tab == peopleTab:

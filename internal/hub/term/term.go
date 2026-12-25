@@ -240,7 +240,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *model) got(msg stateMsg) {
 	if msg.e != nil {
 		m.lost, m.state, m.ask, m.note, m.detail = msg.e, nil, nil, "", false
-		m.swallow = m.swallow || m.refusing != "" || m.opens
+		m.swallow = m.swallow || m.refusing != "" || m.opens || m.ask != nil
 		m.refusing, m.drawn, m.invited, m.opens, m.opening = "", nil, nil, false, 0
 		return
 	}

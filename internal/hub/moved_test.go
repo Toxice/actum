@@ -151,7 +151,7 @@ func TestMovedLinkForged(t *testing.T) {
 		}
 	}
 	// the code went through the hub in between, so it is used now
-	if e := b.hub.Connect(link, "alice", false); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "changed address") {
+	if e := b.hub.Connect(link, "alice", false); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "changed address") || !strings.Contains(e.Fix, "forget them on the page first (o opens it), then connect again") {
 		t.Fatal(e)
 	}
 }
@@ -230,5 +230,15 @@ func TestMovedCodes(t *testing.T) {
 	}
 	if r := post(invite(), nonce); r.status != 200 {
 		t.Fatal("a good one is always taken:", r.status)
+	}
+}
+
+func TestInvitationSaysMoved(t *testing.T) {
+	t.Parallel()
+	a, _ := connected(t)
+	for name, moved := range map[string]bool{"bob": true, "noa": false} {
+		if got, e := a.hub.invite(inviteForm{Name: name}); e != nil || got.Moved != moved {
+			t.Error(name, got.Moved, e)
+		}
 	}
 }

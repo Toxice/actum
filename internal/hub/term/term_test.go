@@ -1,6 +1,7 @@
 package term
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +19,7 @@ type fake struct {
 	err   *errs.Error
 	calls []string
 	link  string      // what Invite answers
+	stale bool        // the screen's list of connections is behind the hub's
 	no    *errs.Error // why Invite and Connect are refused
 }
 
@@ -40,7 +42,9 @@ func (f *fake) Confirm(id string, allowed, sessions []string, _ int, back bool) 
 func (f *fake) Refuse(id string) *errs.Error { return f.call("refuse", id) }
 func (f *fake) Update(name string, c hub.Change) *errs.Error {
 	if c.Allowed != nil {
-		return f.call("update", name, strings.Join(*c.Allowed, ","))
+		sent, _ := json.Marshal(c) // nil and empty are not the same to the hub
+		f.calls = append(f.calls, "update "+name+" "+string(sent))
+		return nil
 	}
 	if *c.Paused {
 		return f.call("pause", name)
@@ -117,7 +121,8 @@ func load(m *model, f *fake) {
 
 func newTest(stops bool) (*model, *fake) {
 	f := &fake{state: sample()}
-	m := &model{c: f, stops: stops, color: true, w: 80, h: 24, tick: func() tea.Cmd { return nil }}
+	m := &model{c: f, stops: stops, color: true, w: 80, h: 24, tick: func() tea.Cmd { return nil },
+		now: func() time.Time { return at }}
 	m.dial = func() (client, *errs.Error) { return f, nil }
 	load(m, f)
 	return m, f
@@ -135,13 +140,13 @@ func TestConfirm(t *testing.T) {
 	send(t, m, "tab", "y")
 	has(t, m, "Confirm Dana? They can reach nothing until you tick it", "[ ] Notes: Read note", "[ ] Planner: Plan day", "confirm on the page")
 	called(t, f)
-	send(t, m, "y")
+	yes(t, m)
 	called(t, f, "confirm r1 ")
 
 	f.calls = nil
 	send(t, m, "y", "down", "space", "down", "space", "space")
 	has(t, m, "[x] Notes: Add note", "[ ] Planner: Plan day")
-	send(t, m, "y")
+	yes(t, m)
 	called(t, f, "confirm r1 notes/add_note")
 
 	f.calls = nil

@@ -15,9 +15,26 @@ import (
 	"github.com/toxice/actum/internal/peers"
 )
 
+// every way the user can end the command closes the hub; SIGHUP is a terminal that is closed
+var openSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
+
+// Vars so that the tests can shorten them.
+var (
+	lookEvery = 2 * time.Second
+	lookFor   = 10 * time.Second // of looks that fail, before the command gives up
+	openWait  = 5 * time.Second  // for the answer of Open, after Ctrl+C
+)
+
+// opener is what keepOpen uses of hub.Client.
+type opener interface {
+	Open(url string) (string, *errs.Error)
+	Shut() *errs.Error
+	State() (hub.State, *errs.Error)
+}
+
 // cmdOpen keeps the running hub reachable from outside until Ctrl+C.
 func cmdOpen(args []string, stdout, stderr io.Writer) int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), openSignals...)
 	defer stop()
 	return openUntil(ctx, args, stdout, stderr)
 }
@@ -49,18 +66,43 @@ func openUntil(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	if e != nil {
 		return fail(e)
 	}
+	return keepOpen(ctx, c, *own, stdout, stderr)
+}
+
+// keepOpen opens the hub and watches it until ctx ends or it is closed elsewhere.
+func keepOpen(ctx context.Context, c opener, own string, stdout, stderr io.Writer) int {
+	fail := func(e *errs.Error) int {
+		printErrs(stderr, []*errs.Error{e}, nil, false)
+		return 1
+	}
+	closed := func() {
+		fmt.Fprintln(stdout, "Closed.")
+		if own != "" {
+			fmt.Fprintln(stdout, "Your own tunnel may still lead here; end it too.")
+		}
+	}
 	var address string
+	var e *errs.Error
 	opened := make(chan *errs.Error, 1)
 	go func() {
-		a, e := c.Open(*own)
+		a, e := c.Open(own)
 		address = a
 		opened <- e
 	}()
 	select {
 	case <-ctx.Done(): // Ctrl+C while cloudflared starts
-		if e := c.Shut(); e != nil {
+		e = c.Shut()
+		select { // the close may have overtaken the open: close again after its answer
+		case <-opened:
+		case <-time.After(openWait):
+		}
+		if again := c.Shut(); again != nil {
+			e = again
+		}
+		if e != nil {
 			return fail(e)
 		}
+		closed()
 		return 0
 	case e = <-opened:
 	}
@@ -72,23 +114,33 @@ func openUntil(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		fmt.Fprintln(stdout, "A new address can take a minute to work.")
 	}
 	fmt.Fprintln(stdout, "Ctrl+C closes it.")
-	look := time.NewTicker(2 * time.Second)
+	look := time.NewTicker(lookEvery)
 	defer look.Stop()
+	var failing time.Time // since when the looks fail
 	for {
 		select {
 		case <-ctx.Done():
 			if e := c.Shut(); e != nil {
 				return fail(e)
 			}
-			fmt.Fprintln(stdout, "Closed.")
+			closed()
 			return 0
 		case <-look.C:
 			s, e := c.State()
 			if e != nil {
-				return fail(e)
+				if failing.IsZero() {
+					failing = time.Now()
+				}
+				if time.Since(failing) < lookFor {
+					continue
+				}
+				_ = c.Shut() // the error below holds either way
+				return fail(errs.New(e.Code, "the hub may still be open to the internet, as it does not answer: "+e.Message, "see it with: actum hub --terminal; "+e.Fix))
 			}
+			failing = time.Time{}
 			if s.Door != address { // cloudflared ended, or it was closed elsewhere
-				fmt.Fprintln(stdout, "Closed. To open it again: actum open")
+				closed()
+				fmt.Fprintln(stdout, "To open it again: actum open")
 				return 1
 			}
 		}
