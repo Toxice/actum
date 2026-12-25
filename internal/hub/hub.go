@@ -84,6 +84,17 @@ type Options struct {
 	Port  int
 	Open  bool
 	Out   io.Writer
+	// NoLink keeps the sign-in link out of Out: an agent that reads it could answer for the user
+	NoLink bool
+}
+
+// shown is what Out says after "Hub: " for a link, and the line that follows it.
+func (o Options) shown(link string) (address, note string) {
+	if !o.NoLink {
+		return link, ""
+	}
+	address, _, _ = strings.Cut(link, "#")
+	return address, "The sign-in link is not shown inside an agent's session. Open ActumHub from a terminal of your own: actum hub\n"
 }
 
 // Run serves the hub until ctx ends. With a hub already running for this folder, it gives that one's page.
@@ -339,7 +350,8 @@ func takeLock(ctx context.Context, lock *os.File, dir string, o Options) (done b
 			c.http.Timeout = probeWait
 			var link string
 			if link, e = c.Login(); e == nil {
-				io.WriteString(o.Out, "The hub runs already.\nHub: "+link+"\n")
+				address, note := o.shown(link)
+				io.WriteString(o.Out, "The hub runs already.\nHub: "+address+"\n"+note)
 				if len(o.Files) > 0 {
 					io.WriteString(o.Out, "The files you named were not added. To add them, stop the running hub and start it with them.\n")
 				}
@@ -379,7 +391,11 @@ func OpenBrowser(link string) error { return openBrowser(link) }
 func openPage(o Options, link string) {
 	if o.Open {
 		if err := openBrowser(link); err != nil {
-			io.WriteString(o.Out, "No browser could be opened; open the link yourself.\n")
+			advice := "; open the link yourself."
+			if o.NoLink {
+				advice = "."
+			}
+			io.WriteString(o.Out, "No browser could be opened"+advice+"\n")
 		}
 	}
 }
@@ -408,7 +424,8 @@ func (h *Hub) report(o Options) {
 	if o.Open {
 		opens = "   (opens in your browser)"
 	}
-	io.WriteString(o.Out, "Hub: "+link+opens+"\nAgents: "+strings.Join(names, ", ")+"\n"+broken.String()+"Outside: closed.\n")
+	address, note := o.shown(link)
+	io.WriteString(o.Out, "Hub: "+address+opens+"\n"+note+"Agents: "+strings.Join(names, ", ")+"\n"+broken.String()+"Outside: closed.\n")
 	openPage(o, link)
 }
 

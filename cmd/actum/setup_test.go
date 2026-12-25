@@ -235,3 +235,22 @@ func TestSessionHookNeverExits2ByMistake(t *testing.T) {
 		t.Error(usage)
 	}
 }
+
+func TestSetupRefusesAnAgyBatchFile(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("a batch file is a thing of Windows")
+	}
+	w := newSetup(t, "claude")
+	if err := os.WriteFile(filepath.Join(w.fakes, "agy.cmd"), []byte("@exit 0\r\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, code := w.run("", false, "--yes")
+	if got := w.ran(); code != 1 || !strings.Contains(out, ".exe") || strings.Contains(out, "agy plugin") || !strings.HasPrefix(got, "claude ") {
+		t.Fatal(code, out, got)
+	}
+	for _, f := range w.files() {
+		if strings.Contains(f, "antigravity") {
+			t.Fatal(w.files())
+		}
+	}
+}

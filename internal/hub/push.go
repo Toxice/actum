@@ -6,7 +6,9 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -28,12 +30,25 @@ func (p Push) good() bool {
 		p.Token != "" && !strings.ContainsRune(p.Token, 0)
 }
 
+// Agy is the program of Antigravity. On Windows only an .exe will do: cmd.exe, which runs a batch file, cuts a text
+// at its first line break and reads commands in it.
+func Agy() (string, error) {
+	path, err := exec.LookPath("agy")
+	if err != nil {
+		return "", errors.New("the agy program of Antigravity is not installed")
+	}
+	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(path), ".exe") {
+		return "", errors.New("agy on the PATH is not an .exe (" + path + "), so ActumHub cannot use it: install Antigravity's own agy.exe")
+	}
+	return path, nil
+}
+
 // pushAntigravity writes text to a session with Antigravity's own program. Its output is dropped and the two secrets go
 // only into its environment, so that no error can hold them.
 func pushAntigravity(ctx context.Context, p Push, text string) error {
-	agy, err := exec.LookPath("agy")
+	agy, err := Agy()
 	if err != nil {
-		return errors.New("the agy program of Antigravity is not installed")
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

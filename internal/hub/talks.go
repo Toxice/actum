@@ -32,6 +32,7 @@ const (
 	refusedLife = 24 * time.Hour
 	waitGrace   = 30 * time.Second
 	workLife    = 30 * time.Minute
+	maxTries    = 3 // of one message: pushes that fail, or wakes that no read follows
 )
 
 // Session is an agent's session that its user shared.
@@ -105,6 +106,12 @@ type storedSession struct {
 	Push *Push `json:"push,omitempty"`
 }
 
+// tries counts how often the same message was tried. Memory only: a restart starts again.
+type tries struct {
+	message string
+	n       int
+}
+
 // Talks is the store. Every change is saved before it is kept, as in Book.
 type Talks struct {
 	mu            sync.Mutex
@@ -114,6 +121,7 @@ type Talks struct {
 	s             talkState
 	waits         map[string]chan struct{} // by session id: the one wait that is attached
 	pushing, down map[string]bool          // by session id: a push runs; the last one failed
+	failed, woke  map[string]tries         // by session id: of its oldest message that was pushed, its newest that woke it
 	ctx           context.Context          // ends when Close is called
 	stop          context.CancelFunc
 	pushes        sync.WaitGroup
@@ -126,7 +134,8 @@ func OpenTalks(dir string, now func() time.Time, push func(context.Context, Push
 		return nil, err
 	}
 	t := &Talks{path: filepath.Join(dir, "talks.json"), now: now, push: push,
-		waits: map[string]chan struct{}{}, pushing: map[string]bool{}, down: map[string]bool{}}
+		waits: map[string]chan struct{}{}, pushing: map[string]bool{}, down: map[string]bool{},
+		failed: map[string]tries{}, woke: map[string]tries{}}
 	t.ctx, t.stop = context.WithCancel(context.Background())
 	data, err := os.ReadFile(t.path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -143,7 +152,10 @@ func OpenTalks(dir string, now func() time.Time, push func(context.Context, Push
 		return nil, errs.New("internal_error", t.path+" cannot be read: "+err.Error(), "repair "+t.path+", or delete it and share the sessions again")
 	}
 	for _, s := range f.Sessions {
-		s.Session.Push, s.Status = s.Push, "away"
+		s.Session.Push = s.Push
+		if s.Status != "working" { // one in a turn must not be written to; workLife ends it
+			s.Status = "away"
+		}
 		t.s.sessions = append(t.s.sessions, s.Session)
 	}
 	t.s.talks = f.Talks
@@ -164,6 +176,8 @@ func (t *Talks) Close() {
 // status is what s is now: a silent session is away although nothing said so.
 func (t *Talks) status(s Session, now time.Time) string {
 	switch {
+	case t.failed[s.ID].n >= maxTries: // until it is shared again
+		return "away"
 	case s.Status == "working":
 		if now.Sub(s.Seen) > workLife {
 			return "away"
@@ -233,7 +247,7 @@ func (t *Talks) kick() {
 	}
 	now := t.now()
 	for _, s := range t.s.sessions {
-		if s.Push != nil && !t.pushing[s.ID] && !t.down[s.ID] && t.status(s, now) != "working" && len(t.s.waiting(s.Name)) > 0 {
+		if s.Push != nil && !t.pushing[s.ID] && !t.down[s.ID] && t.failed[s.ID].n < maxTries && t.status(s, now) != "working" && len(t.s.waiting(s.Name)) > 0 {
 			t.pushing[s.ID] = true
 			t.pushes.Add(1)
 			go t.pushTo(s.ID)
@@ -263,13 +277,12 @@ func (t *Talks) pushTo(id string) {
 			agents[x.Name] = x.Agent
 		}
 	}
-	t.mu.Unlock()
 	if len(list) == 0 || s.Push == nil {
-		t.mu.Lock()
-		delete(t.pushing, id)
+		delete(t.pushing, id) // under the same lock, or a message sent in between is not seen
 		t.mu.Unlock()
 		return
 	}
+	t.mu.Unlock()
 	mark, n := newMark(), 1
 	for n < len(list) && lineLength(Frame(s.Name, list[:n+1], agents, mark)) < maxPushLine {
 		n++
@@ -280,16 +293,23 @@ func (t *Talks) pushTo(id string) {
 	e := t.change(func(st *talkState, now time.Time) *errs.Error {
 		delete(t.pushing, id)
 		i := st.session(id)
-		if i < 0 || t.ctx.Err() != nil {
+		if i < 0 || err != nil && t.ctx.Err() != nil { // a push that arrived is recorded
 			return nil
 		}
 		x := &st.sessions[i]
 		if err != nil {
 			if x.Push != nil && *x.Push == *s.Push { // else it was shared again meanwhile: try the new values
 				t.down[id], x.Status = true, "away"
+				f := t.failed[id]
+				if f.message != list[0].ID {
+					f = tries{message: list[0].ID}
+				}
+				f.n++
+				t.failed[id] = f
 			}
 			return nil
 		}
+		delete(t.failed, id)
 		if x.Status == "away" {
 			x.Status = "idle"
 		}
@@ -348,6 +368,19 @@ func (s *talkState) hold(name string) {
 		for j := range s.talks[i].Messages {
 			if m := &s.talks[i].Messages[j]; m.From != "" && m.State == "waiting" && slices.Contains(m.Left, name) {
 				m.State = "held"
+			}
+		}
+	}
+}
+
+// forgetYes makes the conversations of name wait for the user again. A refusal and the user's pause stay.
+func (s *talkState) forgetYes(name string) {
+	s.hold(name)
+	for i := range s.talks {
+		if k := &s.talks[i]; (k.A == name || k.B == name) && k.State != "refused" {
+			k.Allowed, k.EachTime = false, false
+			if k.State == "open" {
+				k.State = "asked"
 			}
 		}
 	}
@@ -461,6 +494,7 @@ func (t *Talks) Share(s Session) *errs.Error {
 			}
 			st.sessions = slices.Delete(st.sessions, i, i+1)
 			took = true
+			st.forgetYes(s.Name) // the user said yes to that session, not to this one
 		}
 		i := st.session(s.ID)
 		if i >= 0 {
@@ -483,6 +517,7 @@ func (t *Talks) Share(s Session) *errs.Error {
 			st.hold(s.Name)
 		}
 		delete(t.down, s.ID)
+		delete(t.failed, s.ID)
 		if i >= 0 {
 			st.sessions[i] = s
 		} else {
@@ -532,6 +567,10 @@ func (t *Talks) Mark(id, status string, asks bool) {
 			x.Status, x.Asks, x.Seen = status, asks, now
 			if status == "away" {
 				t.down[id] = true
+				if c := t.waits[id]; c != nil { // or its next request would bring the session back
+					delete(t.waits, id)
+					wake(c)
+				}
 			} else {
 				delete(t.down, id)
 			}
@@ -548,12 +587,19 @@ func cleanText(text string) (string, *errs.Error) {
 	if len(text) > maxText || !utf8.ValidString(text) {
 		return "", bad
 	}
+	var kept rune // the last one kept
 	text = strings.Map(func(r rune) rune {
 		// the user approves what they see: nothing invisible but the two joiners that languages and emoji need
 		hidden := unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d' || r >= 0xe0000 && r <= 0xe007f
-		if r != '\n' && r != '\t' && (unicode.IsControl(r) || hidden) {
+		// these show nothing either, and could carry a text of their own
+		hidden = hidden || r == '\u2800' || unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) || r != '\ufe0f' && unicode.Is(unicode.Variation_Selector, r)
+		joiner := func(r rune) bool { return r == '\u200c' || r == '\u200d' }
+		// no two in a row; an emoji has a U+FE0F and then a joiner
+		doubled := joiner(kept) && (joiner(r) || r == '\ufe0f') || kept == '\ufe0f' && r == '\ufe0f'
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || hidden) || doubled {
 			return -1
 		}
+		kept = r
 		return r
 	}, escapes.ReplaceAllString(text, ""))
 	if strings.TrimSpace(text) == "" {
@@ -680,8 +726,17 @@ func (t *Talks) Wait(ctx context.Context, id string) (n int, again bool) {
 			return 0, true
 		}
 		if s := t.s.sessions[i]; t.status(s, t.now()) != "working" {
-			if n := len(t.s.waiting(s.Name)); n > 0 {
-				return n, false
+			if list := t.s.waiting(s.Name); len(list) > 0 {
+				// a wake that no read follows is not repeated for ever
+				w, newest := t.woke[id], list[len(list)-1].ID
+				if w.message != newest {
+					w = tries{message: newest}
+				}
+				if w.n < maxTries {
+					w.n++
+					t.woke[id] = w
+					return len(list), false
+				}
 			}
 		}
 		t.mu.Unlock()
@@ -717,21 +772,29 @@ func (t *Talks) Ack(id string, messages []string) *errs.Error {
 			return notShared()
 		}
 		s.read(s.sessions[i].Name, messages)
+		delete(t.woke, id) // it reads: what is left may wake it again
 		return nil
 	})
 }
 
-// Answer is the user's word on a conversation: allow, each (again: off), refuse, pause, go_on.
-func (t *Talks) Answer(id, how string) *errs.Error {
+// Answer is the user's word on a conversation: allow, each (again: off), refuse, pause, go_on. last is the id of the
+// newest message the user saw: allow and each release nothing that came after it.
+func (t *Talks) Answer(id, how, last string) *errs.Error {
 	return t.change(func(s *talkState, now time.Time) *errs.Error {
 		k, e := s.talk(id)
 		if e != nil {
 			return e
 		}
+		seen := -1
+		if how == "allow" || how == "each" {
+			if seen = slices.IndexFunc(k.Messages, func(m letter) bool { return m.ID == last }); seen < 0 {
+				return errs.New("validation_error", "which messages this answers cannot be told", "look at the conversation again, then answer")
+			}
+		}
 		// move gives the held messages of the agents their new state
 		move := func(to string) {
 			for i := range k.Messages {
-				if m := &k.Messages[i]; m.From != "" && (m.State == "held" || to == "refused" && m.State == "waiting") {
+				if m := &k.Messages[i]; m.From != "" && (m.State == "held" && (to == "refused" || i <= seen) || to == "refused" && m.State == "waiting") {
 					m.State = to
 				}
 			}

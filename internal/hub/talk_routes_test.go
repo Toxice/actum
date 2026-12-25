@@ -93,7 +93,7 @@ func TestTalkOverTheClient(t *testing.T) {
 	if s := state(); len(s.Talks) != 1 || s.Talks[0].State != "asked" || s.Talks[0].Messages[0].State != "held" {
 		t.Fatalf("%+v", s.Talks)
 	}
-	if e := c.Answer(r.Talk, "allow"); e != nil {
+	if e := c.Answer(r.Talk, "allow", r.Message); e != nil {
 		t.Fatal(e)
 	}
 	if s := state(); s.Talks[0].State != "open" || s.Talks[0].Messages[0].State != "waiting" {
@@ -122,7 +122,7 @@ func TestTalkOverTheClient(t *testing.T) {
 	if list, e := c.Take(a); e != nil || len(list) != 1 || list[0].From != "" {
 		t.Fatal(list, e)
 	}
-	if e := c.Answer(r.Talk, "pause"); e != nil {
+	if e := c.Answer(r.Talk, "pause", r.Message); e != nil {
 		t.Fatal(e)
 	}
 
@@ -150,7 +150,7 @@ func TestTalkOverTheClient(t *testing.T) {
 	status("unknown_session", 404, "POST", "/api/sessions/claude:two/send", `{"to":"nobody","text":"x"}`)
 	status("not_shared", 404, "DELETE", "/api/sessions/claude:nobody", "")
 	status("validation_error", 400, "POST", "/api/talks/"+r.Talk+"/nonsense", "")
-	if e := c.Answer(r.Talk, "refuse"); e != nil {
+	if e := c.Answer(r.Talk, "refuse", r.Message); e != nil {
 		t.Fatal(e)
 	}
 	status("talk_refused", 409, "POST", "/api/sessions/claude:two/send", `{"to":"one","text":"x"}`)
@@ -164,7 +164,7 @@ func TestTalkOverTheClient(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e := c.Answer(r2.Talk, "allow"); e != nil {
+	if e := c.Answer(r2.Talk, "allow", r2.Message); e != nil {
 		t.Fatal(e)
 	}
 	select {
@@ -235,7 +235,7 @@ func TestWaitAsksAgainAndLetsGo(t *testing.T) { // not parallel: it changes wait
 		time.Sleep(5 * waitSlice)
 		r, e := talks.Send("claude:one", "two", "hello")
 		if e == nil {
-			e = talks.Answer(r.Talk, "allow")
+			e = talks.Answer(r.Talk, "allow", r.Message)
 		}
 		if e != nil {
 			t.Error(e)

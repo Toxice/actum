@@ -49,7 +49,13 @@ func cmdHub(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	o := hub.Options{Files: pos, Port: *port, Open: !*quiet, Out: stdout}
+	// a sign-in link that an agent reads would let it answer for the user
+	agent := os.Getenv("CLAUDE_CODE_SESSION_ID") != "" || os.Getenv("ANTIGRAVITY_CONVERSATION_ID") != ""
+	if agent && *terminal {
+		printErrs(stderr, []*errs.Error{errs.New("agent_session", "the screen is not opened inside an agent's session", "open it from a terminal of your own: actum hub --terminal")}, nil, false)
+		return 1
+	}
+	o := hub.Options{Files: pos, Port: *port, Open: !*quiet, Out: stdout, NoLink: agent}
 	run := hub.Run
 	if *terminal {
 		run = hubScreen

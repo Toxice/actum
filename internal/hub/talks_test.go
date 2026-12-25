@@ -53,9 +53,20 @@ func (tt talkTest) send(from, to, text string) Receipt {
 	return r
 }
 
+// last is the newest message of the conversation, as a screen that was just drawn shows it.
+func (tt talkTest) last(talk string) string {
+	_, talks := tt.Snapshot()
+	for _, k := range talks {
+		if k.ID == talk && len(k.Messages) > 0 {
+			return k.Messages[len(k.Messages)-1].ID
+		}
+	}
+	return ""
+}
+
 func (tt talkTest) answer(talk, how string) {
 	tt.t.Helper()
-	if e := tt.Answer(talk, how); e != nil {
+	if e := tt.Answer(talk, how, tt.last(talk)); e != nil {
 		tt.t.Fatal(e)
 	}
 }
@@ -707,7 +718,7 @@ func TestManyAtOnce(t *testing.T) {
 		wg.Go(func() {
 			r, e := tt.Send(id, "b", id+" 1")
 			if e == nil {
-				e = tt.Answer(r.Talk, "allow")
+				e = tt.Answer(r.Talk, "allow", r.Message)
 			}
 			if e == nil {
 				_, e = tt.Send(id, "b", id+" 2")

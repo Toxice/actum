@@ -154,7 +154,7 @@ func send(t *testing.T, c *hub.Client, from, to, text string) hub.Receipt {
 	t.Helper()
 	got, e := c.SendMessage(from, to, text)
 	if e == nil && got.State == "held" {
-		e = c.Answer(got.Talk, "allow")
+		e = c.Answer(got.Talk, "allow", got.Message)
 	}
 	if e != nil {
 		t.Fatal(e)
@@ -345,13 +345,16 @@ func TestHookAfterHubRestart(t *testing.T) {
 	waited := make(chan ran, 1)
 	go func() { waited <- hook(dir, "claude", "Stop", claudeIn("c-1", "default")) }()
 	time.Sleep(200 * time.Millisecond)
-	if e := c.Mark("claude:c-1", "working", false); e != nil { // so that the message is not handed out yet
-		t.Fatal(e)
+	before, e := c.SendMessage("claude:c-2", "one", "from before") // held, so it is not handed out yet
+	if e != nil || before.State != "held" {
+		t.Fatal(before, e)
 	}
-	send(t, c, "claude:c-2", "one", "from before")
 	stop()
 	c, _ = startHub(t)
 	start := time.Now()
+	if e := c.Answer(before.Talk, "allow", before.Message); e != nil {
+		t.Fatal(e)
+	}
 	select {
 	case r := <-waited:
 		if r.exit != 2 || r.errOut != "You have 1 message in ActumHub. Read it with: actum read\n" {
@@ -367,11 +370,62 @@ func TestHookAfterHubRestart(t *testing.T) {
 	pushed(t, got, "after the restart")
 }
 
+// The hook of an earlier turn must not change what a later one said, not even after a restart of the hub.
+func TestOldHookLeavesANewTurnAlone(t *testing.T) {
+	dir := newDir(t)
+	c, stop := startHub(t)
+	shareAll(t, c)
+	send(t, c, "claude:c-2", "one", "read")
+	list, _ := c.Take("claude:c-1")
+	if e := c.Ack("claude:c-1", []string{list[0].ID}); e != nil {
+		t.Fatal(e)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	waited := make(chan int, 1)
+	go func() {
+		var o bytes.Buffer
+		waited <- Hook(ctx, "claude", "Stop", strings.NewReader(claudeIn("c-1", "default")), &o, &o, dialer(dir))
+	}()
+	time.Sleep(200 * time.Millisecond)
+	hook(dir, "claude", "UserPromptSubmit", claudeIn("c-1", "bypassPermissions"))
+	stop()
+	c, _ = startHub(t)
+	time.Sleep(retryEvery + time.Second)
+	if s := session(t, c, "claude:c-1"); s.Status != "working" || !s.Asks {
+		t.Errorf("%+v", s)
+	}
+	select {
+	case exit := <-waited:
+		t.Error("woken in the middle of a turn:", exit)
+	default:
+	}
+	cancel()
+	<-waited
+}
+
+// Esc ends a turn without a Stop.
+func TestClaudeInterrupt(t *testing.T) {
+	dir := newDir(t)
+	c, _ := startHub(t)
+	shareAll(t, c)
+	send(t, c, "claude:c-2", "one", "waits")
+	hook(dir, "claude", "UserPromptSubmit", claudeIn("c-1", "default"))
+	if got := hook(dir, "claude", "Interrupt", claudeIn("c-1", "default")); got.exit != 0 || got.out+got.errOut != "" {
+		t.Fatalf("%+v", got)
+	}
+	if s := session(t, c, "claude:c-1"); s.Status != "idle" || s.Asks {
+		t.Fatalf("%+v", s)
+	}
+	if list, _ := c.Take("claude:c-1"); len(list) != 1 {
+		t.Fatal(list)
+	}
+}
+
 func TestPluginsAreValid(t *testing.T) {
 	t.Parallel()
-	const program = `C:\a "b" & c\actum.exe`
+	const program = `C:\a "b" & c\actum"`
 	files := PluginFiles(program)
-	known := map[string][]string{"claude": {"UserPromptSubmit", "Stop", "SessionEnd"}, "antigravity": {"PreInvocation", "Stop"}}
+	known := map[string][]string{"claude": {"UserPromptSubmit", "Stop", "SessionEnd", "Interrupt"}, "antigravity": {"PreInvocation", "Stop"}}
 	var names []string
 	for name, data := range files {
 		names = append(names, name)
@@ -402,13 +456,13 @@ func TestPluginsAreValid(t *testing.T) {
 	var claude struct {
 		Hooks map[string][]struct{ Hooks []command }
 	}
-	if err := json.Unmarshal(files["claude/actum/hooks/hooks.json"], &claude); err != nil || len(claude.Hooks) != 3 {
+	if err := json.Unmarshal(files["claude/actum/hooks/hooks.json"], &claude); err != nil || len(claude.Hooks) != 4 {
 		t.Fatal(claude, err)
 	}
 	for event, list := range claude.Hooks {
 		h := list[0].Hooks[0]
 		if !slices.Contains(known["claude"], event) || h.Command != program || !slices.Equal(h.Args, []string{"session-hook", "claude", event}) ||
-			h.Rewake != (event == "Stop") || event == "Stop" && h.Timeout != 86400 {
+			h.Rewake != (event == "Stop") || event == "Stop" && h.Timeout != 86400 || event == "Interrupt" && h.Timeout != 5 {
 			t.Errorf("%s: %+v", event, h)
 		}
 	}

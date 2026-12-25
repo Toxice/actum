@@ -16,6 +16,7 @@ import (
 
 	"github.com/toxice/actum/internal/bridge"
 	"github.com/toxice/actum/internal/disk"
+	"github.com/toxice/actum/internal/hub"
 )
 
 type agentSetup struct {
@@ -65,11 +66,18 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 			fmt.Fprintf(stdout, "%s is not installed (no %s on the PATH): skipped.\n", a.name, a.program)
 			continue
 		}
+		if a.program == "agy" {
+			if _, err := hub.Agy(); err != nil {
+				fmt.Fprintf(stderr, "%s is skipped: %v.\n", a.name, err)
+				code = 1
+				continue
+			}
+		}
 		agents = append(agents, a)
 	}
 	if len(agents) == 0 {
 		fmt.Fprintln(stdout, "Nothing to do.")
-		return 0
+		return max(code, 0)
 	}
 
 	files := bridge.PluginFiles(self)
@@ -108,7 +116,7 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 		}
 	}
 
-	code = 0
+	code = max(code, 0)
 	var next []string
 next:
 	for _, a := range agents {

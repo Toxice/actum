@@ -30,6 +30,10 @@ type ackForm struct {
 	Messages []string `json:"messages"`
 }
 
+type answerForm struct {
+	Last string `json:"last"`
+}
+
 type writeForm struct {
 	Text string `json:"text"`
 }
@@ -94,7 +98,11 @@ func (h *Hub) talkRoutes(keyed func(string, http.HandlerFunc)) {
 			}
 			e = h.talks.Write(id, f.Text)
 		} else {
-			e = h.talks.Answer(id, op)
+			var f answerForm // only allow and each need it
+			if r.ContentLength != 0 && !body(w, r, &f) {
+				return
+			}
+			e = h.talks.Answer(id, op, f.Last)
 		}
 		respond(w, done, e)
 	})
