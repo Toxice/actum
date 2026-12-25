@@ -1,0 +1,235 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish (e.g. v0.4.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      sha_windows_amd64: ${{ steps.checksums.outputs.windows_amd64 }}
+      sha_linux_amd64: ${{ steps.checksums.outputs.linux_amd64 }}
+      sha_linux_arm64: ${{ steps.checksums.outputs.linux_arm64 }}
+      sha_darwin_arm64: ${{ steps.checksums.outputs.darwin_arm64 }}
+      sha_darwin_amd64: ${{ steps.checksums.outputs.darwin_amd64 }}
+    steps:
+      - name: Resolve release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          case "$TAG" in
+            v*) ;;
+            *)
+              echo "Error: release tag '$TAG' must start with 'v'" >&2
+              exit 1
+              ;;
+          esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Build release binaries
+        run: |
+          mkdir -p dist
+          export CGO_ENABLED=0
+          GOOS=windows GOARCH=amd64 go build -o dist/actum.exe ./cmd/actum
+          GOOS=linux   GOARCH=amd64 go build -o dist/actum-linux ./cmd/actum
+          GOOS=linux   GOARCH=arm64 go build -o dist/actum-linux-arm64 ./cmd/actum
+          GOOS=darwin  GOARCH=arm64 go build -o dist/actum-darwin-arm64 ./cmd/actum
+          GOOS=darwin  GOARCH=amd64 go build -o dist/actum-darwin-amd64 ./cmd/actum
+          ls -lh dist
+
+      - name: Generate SHA256 checksums
+        id: checksums
+        run: |
+          cd dist
+          sha256sum actum.exe actum-linux actum-linux-arm64 actum-darwin-arm64 actum-darwin-amd64 > checksums.txt
+          cat checksums.txt
+          {
+            echo "windows_amd64=$(awk '$2=="actum.exe"{print $1}' checksums.txt)"
+            echo "linux_amd64=$(awk '$2=="actum-linux"{print $1}' checksums.txt)"
+            echo "linux_arm64=$(awk '$2=="actum-linux-arm64"{print $1}' checksums.txt)"
+            echo "darwin_arm64=$(awk '$2=="actum-darwin-arm64"{print $1}' checksums.txt)"
+            echo "darwin_amd64=$(awk '$2=="actum-darwin-amd64"{print $1}' checksums.txt)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "ActumHub $TAG" --generate-notes
+          fi
+
+  update-package-managers:
+    needs: build-and-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check TAP_GITHUB_TOKEN secret
+        id: check_token
+        env:
+          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: |
+          if [ -n "$TAP_GITHUB_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::TAP_GITHUB_TOKEN is not set; skipping automatic updates to Toxice/homebrew-tap and Toxice/scoop-bucket."
+          fi
+
+      - name: Update Homebrew formula (Toxice/homebrew-tap)
+        if: steps.check_token.outputs.enabled == 'true'
+        env:
+          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+          TAG: ${{ needs.build-and-release.outputs.tag }}
+          VERSION: ${{ needs.build-and-release.outputs.version }}
+          SHA_DARWIN_ARM64: ${{ needs.build-and-release.outputs.sha_darwin_arm64 }}
+          SHA_DARWIN_AMD64: ${{ needs.build-and-release.outputs.sha_darwin_amd64 }}
+          SHA_LINUX_AMD64: ${{ needs.build-and-release.outputs.sha_linux_amd64 }}
+          SHA_LINUX_ARM64: ${{ needs.build-and-release.outputs.sha_linux_arm64 }}
+        run: |
+          git clone "https://x-access-token:${TAP_GITHUB_TOKEN}@github.com/Toxice/homebrew-tap.git" tap-repo
+          mkdir -p tap-repo/Formula
+          cat > tap-repo/Formula/actum.rb <<EOF
+          class Actum < Formula
+            desc "Open-source hub that lets coding agents talk and work together"
+            homepage "https://github.com/Toxice/actum"
+            version "${VERSION}"
+            license "MIT"
+
+            on_macos do
+              on_arm do
+                url "https://github.com/Toxice/actum/releases/download/${TAG}/actum-darwin-arm64", using: :nounzip
+                sha256 "${SHA_DARWIN_ARM64}"
+
+                def install
+                  bin.install "actum-darwin-arm64" => "actum"
+                end
+              end
+
+              on_intel do
+                url "https://github.com/Toxice/actum/releases/download/${TAG}/actum-darwin-amd64", using: :nounzip
+                sha256 "${SHA_DARWIN_AMD64}"
+
+                def install
+                  bin.install "actum-darwin-amd64" => "actum"
+                end
+              end
+            end
+
+            on_linux do
+              on_intel do
+                url "https://github.com/Toxice/actum/releases/download/${TAG}/actum-linux", using: :nounzip
+                sha256 "${SHA_LINUX_AMD64}"
+
+                def install
+                  bin.install "actum-linux" => "actum"
+                end
+              end
+
+              on_arm do
+                url "https://github.com/Toxice/actum/releases/download/${TAG}/actum-linux-arm64", using: :nounzip
+                sha256 "${SHA_LINUX_ARM64}"
+
+                def install
+                  bin.install "actum-linux-arm64" => "actum"
+                end
+              end
+            end
+
+            def caveats
+              <<~EOS
+                Connect your coding agents by running:
+                  actum setup
+              EOS
+            end
+
+            test do
+              assert_match "actum #{version}", shell_output("#{bin}/actum version").downcase
+            end
+          end
+          EOF
+          cd tap-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet Formula/actum.rb; then
+            git add Formula/actum.rb
+            git commit -m "chore: update actum to ${TAG}"
+            git push origin HEAD
+          fi
+
+      - name: Update Scoop manifest (Toxice/scoop-bucket)
+        if: steps.check_token.outputs.enabled == 'true'
+        env:
+          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+          TAG: ${{ needs.build-and-release.outputs.tag }}
+          VERSION: ${{ needs.build-and-release.outputs.version }}
+          SHA_WINDOWS_AMD64: ${{ needs.build-and-release.outputs.sha_windows_amd64 }}
+        run: |
+          git clone "https://x-access-token:${TAP_GITHUB_TOKEN}@github.com/Toxice/scoop-bucket.git" scoop-repo
+          mkdir -p scoop-repo/bucket
+          python3 - <<'PY'
+          import json, os, pathlib
+
+          version = os.environ["VERSION"]
+          tag = os.environ["TAG"]
+          sha = os.environ["SHA_WINDOWS_AMD64"]
+
+          manifest = {
+              "version": version,
+              "description": "Open-source hub that lets coding agents talk and work together",
+              "homepage": "https://github.com/Toxice/actum",
+              "license": "MIT",
+              "url": f"https://github.com/Toxice/actum/releases/download/{tag}/actum.exe",
+              "hash": sha,
+              "bin": "actum.exe",
+              "checkver": "github",
+              "autoupdate": {
+                  "url": "https://github.com/Toxice/actum/releases/download/v$version/actum.exe"
+              },
+              "notes": "Connect your coding agents by running: actum setup"
+          }
+
+          path = pathlib.Path("scoop-repo/bucket/actum.json")
+          path.write_text(json.dumps(manifest, indent=4) + "\n", encoding="utf-8")
+          json.loads(path.read_text(encoding="utf-8"))
+          PY
+          cd scoop-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet bucket/actum.json; then
+            git add bucket/actum.json
+            git commit -m "chore: update actum to ${TAG}"
+            git push origin HEAD
+          fi

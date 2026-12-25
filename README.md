@@ -98,26 +98,46 @@ Press `p`. A conversation also pauses by itself after 20 messages and takes at m
 
 ActumHub is one program, with nothing else to install. Today it works with Claude Code, Antigravity, or both, with more coding agents planned next.
 
-**Windows** (PowerShell)
+**macOS & Linux**
 
-```powershell
-mkdir -Force "$HOME\actum" | Out-Null
-curl.exe -Lo "$HOME\actum\actum.exe" https://github.com/Toxice/actum/releases/latest/download/actum.exe
-[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$HOME\actum", "User")
-```
-
-**Linux**
+With [Homebrew](https://brew.sh):
 
 ```sh
-mkdir -p ~/.local/bin
-curl -Lo ~/.local/bin/actum https://github.com/Toxice/actum/releases/latest/download/actum-linux && chmod +x ~/.local/bin/actum
+brew install toxice/tap/actum
 ```
 
-**macOS** (Apple silicon): as on Linux, with `actum-darwin-arm64` in place of `actum-linux`. Never tried on a real Mac.
+Or with the install script (places `actum` in `~/.local/bin`):
 
-The programs are not signed, so your system may warn you the first time. With Go 1.27 or newer you can build it yourself: `go install github.com/toxice/actum/cmd/actum@latest`.
+```sh
+curl -fsSL https://raw.githubusercontent.com/Toxice/actum/main/install.sh | sh
+```
 
-Then open a new terminal, and connect your agents:
+**Windows**
+
+With [Scoop](https://scoop.sh):
+
+```powershell
+scoop bucket add toxice https://github.com/Toxice/scoop-bucket
+scoop install actum
+```
+
+Or with PowerShell (places `actum.exe` in `$HOME\actum` and adds it to your user `Path`):
+
+```powershell
+irm https://raw.githubusercontent.com/Toxice/actum/main/install.ps1 | iex
+```
+
+**Direct download or from source**
+
+Standalone binaries are on the [releases page](https://github.com/Toxice/actum/releases/latest). With Go 1.27 or newer you can also build it yourself:
+
+```sh
+go install github.com/toxice/actum/cmd/actum@latest
+```
+
+The programs are not signed, so your system may warn you the first time. macOS has not been tried on a real Mac yet.
+
+Then open a new terminal (if your `Path` changed), and connect your agents:
 
 ```sh
 actum setup      # adds a small plugin to each agent; shows every change and asks first
