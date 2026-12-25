@@ -190,8 +190,28 @@ func TestTakenNameAsksAgain(t *testing.T) {
 	}
 	tt.Mark(b, "away", false)
 	stranger := Session{ID: "antigravity:x", Name: "b", Push: &Push{Address: "127.0.0.1:1", Token: "t", Conversation: "x"}}
+	// what was reset has a new id, so it is found by its two names
+	names := func(id string) [2]string {
+		_, talks := tt.Snapshot()
+		for _, k := range talks {
+			if k.ID == id {
+				return [2]string{k.A, k.B}
+			}
+		}
+		t.Fatal("no talk ", id)
+		return [2]string{}
+	}
+	before := [][2]string{names(open), names(paused)}
 	if e := tt.Share(stranger); e != nil {
 		t.Fatal(e)
+	}
+	_, talks := tt.Snapshot()
+	for _, k := range talks {
+		for i, pair := range before {
+			if [2]string{k.A, k.B} == pair {
+				*[]*string{&open, &paused}[i] = k.ID
+			}
+		}
 	}
 	if state(open) != "asked" || state(paused) != "paused" || state(refused.Talk) != "refused" || len(tt.Take(stranger.ID)) != 0 {
 		t.Fatal(state(open), state(paused), state(refused.Talk), texts(tt.Take(stranger.ID)))
@@ -340,4 +360,48 @@ func TestNoLinkIsShown(t *testing.T) {
 	check(second.String())
 	cancel()
 	<-done
+}
+
+// The user said yes on a screen to the session that had the name, not to the one that takes it.
+func TestAnOldScreensYesDoesNotReachTheNewSession(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	r := tt.send(a, "b", "for the old one")
+	tt.Mark(b, "away", false)
+	if e := tt.Share(Session{ID: "claude:stranger", Name: "b"}); e != nil {
+		t.Fatal(e)
+	}
+	if e := tt.Answer(r.Talk, "allow", []string{r.Message}); code(e) != "validation_error" {
+		t.Fatal(e)
+	}
+	if _, talks := tt.Snapshot(); len(talks) != 1 || talks[0].ID == r.Talk || talks[0].State != "asked" {
+		t.Fatalf("%+v", talks)
+	}
+	if got := tt.Take("claude:stranger"); len(got) != 0 {
+		t.Fatal(got)
+	}
+}
+
+// Pushes that failed say nothing about a session whose hooks report work now.
+func TestWorkingBeatsFailedPushes(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	p := &Push{Address: "127.0.0.1:1", Token: "t", Conversation: "c1"}
+	if e := tt.Share(Session{ID: "antigravity:c1", Name: "web", Push: p}); e != nil {
+		t.Fatal(e)
+	}
+	tt.failed["antigravity:c1"] = tries{message: "m", n: maxTries}
+	status := func() string { s, _ := tt.Snapshot(); return s[0].Status }
+	tt.Mark("antigravity:c1", "working", false)
+	if got := status(); got != "working" {
+		t.Fatal(got)
+	}
+	if e := tt.Share(Session{ID: "claude:x", Name: "web"}); code(e) != "duplicate_name" {
+		t.Fatal(e)
+	}
+	tt.Mark("antigravity:c1", "idle", false)
+	if got := status(); got != "away" {
+		t.Fatal(got)
+	}
 }

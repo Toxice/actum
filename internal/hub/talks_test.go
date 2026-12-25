@@ -293,7 +293,7 @@ func TestPauseAfterTwenty(t *testing.T) {
 		for range n {
 			tt.send(a, "b", "x")
 		}
-		if _, e := tt.Send(a, "b", "too many"); code(e) != "talk_paused" {
+		if _, e := tt.Send(a, "b", "too many"); code(e) != "talk_paused" || !strings.Contains(e.Fix, "press p in ActumHub") {
 			t.Fatal(e)
 		}
 	}

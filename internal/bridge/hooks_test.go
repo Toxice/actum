@@ -421,11 +421,27 @@ func TestClaudeInterrupt(t *testing.T) {
 	}
 }
 
+// A turn that ends in an API error runs StopFailure instead of Stop, and its input says no permission mode.
+func TestClaudeStopFailure(t *testing.T) {
+	dir := newDir(t)
+	c, _ := startHub(t)
+	shareAll(t, c)
+	for mode, asks := range map[string]bool{"default": false, "bypassPermissions": true} {
+		hook(dir, "claude", "UserPromptSubmit", claudeIn("c-1", mode))
+		if got := hook(dir, "claude", "StopFailure", claudeIn("c-1", "")); got.exit != 0 || got.out+got.errOut != "" {
+			t.Fatalf("%+v", got)
+		}
+		if s := session(t, c, "claude:c-1"); s.Status != "idle" || s.Asks != asks {
+			t.Fatalf("%s: %+v", mode, s)
+		}
+	}
+}
+
 func TestPluginsAreValid(t *testing.T) {
 	t.Parallel()
 	const program = `C:\a "b" & c\actum"`
 	files := PluginFiles(program)
-	known := map[string][]string{"claude": {"UserPromptSubmit", "Stop", "SessionEnd", "Interrupt"}, "antigravity": {"PreInvocation", "Stop"}}
+	known := map[string][]string{"claude": {"UserPromptSubmit", "Stop", "SessionEnd", "Interrupt", "StopFailure"}, "antigravity": {"PreInvocation", "Stop"}}
 	var names []string
 	for name, data := range files {
 		names = append(names, name)
@@ -456,13 +472,13 @@ func TestPluginsAreValid(t *testing.T) {
 	var claude struct {
 		Hooks map[string][]struct{ Hooks []command }
 	}
-	if err := json.Unmarshal(files["claude/actum/hooks/hooks.json"], &claude); err != nil || len(claude.Hooks) != 4 {
+	if err := json.Unmarshal(files["claude/actum/hooks/hooks.json"], &claude); err != nil || len(claude.Hooks) != 5 {
 		t.Fatal(claude, err)
 	}
 	for event, list := range claude.Hooks {
 		h := list[0].Hooks[0]
 		if !slices.Contains(known["claude"], event) || h.Command != program || !slices.Equal(h.Args, []string{"session-hook", "claude", event}) ||
-			h.Rewake != (event == "Stop") || event == "Stop" && h.Timeout != 86400 || event == "Interrupt" && h.Timeout != 5 {
+			h.Rewake != (event == "Stop") || event == "Stop" && h.Timeout != 86400 || (event == "Interrupt" || event == "StopFailure") && h.Timeout != 5 {
 			t.Errorf("%s: %+v", event, h)
 		}
 	}
