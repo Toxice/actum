@@ -241,8 +241,8 @@ func (c *Client) Ack(id string, messages []string) *errs.Error {
 }
 
 // Answer is the user's word on a conversation, as Talks.Answer takes it.
-func (c *Client) Answer(talk, how, last string) *errs.Error {
-	return c.call("POST", "/api/talks/"+url.PathEscape(talk)+"/"+url.PathEscape(how), answerForm{last}, nil)
+func (c *Client) Answer(talk, how string, seen []string) *errs.Error {
+	return c.call("POST", "/api/talks/"+url.PathEscape(talk)+"/"+url.PathEscape(how), answerForm{seen}, nil)
 }
 
 // Write is the user's own message to both sessions of a conversation.

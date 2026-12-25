@@ -170,6 +170,8 @@ func (m *model) footer() (foot []string, input int) {
 	}
 	var message string
 	switch {
+	case m.writing != "" && m.talk(m.writing) == nil:
+		message = "That conversation is gone. Esc closes this line."
 	case m.state == nil:
 	case m.ask != nil && m.ask.refuse:
 		message = "Refuse " + m.ask.name + "? y/n"
@@ -194,12 +196,21 @@ func (m *model) footer() (foot []string, input int) {
 		keys = []string{"y refuse   n or Esc close"}
 	case m.state != nil && m.ask != nil:
 		keys = []string{"↑↓ move   space tick   y send   n or Esc close"}
-	case m.state != nil && m.tab == sessionsTab:
+	case m.writing != "" || m.state != nil && m.tab == sessionsTab:
 		line, hints := m.sessionFoot()
 		if line != "" {
 			input = len(foot)
 		}
-		foot = append(foot, line, "  "+l.Keys(max(0, m.w-2), hints...))
+		below := "  " + l.Keys(max(0, m.w-2), hints...)
+		// the warning takes the two lines there are, so that the box above does not move
+		if m.writing == "" && m.drawn != nil && m.box.armed != "" {
+			text := wrap([]string{"This text may not be shown whole here. Press " + m.box.armed + " again to allow it anyway."}, max(1, m.w-2))
+			line, below = "  "+l.Waits.Bold(true).Render(text[0]), ""
+			if len(text) > 1 {
+				below = "  " + l.Waits.Bold(true).Render(strings.Join(text[1:], " "))
+			}
+		}
+		foot = append(foot, line, below)
 		if m.h >= 16 {
 			foot = append(foot, "")
 		}

@@ -41,7 +41,7 @@ type client interface {
 	Refuse(id string) *errs.Error
 	Update(name string, change hub.Change) *errs.Error
 	Login() (string, *errs.Error)
-	Answer(talk, how, last string) *errs.Error
+	Answer(talk, how string, seen []string) *errs.Error
 	Write(talk, text string) *errs.Error
 }
 
@@ -66,6 +66,9 @@ func Run(ctx context.Context, c *hub.Client, out *os.File, stops bool, note, ver
 		return errs.New("internal_error", "no hub folder: "+err.Error(), "set ACTUM_HUB_DIR")
 	}
 	m := &model{c: c, stops: stops, note: note, version: version, color: os.Getenv("NO_COLOR") == "", open: hub.OpenBrowser, w: 80, h: 24,
+		redraw: func() tea.Cmd {
+			return tea.Tick(boxTime+50*time.Millisecond, func(time.Time) tea.Msg { return redrawMsg{} })
+		},
 		tick: func() tea.Cmd { return tea.Tick(every, func(time.Time) tea.Msg { return tickMsg{} }) },
 		dial: func() (client, *errs.Error) {
 			c, e := hub.Dial(dir)
@@ -82,7 +85,10 @@ func Run(ctx context.Context, c *hub.Client, out *os.File, stops bool, note, ver
 	return nil
 }
 
-type tickMsg struct{}
+type (
+	tickMsg   struct{}
+	redrawMsg struct{}
+)
 
 type stateMsg struct {
 	c client
@@ -136,6 +142,9 @@ type model struct {
 	back     int      // lines of the conversation that are scrolled away at the end
 	box      boxState // how far the held messages were shown
 	drawn    *drawnBox
+	answered bool           // no further answer until a state that was asked for after it
+	swallow  bool           // the next key was meant for a question that is gone
+	redraw   func() tea.Cmd // draws again when a box has been shown long enough; nil in tests
 }
 
 func (m *model) Init() tea.Cmd { return tea.Batch(m.fetch(), m.tick(), tea.RequestBackgroundColor) }
@@ -161,6 +170,17 @@ func (m *model) fetch() tea.Cmd {
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	_, cmd := m.update(msg)
+	switch msg.(type) {
+	case tea.KeyPressMsg, tea.WindowSizeMsg, stateMsg:
+		if r, ok := m.selected(); m.redraw != nil && ok && m.tab == sessionsTab && len(held(r.talk)) > 0 {
+			return m, tea.Batch(cmd, m.redraw())
+		}
+	}
+	return m, cmd
+}
+
+func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
@@ -197,7 +217,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *model) got(msg stateMsg) {
 	if msg.e != nil {
 		m.lost, m.state, m.ask, m.note, m.detail = msg.e, nil, nil, "", false
-		m.writing, m.refusing, m.drawn = "", "", nil
+		m.swallow = m.swallow || m.refusing != ""
+		m.refusing, m.drawn = "", nil
 		return
 	}
 	m.c, m.lost, m.state = msg.c, nil, &msg.s
@@ -205,10 +226,10 @@ func (m *model) got(msg stateMsg) {
 		m.ask, m.note = nil, q.name+"'s request is gone; nothing was sent."
 	}
 	if m.refusing != "" && m.talk(m.refusing) == nil {
-		m.refusing = ""
+		m.refusing, m.swallow = "", true
 	}
-	if m.writing != "" && m.talk(m.writing) == nil {
-		m.writing, m.note = "", "That conversation is gone; nothing was sent."
+	if !m.busy && !m.again { // this one was asked for after the last answer
+		m.answered = false
 	}
 	// each tab keeps its row, or the place where it was
 	for tab := range tabs {
@@ -247,6 +268,9 @@ func (m *model) press(msg tea.KeyPressMsg) tea.Cmd {
 		return tea.Quit
 	case m.writing != "":
 		return m.typing(k, msg.Text)
+	case m.swallow:
+		m.swallow = false
+		return nil
 	case m.help:
 		m.help = false
 		return nil

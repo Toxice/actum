@@ -125,7 +125,11 @@ func TestTwoSessionsTalk(t *testing.T) {
 	answer := func(a, how string) {
 		t.Helper()
 		k := between(a)
-		if e := dial(t, dir).Answer(k.ID, how, k.Messages[len(k.Messages)-1].ID); e != nil {
+		var seen []string
+		for _, x := range k.Messages {
+			seen = append(seen, x.ID)
+		}
+		if e := dial(t, dir).Answer(k.ID, how, seen); e != nil {
 			t.Fatal(e)
 		}
 	}

@@ -19,6 +19,7 @@ import (
 )
 
 const (
+	boxTime  = time.Second // a box must have been on the screen this long before a yes
 	maxDraft = 16 << 10
 	wide     = 90 // from here the rows have the columns of the large screen
 	notHere  = "(not in English, open the session to read it)"
@@ -195,21 +196,25 @@ func (m *model) sessionKey(k string) (cmd tea.Cmd, done bool) {
 	case "y", "a":
 		d := m.drawn
 		switch {
-		case d == nil || talk == nil || d.talk != talk.ID || m.busy: // nothing was shown to say yes to
-		case !d.end:
+		case d == nil || talk == nil || d.talk != talk.ID || m.busy || m.answered: // nothing was shown to say yes to
+		case !d.end || !d.last:
 			m.box.at += d.view
 			m.box.early = true
+		case m.clock().Sub(m.box.since) < boxTime:
+			m.box.since = m.clock() // a key that is held down starts the second again each time
+		case d.unsure && m.box.armed != k:
+			m.box.armed, m.box.since = k, m.clock()
 		default:
 			how := map[string]string{"y": "allow", "a": "each"}[k]
-			c, last := m.c, d.last
-			return m.do("Allowing...", "Allowed.", func() *errs.Error { return c.Answer(d.talk, how, last) }), true
+			c, id, seen := m.c, d.talk, d.seen
+			return m.answerWith("Allowing...", "Allowed.", func() *errs.Error { return c.Answer(id, how, seen) }), true
 		}
 	case "n":
-		if talk != nil && !m.busy && (len(held(talk)) > 0 || talk.State == "asked") {
+		if talk != nil && !m.busy && !m.answered && (len(held(talk)) > 0 || talk.State == "asked") {
 			m.refusing = talk.ID
 		}
 	case "p":
-		if talk == nil || talk.State == "refused" {
+		if talk == nil || talk.State == "refused" || m.answered {
 			return nil, true
 		}
 		how, running, ran := "pause", "Pausing...", "Paused."
@@ -217,11 +222,25 @@ func (m *model) sessionKey(k string) (cmd tea.Cmd, done bool) {
 			how, running, ran = "go_on", "Going on...", "Goes on."
 		}
 		c, id := m.c, talk.ID
-		return m.do(running, ran, func() *errs.Error { return c.Answer(id, how, "") }), true
+		return m.answerWith(running, ran, func() *errs.Error { return c.Answer(id, how, nil) }), true
 	default:
 		return nil, false
 	}
 	return nil, true
+}
+
+// answerWith sends an answer; no other one follows until the screen has the state after it.
+func (m *model) answerWith(running, ran string, f func() *errs.Error) tea.Cmd {
+	cmd := m.do(running, ran, f)
+	m.answered = m.answered || cmd != nil
+	return cmd
+}
+
+func (m *model) clock() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
 }
 
 // scrollBy moves what is below the rows: the held messages, or the conversation.
@@ -240,7 +259,7 @@ func (m *model) refuseTalk(k string) tea.Cmd {
 		m.refusing = ""
 	case k == "y" && !m.busy:
 		m.refusing = ""
-		return m.do("Refusing...", "Refused.", func() *errs.Error { return c.Answer(id, "refuse", "") })
+		return m.answerWith("Refusing...", "Refused.", func() *errs.Error { return c.Answer(id, "refuse", nil) })
 	}
 	return nil
 }
@@ -253,7 +272,7 @@ func (m *model) typing(k, text string) tea.Cmd {
 	case "esc":
 		m.writing = ""
 	case "enter":
-		if m.busy {
+		if m.busy || m.talk(m.writing) == nil {
 			return nil
 		}
 		id, sent := m.writing, string(d)
@@ -351,6 +370,9 @@ func (m *model) sessionFoot() (input string, keys [][2]string) {
 	waiting := len(held(r.talk)) > 0
 	open := m.w >= narrow || m.detail
 	switch {
+	case m.writing != "" && m.talk(m.writing) == nil:
+		input, _ = m.inputLine()
+		return input, [][2]string{{"Esc", "close"}}
 	case m.writing != "":
 		input, _ = m.inputLine()
 		keys = [][2]string{{"Enter", "send"}, {"Esc", "leave"}}
@@ -361,9 +383,11 @@ func (m *model) sessionFoot() (input string, keys [][2]string) {
 	case !ok:
 		return "", [][2]string{{"Tab", "next"}, {"?", "all keys"}, {"q", leave}}
 	case waiting && open:
-		if m.box.early {
-			keys = [][2]string{{"read to the end", "first"}, {"PgDn", "more"}, {"n", "refuse"}, {"q", leave}}
-			return "", keys
+		switch d := m.drawn; {
+		case m.box.early && d != nil && (!d.end || !d.last):
+			return "", [][2]string{{"read to the end", "first"}, {"PgDn", "more"}, {"n", "refuse"}, {"q", leave}}
+		case d != nil && d.end && d.last && m.clock().Sub(m.box.since) < boxTime && m.box.armed == "":
+			return "", [][2]string{{"read it", "first"}, {"n", "refuse"}, {"↑↓", "choose"}, {"Tab", "next"}, {"q", leave}}
 		}
 		each := "ask me each time"
 		if r.talk.EachTime {
@@ -441,11 +465,7 @@ func (m *model) last(k *hub.Talk) (string, bool) {
 	case len(k.Messages) == 0:
 		return "", false
 	}
-	now := time.Now
-	if m.now != nil {
-		now = m.now
-	}
-	switch d := now().Sub(newest(k)); {
+	switch d := m.clock().Sub(newest(k)); {
 	case d < time.Minute:
 		return "now", false
 	case d < time.Hour:
@@ -653,18 +673,44 @@ func (m *model) conversation(r sessionRow, room int) []string {
 }
 
 // boxState is how far the held messages of one conversation were shown. It starts again when what it counted moves,
-// and when another message is held: the lines that were counted may then be other ones.
+// and when other messages are held: the lines that were counted may then be other ones.
 type boxState struct {
-	talk, first, last string
-	width, at, high   int
-	early             bool // y or a was pressed before the end
+	talk, ids       string
+	width, at, high int
+	early           bool      // y or a was pressed before the end
+	page            string    // what the last page shows, "" while it is not shown
+	since           time.Time // when that page came on the screen
+	armed           string    // the key that was pressed once on a text that may not be shown whole
 }
 
 // drawnBox is the box on the screen: a yes is about it and nothing else.
 type drawnBox struct {
-	talk, last string // last is the newest held message that the box holds
-	end        bool   // every line of it has been shown
-	view       int    // lines of it that fit
+	talk      string
+	seen      []string // the held messages that the box holds
+	end, last bool     // every line of it has been shown; the last page is on the screen
+	view      int      // lines of it that fit
+	unsure    bool     // a text may be wider on this terminal than it was measured
+}
+
+// narrowed breaks the lines that are wider than w by either measure: a terminal may count every character of an
+// emoji on its own.
+func narrowed(lines []string, w int) (out []string) {
+	for _, l := range lines {
+		if ansi.StringWidthWc(l) <= w {
+			out = append(out, l)
+			continue
+		}
+		part, used := "", 0
+		for l != "" {
+			c, width := ansi.FirstGraphemeCluster(l, ansi.GraphemeWidth)
+			if width = max(width, ansi.StringWidthWc(c)); used+width > w && part != "" {
+				out, part, used = append(out, part), "", 0
+			}
+			part, used, l = part+c, used+width, l[len(c):]
+		}
+		out = append(out, part)
+	}
+	return out
 }
 
 func (m *model) askedBox(k *hub.Talk, room int) []string {
@@ -692,7 +738,11 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 	foot = append(foot, m.warnings(k.A, k.B)...)
 
 	var content []string
+	var ids []string
+	unsure := false
+	tooWide := func(l string) bool { return ansi.StringWidthWc(l) > tw }
 	for i, x := range list {
+		ids = append(ids, x.ID)
 		if i > 0 {
 			content = append(content, "")
 		}
@@ -704,7 +754,12 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 			content = append(content, wrap(append(text, "You have not seen this text here."), tw)...)
 			continue
 		}
-		text = wrap(text, tw-2)
+		text = narrowed(wrap(text, tw-2), tw-2)
+		if slices.ContainsFunc(text, tooWide) {
+			unsure = true
+			content = append(content, wrap([]string{"(this text cannot be shown here, open the session to read it)", "You have not seen this text here."}, tw)...)
+			continue
+		}
 		text[0] = `"` + text[0]
 		text[len(text)-1] += `"`
 		content = append(content, text...)
@@ -738,17 +793,24 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 	}
 
 	st := &m.box
-	first, last := list[0].ID, list[len(list)-1].ID
-	if st.talk != k.ID || st.first != first || st.last != last || st.width != w {
-		*st = boxState{talk: k.ID, first: first, last: last, width: w}
+	if key := strings.Join(ids, " "); st.talk != k.ID || st.ids != key || st.width != w {
+		*st = boxState{talk: k.ID, ids: key, width: w}
 	}
 	st.at = max(0, min(st.at, total-view))
 	if st.at <= st.high {
 		st.high = max(st.high, st.at+view)
 	}
 	end := st.high >= total
-	st.early = st.early && !end
-	m.drawn = &drawnBox{talk: k.ID, last: last, end: end, view: view}
+	last := st.at+view >= total
+	page := ""
+	if end && last {
+		page = strings.Join(slices.Concat(head, content[st.at:], dim), "\n")
+	}
+	if page != st.page {
+		st.page, st.since, st.armed = page, m.clock(), ""
+	}
+	st.early = st.early && (page == "" || m.clock().Sub(st.since) < boxTime)
+	m.drawn = &drawnBox{talk: k.ID, seen: ids, end: end, last: last, view: view, unsure: unsure}
 
 	shown := slices.Clone(content[st.at : st.at+view])
 	if total > r {
