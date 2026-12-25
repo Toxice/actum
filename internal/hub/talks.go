@@ -1,0 +1,779 @@
+// The store of the sessions that agents share, and of what they say to each other (sessions design 5 and 6).
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/toxice/actum/internal/disk"
+	"github.com/toxice/actum/internal/errs"
+)
+
+const (
+	maxText     = 16 << 10
+	maxWaiting  = 200
+	beforePause = 20
+	talkLife    = 7 * 24 * time.Hour // of a message, and of a session that is away
+	refusedLife = 24 * time.Hour
+	waitGrace   = 30 * time.Second
+	workLife    = 30 * time.Minute
+)
+
+// Session is an agent's session that its user shared.
+type Session struct {
+	ID     string    `json:"id"`    // "claude:<session id>" or "antigravity:<conversation id>"
+	Agent  string    `json:"agent"` // "Claude Code", "Antigravity"
+	Name   string    `json:"name"`
+	Folder string    `json:"folder"`
+	Status string    `json:"status"` // working, idle, away
+	Asks   bool      `json:"asks"`   // every message to it waits: it runs without permission questions
+	Blind  bool      `json:"blind"`  // we cannot tell whether it does (Antigravity)
+	Seen   time.Time `json:"seen"`
+	Push   *Push     `json:"-"` // how the hub writes to it; nil for Claude Code, which waits. Stored, never shown
+}
+
+// Message is one text in a conversation. State: held, waiting, read, refused.
+type Message struct {
+	ID    string    `json:"id"`
+	From  string    `json:"from"` // a session's name, or "" for the user
+	Text  string    `json:"text"`
+	At    time.Time `json:"at"`
+	State string    `json:"state"`
+}
+
+// Talk is the conversation of two sessions. State: asked, open, refused, paused.
+type Talk struct {
+	ID       string    `json:"id"`
+	A        string    `json:"a"` // names of the two sessions; A wrote first
+	B        string    `json:"b"`
+	State    string    `json:"state"`
+	EachTime bool      `json:"each_time"`
+	Hour     int       `json:"hour"` // messages in the last hour
+	Messages []Message `json:"messages"`
+}
+
+// Receipt says what became of a sent message. State: held, waiting, or away when nobody listens there.
+type Receipt struct{ Talk, Message, State string }
+
+// talk and letter are a Talk and a Message with what only the store needs.
+type talk struct {
+	ID       string    `json:"id"`
+	A        string    `json:"a"`
+	B        string    `json:"b"`
+	State    string    `json:"state"`
+	EachTime bool      `json:"each_time"`
+	Allowed  bool      `json:"allowed"`
+	Count    int       `json:"count"` // since the last Go on or message of the user
+	Changed  time.Time `json:"changed"`
+	Messages []letter  `json:"messages"`
+}
+
+type letter struct {
+	Message
+	Left []string `json:"left"` // the names that still have to get it
+}
+
+type talkState struct {
+	sessions []Session
+	talks    []talk
+}
+
+// talkFile is what talks.json holds.
+type talkFile struct {
+	Sessions []storedSession `json:"sessions"`
+	Talks    []talk          `json:"talks"`
+}
+
+type storedSession struct {
+	Session
+	Push *Push `json:"push,omitempty"`
+}
+
+// Talks is the store. Every change is saved before it is kept, as in Book.
+type Talks struct {
+	mu            sync.Mutex
+	path          string
+	now           func() time.Time
+	push          func(context.Context, Push, string) error
+	s             talkState
+	waits         map[string]chan struct{} // by session id: the one wait that is attached
+	pushing, down map[string]bool          // by session id: a push runs; the last one failed
+	ctx           context.Context          // ends when Close is called
+	stop          context.CancelFunc
+	pushes        sync.WaitGroup
+}
+
+// OpenTalks reads dir/talks.json; a damaged one is an error. push writes text to a session that has a Push; an error
+// means that it is not there.
+func OpenTalks(dir string, now func() time.Time, push func(context.Context, Push, string) error) (*Talks, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	t := &Talks{path: filepath.Join(dir, "talks.json"), now: now, push: push,
+		waits: map[string]chan struct{}{}, pushing: map[string]bool{}, down: map[string]bool{}}
+	t.ctx, t.stop = context.WithCancel(context.Background())
+	data, err := os.ReadFile(t.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return t, nil
+	}
+	var f *talkFile
+	if err == nil {
+		err = json.Unmarshal(data, &f)
+	}
+	if err == nil && f == nil {
+		err = errors.New("it holds null")
+	}
+	if err != nil {
+		return nil, errs.New("internal_error", t.path+" cannot be read: "+err.Error(), "repair "+t.path+", or delete it and share the sessions again")
+	}
+	for _, s := range f.Sessions {
+		s.Session.Push, s.Status = s.Push, "away"
+		t.s.sessions = append(t.s.sessions, s.Session)
+	}
+	t.s.talks = f.Talks
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.kick()
+	return t, nil
+}
+
+// Close ends all waits and pushes. It is safe to call twice.
+func (t *Talks) Close() {
+	t.mu.Lock()
+	t.stop() // under the mutex, so that no push starts after it
+	t.mu.Unlock()
+	t.pushes.Wait()
+}
+
+// status is what s is now: a silent session is away although nothing said so.
+func (t *Talks) status(s Session, now time.Time) string {
+	switch {
+	case s.Status == "working":
+		if now.Sub(s.Seen) > workLife {
+			return "away"
+		}
+	case s.Push == nil && t.waits[s.ID] == nil && now.Sub(s.Seen) > waitGrace:
+		return "away"
+	}
+	return s.Status
+}
+
+// current is a copy of the state without what has expired.
+func (t *Talks) current(now time.Time) talkState {
+	s := talkState{sessions: slices.Clone(t.s.sessions), talks: slices.Clone(t.s.talks)}
+	var gone []string
+	s.sessions = slices.DeleteFunc(s.sessions, func(x Session) bool {
+		old := now.Sub(x.Seen) > talkLife && t.status(x, now) == "away"
+		if old {
+			gone = append(gone, x.Name)
+		}
+		return old
+	})
+	for i := range s.talks {
+		k := &s.talks[i]
+		k.Messages = slices.DeleteFunc(slices.Clone(k.Messages), func(m letter) bool { return now.Sub(m.At) > talkLife })
+		for j := range k.Messages {
+			k.Messages[j].Left = slices.Clone(k.Messages[j].Left)
+		}
+	}
+	s.talks = slices.DeleteFunc(s.talks, func(k talk) bool {
+		return slices.Contains(gone, k.A) || slices.Contains(gone, k.B) || len(k.Messages) == 0 && now.Sub(k.Changed) > talkLife
+	})
+	return s
+}
+
+// change applies f to a copy of the state and keeps it only once it is saved. Then it wakes who has something to get.
+func (t *Talks) change(f func(s *talkState, now time.Time) *errs.Error) *errs.Error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	s := t.current(now)
+	if e := f(&s, now); e != nil {
+		return e
+	}
+	out := talkFile{Sessions: []storedSession{}, Talks: s.talks}
+	for _, x := range s.sessions {
+		out.Sessions = append(out.Sessions, storedSession{x, x.Push})
+	}
+	data, err := json.Marshal(out)
+	if err == nil {
+		err = disk.Replace(t.path, data, 0o600)
+	}
+	if err != nil {
+		return errs.New("internal_error", t.path+" cannot be saved: "+err.Error(), "check that its folder can be written, then try again")
+	}
+	t.s = s
+	t.kick()
+	return nil
+}
+
+// kick wakes every wait to look again and starts the pushes that are due. The mutex is held.
+func (t *Talks) kick() {
+	for _, c := range t.waits {
+		wake(c)
+	}
+	if t.ctx.Err() != nil || t.push == nil {
+		return
+	}
+	now := t.now()
+	for _, s := range t.s.sessions {
+		if s.Push != nil && !t.pushing[s.ID] && !t.down[s.ID] && t.status(s, now) != "working" && len(t.s.waiting(s.Name)) > 0 {
+			t.pushing[s.ID] = true
+			t.pushes.Add(1)
+			go t.pushTo(s.ID)
+		}
+	}
+}
+
+func wake(c chan struct{}) {
+	select {
+	case c <- struct{}{}:
+	default:
+	}
+}
+
+// pushTo writes what is waiting to the session, and ends: change starts it again when there is more.
+func (t *Talks) pushTo(id string) {
+	defer t.pushes.Done()
+	t.mu.Lock()
+	i := t.s.session(id)
+	var list []Message
+	var s Session
+	agents := map[string]string{}
+	if i >= 0 {
+		s = t.s.sessions[i]
+		list = t.s.waiting(s.Name)
+		for _, x := range t.s.sessions {
+			agents[x.Name] = x.Agent
+		}
+	}
+	// shortcut: the frame is an argument of agy and Windows ends a command line at 32767 characters, so one push holds at
+	// most 16 KB of text; a 16 KB text full of quotes can still be too long. Hand agy the text another way if it can.
+	size := 0
+	for n, m := range list {
+		if size += len(m.Text); size > maxText && n > 0 {
+			list = list[:n]
+			break
+		}
+	}
+	t.mu.Unlock()
+	if len(list) == 0 || s.Push == nil {
+		t.mu.Lock()
+		delete(t.pushing, id)
+		t.mu.Unlock()
+		return
+	}
+	err := t.push(t.ctx, *s.Push, Frame(s.Name, list, agents, newMark()))
+	// the change below kicks again, so the flags are settled inside it
+	e := t.change(func(st *talkState, now time.Time) *errs.Error {
+		delete(t.pushing, id)
+		i := st.session(id)
+		if i < 0 || t.ctx.Err() != nil {
+			return nil
+		}
+		x := &st.sessions[i]
+		if err != nil {
+			if x.Push != nil && *x.Push == *s.Push { // else it was shared again meanwhile: try the new values
+				t.down[id], x.Status = true, "away"
+			}
+			return nil
+		}
+		if x.Status == "away" {
+			x.Status = "idle"
+		}
+		x.Seen = now
+		var ids []string
+		for _, m := range list {
+			ids = append(ids, m.ID)
+		}
+		st.read(x.Name, ids)
+		return nil
+	})
+	if e != nil { // not saved: without this mark the same text would be pushed again and again
+		t.mu.Lock()
+		t.down[id] = true
+		delete(t.pushing, id)
+		t.mu.Unlock()
+	}
+}
+
+func (s *talkState) session(id string) int {
+	return slices.IndexFunc(s.sessions, func(x Session) bool { return x.ID == id })
+}
+
+func (s *talkState) named(name string) int {
+	return slices.IndexFunc(s.sessions, func(x Session) bool { return x.Name == name })
+}
+
+func (s *talkState) between(a, b string) int {
+	return slices.IndexFunc(s.talks, func(k talk) bool { return k.A == a && k.B == b || k.A == b && k.B == a })
+}
+
+func (s *talkState) talk(id string) (*talk, *errs.Error) {
+	i := slices.IndexFunc(s.talks, func(k talk) bool { return k.ID == id })
+	if i < 0 {
+		return nil, errs.New("validation_error", "there is no conversation with this id", "reload the list of conversations")
+	}
+	return &s.talks[i], nil
+}
+
+// waiting is what name has to get, oldest first.
+func (s *talkState) waiting(name string) (list []Message) {
+	for _, k := range s.talks {
+		for _, m := range k.Messages {
+			if m.State == "waiting" && slices.Contains(m.Left, name) {
+				list = append(list, m.Message)
+			}
+		}
+	}
+	slices.SortStableFunc(list, func(a, b Message) int { return a.At.Compare(b.At) })
+	return list
+}
+
+// read takes name off the waiting messages among ids.
+func (s *talkState) read(name string, ids []string) {
+	for i := range s.talks {
+		for j := range s.talks[i].Messages {
+			m := &s.talks[i].Messages[j]
+			if m.State == "waiting" && slices.Contains(ids, m.ID) {
+				m.Left = slices.DeleteFunc(m.Left, func(n string) bool { return n == name })
+				if len(m.Left) == 0 {
+					m.State = "read"
+				}
+			}
+		}
+	}
+}
+
+// room refuses one more message for a session that has too many to get.
+func (s *talkState) room(name string) *errs.Error {
+	n := 0
+	for _, k := range s.talks {
+		for _, m := range k.Messages {
+			if (m.State == "held" || m.State == "waiting") && slices.Contains(m.Left, name) {
+				n++
+			}
+		}
+	}
+	if n < maxWaiting {
+		return nil
+	}
+	return errs.New("too_many_requests", strconv.Quote(name)+" already has "+strconv.Itoa(maxWaiting)+" messages to get", "wait until it has read some")
+}
+
+// rename moves the conversations of a session to its new name. Where both names talked with the same one, or with each
+// other, the conversation of the old name is the one that goes.
+func (s *talkState) rename(old, name string) {
+	other := func(k talk, me string) string {
+		if k.A == me {
+			return k.B
+		}
+		return k.A
+	}
+	s.talks = slices.DeleteFunc(s.talks, func(k talk) bool {
+		if k.A != name && k.B != name {
+			return false
+		}
+		o := other(k, name)
+		return o == old || s.between(old, o) >= 0
+	})
+	swap := func(n *string) {
+		if *n == old {
+			*n = name
+		}
+	}
+	for i := range s.talks {
+		k := &s.talks[i]
+		swap(&k.A)
+		swap(&k.B)
+		for j := range k.Messages {
+			m := &k.Messages[j]
+			swap(&m.From)
+			for l := range m.Left {
+				swap(&m.Left[l])
+			}
+		}
+	}
+}
+
+// Share adds a session, or changes the one with the same id. The name of a session that is away can be taken, and its
+// conversations come with it. A new Claude Code session asks until its hooks say otherwise.
+func (t *Talks) Share(s Session) *errs.Error {
+	if e := CheckName(s.Name); e != nil {
+		return e
+	}
+	agent, rest, _ := strings.Cut(s.ID, ":")
+	if agent != "claude" && agent != "antigravity" || rest == "" || len(s.ID) > 200 {
+		return errs.New("validation_error", "the session's id is not usable", "share the session from inside Claude Code or Antigravity")
+	}
+	if s.Push != nil {
+		if !s.Push.good() {
+			return errs.New("validation_error", "what Antigravity gave to write to this session is not usable", "share the session again from inside Antigravity")
+		}
+		p := *s.Push
+		s.Push = &p
+	}
+	s.Agent, s.Folder = plain(s.Agent, 100), plain(s.Folder, 500)
+	return t.change(func(st *talkState, now time.Time) *errs.Error {
+		if i := st.named(s.Name); i >= 0 && st.sessions[i].ID != s.ID {
+			if t.status(st.sessions[i], now) != "away" {
+				return errs.New("duplicate_name", "another open session is named "+strconv.Quote(s.Name), "choose another name, or stop sharing that session first")
+			}
+			st.sessions = slices.Delete(st.sessions, i, i+1)
+		}
+		i := st.session(s.ID)
+		if i >= 0 {
+			old := st.sessions[i]
+			s.Asks = old.Asks
+			if s.Status == "" {
+				s.Status = old.Status
+			}
+			if old.Name != s.Name {
+				st.rename(old.Name, s.Name)
+			}
+		} else if s.Push == nil && agent == "claude" {
+			s.Asks = true
+		}
+		if s.Status != "working" {
+			s.Status = "idle"
+		}
+		s.Seen = now
+		delete(t.down, s.ID)
+		if i >= 0 {
+			st.sessions[i] = s
+		} else {
+			st.sessions = append(st.sessions, s)
+		}
+		return nil
+	})
+}
+
+func notShared() *errs.Error {
+	return errs.New("not_shared", "this session is not shared", "share it first: actum share <name>")
+}
+
+// Unshare forgets the session and its conversations, so that no later session of that name inherits a yes. A refusal
+// is kept.
+func (t *Talks) Unshare(id string) *errs.Error {
+	return t.change(func(s *talkState, _ time.Time) *errs.Error {
+		i := s.session(id)
+		if i < 0 {
+			return notShared()
+		}
+		name := s.sessions[i].Name
+		s.sessions = slices.Delete(s.sessions, i, i+1)
+		s.talks = slices.DeleteFunc(s.talks, func(k talk) bool { return (k.A == name || k.B == name) && k.State != "refused" })
+		return nil
+	})
+}
+
+// Mark records what a session's hooks say: working, idle or away. An unknown id is ignored: hooks run in every session.
+func (t *Talks) Mark(id, status string, asks bool) {
+	t.mu.Lock()
+	known := t.s.session(id) >= 0
+	t.mu.Unlock()
+	if !known || status != "working" && status != "idle" && status != "away" {
+		return
+	}
+	// a status that cannot be saved is lost: the hooks send the next one
+	_ = t.change(func(s *talkState, now time.Time) *errs.Error {
+		if i := s.session(id); i >= 0 {
+			x := &s.sessions[i]
+			x.Status, x.Asks, x.Seen = status, asks, now
+			if status == "away" {
+				t.down[id] = true
+			} else {
+				delete(t.down, id)
+			}
+		}
+		return nil
+	})
+}
+
+var escapes = regexp.MustCompile("\x1b(\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(\x07|\x1b\\\\)?|[ -/]*[0-~])")
+
+// cleanText is a message as it is stored: without escape sequences, control and direction characters.
+func cleanText(text string) (string, *errs.Error) {
+	bad := errs.New("validation_error", "the message is not usable", "send text of at most 16 KB, in UTF-8")
+	if len(text) > maxText || !utf8.ValidString(text) {
+		return "", bad
+	}
+	text = strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
+			return -1
+		}
+		return r
+	}, escapes.ReplaceAllString(text, ""))
+	if strings.TrimSpace(text) == "" {
+		return "", bad
+	}
+	return text, nil
+}
+
+// Send puts a message from the session fromID into its conversation with the session named to.
+func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
+	text, e := cleanText(text)
+	if e != nil {
+		return Receipt{}, e
+	}
+	var r Receipt
+	e = t.change(func(s *talkState, now time.Time) *errs.Error {
+		i := s.session(fromID)
+		if i < 0 {
+			return notShared()
+		}
+		from := s.sessions[i].Name
+		j := s.named(to)
+		if j < 0 {
+			var names []string
+			for _, x := range s.sessions {
+				if x.ID != fromID {
+					names = append(names, x.Name)
+				}
+			}
+			fix := "no other session is shared: share one first"
+			if len(names) > 0 {
+				fix = "write to one of: " + strings.Join(names, ", ")
+			}
+			return errs.New("unknown_session", "no shared session is named "+strconv.Quote(to), fix)
+		}
+		if i == j {
+			return errs.New("validation_error", "a session cannot write to itself", "write to another session")
+		}
+		n := s.between(from, to)
+		if n < 0 {
+			n = len(s.talks)
+			s.talks = append(s.talks, talk{ID: token()[:16], A: from, B: to, State: "asked"})
+		}
+		k := &s.talks[n]
+		if k.State == "refused" {
+			if now.Sub(k.Changed) < refusedLife {
+				return errs.New("talk_refused", "the user refused this conversation", "do not send again; tell your user")
+			}
+			k.State, k.EachTime, k.Allowed, k.Count = "asked", false, false, 0
+		}
+		if k.State == "paused" || k.Count >= beforePause {
+			return errs.New("talk_paused", "this conversation is paused", "tell your user: it goes on when they press Go on in ActumHub")
+		}
+		hour, oldest := lastHour(k.Messages, now)
+		if hour >= perHour {
+			seconds := int((time.Hour - now.Sub(oldest) + time.Second - 1) / time.Second)
+			return errs.New("too_many_requests", "this conversation had "+strconv.Itoa(perHour)+" messages in an hour; try again in "+strconv.Itoa(seconds)+" seconds", "wait, then send again")
+		}
+		if e := s.room(to); e != nil {
+			return e
+		}
+		m := letter{Message{ID: token()[:16], From: from, Text: text, At: now, State: "waiting"}, []string{to}}
+		if !k.Allowed || k.EachTime || s.sessions[j].Asks {
+			m.State = "held"
+		}
+		k.Messages = append(k.Messages, m)
+		k.Count, k.Changed = k.Count+1, now
+		if k.Count >= beforePause && k.State == "open" {
+			k.State = "paused"
+		}
+		r = Receipt{Talk: k.ID, Message: m.ID, State: m.State}
+		if m.State == "waiting" && t.status(s.sessions[j], now) == "away" {
+			r.State = "away"
+		}
+		return nil
+	})
+	if e != nil {
+		return Receipt{}, e
+	}
+	return r, nil
+}
+
+// lastHour counts the agents' messages of the last hour, and says when the oldest of them was sent.
+func lastHour(list []letter, now time.Time) (n int, oldest time.Time) {
+	for _, m := range list {
+		if m.From != "" && now.Sub(m.At) < time.Hour {
+			if n == 0 {
+				oldest = m.At
+			}
+			n++
+		}
+	}
+	return n, oldest
+}
+
+// Wait blocks until the session has a waiting message and is not working, and returns how many. again means that it
+// should not wait on: another wait took over, the session is not shared, or the store closed.
+func (t *Talks) Wait(ctx context.Context, id string) (n int, again bool) {
+	mine := make(chan struct{}, 1)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if old := t.waits[id]; old != nil {
+		wake(old)
+	}
+	t.waits[id] = mine
+	// Seen is kept in memory here: only the time since the wait ended counts, and a restart makes all of them away
+	defer func() {
+		if t.waits[id] == mine {
+			delete(t.waits, id)
+			if i := t.s.session(id); i >= 0 {
+				t.s.sessions[i].Seen = t.now()
+			}
+		}
+	}()
+	if i := t.s.session(id); i >= 0 && t.s.sessions[i].Status == "away" {
+		t.s.sessions[i].Status = "idle" // it waits, so it is there
+	}
+	for {
+		i := t.s.session(id)
+		if t.waits[id] != mine || i < 0 || t.ctx.Err() != nil {
+			return 0, true
+		}
+		if s := t.s.sessions[i]; t.status(s, t.now()) != "working" {
+			if n := len(t.s.waiting(s.Name)); n > 0 {
+				return n, false
+			}
+		}
+		t.mu.Unlock()
+		select {
+		case <-mine:
+		case <-ctx.Done():
+		case <-t.ctx.Done():
+		}
+		t.mu.Lock()
+		if ctx.Err() != nil {
+			return 0, false
+		}
+	}
+}
+
+// Take is the messages that wait for the session. They stay until Ack.
+func (t *Talks) Take(id string) []Message {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s := t.current(t.now())
+	i := s.session(id)
+	if i < 0 {
+		return nil
+	}
+	return s.waiting(s.sessions[i].Name)
+}
+
+// Ack marks messages as read by the session. Ids that do not wait for it are ignored.
+func (t *Talks) Ack(id string, messages []string) *errs.Error {
+	return t.change(func(s *talkState, _ time.Time) *errs.Error {
+		i := s.session(id)
+		if i < 0 {
+			return notShared()
+		}
+		s.read(s.sessions[i].Name, messages)
+		return nil
+	})
+}
+
+// Answer is the user's word on a conversation: allow, each, refuse, pause, go_on.
+func (t *Talks) Answer(id, how string) *errs.Error {
+	return t.change(func(s *talkState, now time.Time) *errs.Error {
+		k, e := s.talk(id)
+		if e != nil {
+			return e
+		}
+		// move gives the held messages of the agents their new state
+		move := func(to string) {
+			for i := range k.Messages {
+				if m := &k.Messages[i]; m.From != "" && (m.State == "held" || to == "refused" && m.State == "waiting") {
+					m.State = to
+				}
+			}
+		}
+		open := func() {
+			k.State = "asked"
+			if k.Allowed {
+				k.State = "open"
+				if k.Count >= beforePause {
+					k.State = "paused"
+				}
+			}
+		}
+		switch how {
+		case "allow", "each":
+			move("waiting")
+			k.Allowed, k.EachTime = true, k.EachTime || how == "each"
+			open()
+		case "refuse":
+			move("refused")
+			k.State, k.Allowed = "refused", false
+		case "pause":
+			k.State = "paused"
+		case "go_on":
+			if k.State != "refused" {
+				k.Count = 0
+				open()
+			}
+		default:
+			return errs.New("validation_error", strconv.Quote(how)+" is not an answer", "use allow, each, refuse, pause or go_on")
+		}
+		k.Changed = now
+		return nil
+	})
+}
+
+// Write is the user's own message, to both sessions of a conversation. It starts the count toward the pause again.
+func (t *Talks) Write(id, text string) *errs.Error {
+	text, e := cleanText(text)
+	if e != nil {
+		return e
+	}
+	return t.change(func(s *talkState, now time.Time) *errs.Error {
+		k, e := s.talk(id)
+		if e != nil {
+			return e
+		}
+		for _, name := range []string{k.A, k.B} {
+			if e := s.room(name); e != nil {
+				return e
+			}
+		}
+		k.Messages = append(k.Messages, letter{Message{ID: token()[:16], Text: text, At: now, State: "waiting"}, []string{k.A, k.B}})
+		k.Count = 0
+		if k.State == "paused" {
+			k.State = "asked"
+			if k.Allowed {
+				k.State = "open"
+			}
+		}
+		// a refusal lasts from the answer, not from what the user writes later
+		if k.State != "refused" {
+			k.Changed = now
+		}
+		return nil
+	})
+}
+
+// Snapshot is what the screens show: no Push, and nothing that has expired.
+func (t *Talks) Snapshot() ([]Session, []Talk) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	s := t.current(now)
+	for i, x := range s.sessions {
+		s.sessions[i].Status, s.sessions[i].Push = t.status(x, now), nil
+	}
+	talks := []Talk{}
+	for _, k := range s.talks {
+		hour, _ := lastHour(k.Messages, now)
+		out := Talk{ID: k.ID, A: k.A, B: k.B, State: k.State, EachTime: k.EachTime, Hour: hour, Messages: []Message{}}
+		for _, m := range k.Messages {
+			out.Messages = append(out.Messages, m.Message)
+		}
+		talks = append(talks, out)
+	}
+	return append([]Session{}, s.sessions...), talks
+}
