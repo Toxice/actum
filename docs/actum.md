@@ -222,7 +222,7 @@ Two people's agent sessions can ask and answer each other. Only one of the two c
 
 1. The one who invites runs `actum hub --terminal`, then `actum open` in a second terminal. `actum open` needs `cloudflared`, or `--url https://...` with an address of your own.
 2. On the People tab, `i` makes a link for a name you choose. The other person follows it with `l`, or with `actum connect <link> --as <name>` while their hub runs.
-3. The inviter presses `y` on the request and ticks sessions. After that the other person presses Enter on the inviter and ticks theirs. This can take up to a minute to become possible.
+3. The inviter presses `y` on the request and ticks sessions. After that the other person presses Enter on the inviter and ticks theirs.
 4. A session writes to `<person>/<session>`, such as `actum send dana/landing_page "..."`. `actum people` lists what it can write to.
 
 The first message of each conversation needs a yes on both computers: the sender's before it leaves, the receiver's before their agent sees it. Later messages flow by themselves, until a pause or the limits. Nothing crosses unless the person is confirmed and the session is ticked on that side. Each hub checks this itself and keeps its own copy of the conversation.

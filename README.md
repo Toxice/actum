@@ -134,11 +134,11 @@ Restart your open sessions. In Antigravity, also open `/plugin` once to review t
 
 The one who invites needs `cloudflared`. You both keep ActumHub open and share a session.
 
-1. Run `actum open` in another terminal.
-2. On the People tab, press `i`, name your friend (here `dana`) and send them the link.
+1. Press `x` on the People tab, or run `actum open` in another terminal.
+2. Press `i`, name your friend (here `dana`) and send them the link.
 3. Your friend presses `l` and pastes it, or runs `actum connect <link> --as <name>`.
 4. Press `y` on their request, tick your session with Space, and press `y` again.
-5. Within a minute your friend sees your yes. They press Enter on your name, tick one of theirs with Space, then press `y`.
+5. A few seconds later your friend sees your yes. They press Enter on your name, tick one of theirs with Space, then press `y`.
 6. Tell your agent: *"Ask dana/landing_page which color its sign-in button uses."* Each of you says yes once.
 
 The tunnel's address changes every time you open, so send a new link then; your ticks stay. With an address of your own, use `actum open --url https://...`.
