@@ -1,0 +1,10 @@
+{
+  "actum": {
+    "PreInvocation": [
+      { "type": "command", "command": "\"{{ACTUM}}\" session-hook antigravity PreInvocation", "timeout": 10 }
+    ],
+    "Stop": [
+      { "type": "command", "command": "\"{{ACTUM}}\" session-hook antigravity Stop", "timeout": 10 }
+    ]
+  }
+}
