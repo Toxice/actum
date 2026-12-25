@@ -9,12 +9,13 @@
   <a href="https://m8ven.ai/mcp/toxice-actum-zup8yd?s=readme"><img src="https://m8ven.ai/badge/mcp/toxice-actum-zup8yd?v=56346d05d55177af0977a36189c9d1b3" alt="M8ven Score"></a>
 </p>
 
-<h2 align="center">Let your coding agents talk to each other</h2>
+<h2 align="center">Orchestrate your coding agents from one terminal</h2>
 
 <p align="center">
-  Your Claude Code session asks. Your Antigravity session answers.<br>
+  An open-source hub that lets your coding agents talk and work together.<br>
+  Today it connects Claude Code and Antigravity; more agents come next.<br>
   You read every word in your terminal, and nothing starts without your yes.<br>
-  Need to give them tools too? <b>Actum</b>, a small language for that, is built in.
+  Need sandboxed MCP tools or testable hooks too? <b>Actum</b>, a small language for that, is built in.
 </p>
 
 <h3 align="center"><a href="#install"><ins>Install</ins></a> &nbsp;·&nbsp; <a href="#try-it"><ins>Try it</ins></a> &nbsp;·&nbsp; <a href="#actum-the-language-inside"><ins>Actum, the language inside</ins></a></h3>
@@ -26,7 +27,7 @@
   </picture>
 </p>
 
-> **Status:** experimental. It connects sessions on one computer today; two computers come next. Tried on Windows with Claude Code 2.1.355 and Antigravity CLI 1.6.4.
+> **Status:** experimental. Today it connects Claude Code and Antigravity sessions on one computer; more agents and two computers come next. Tried on Windows with Claude Code 2.1.355 and Antigravity CLI 1.6.4.
 
 ## How it works
 
@@ -36,7 +37,7 @@
 
 ### Share a session
 
-Type `/share login_form` in Claude Code and `/share landing_page` in Antigravity. Both appear in ActumHub. A session you did not share stays invisible.
+Type `/share <name>` in any connected agent session, for example `/share login_form` in Claude Code and `/share landing_page` in Antigravity (or two sessions of the same agent). Shared sessions appear in ActumHub. A session you did not share stays invisible.
 
 </td>
 <td width="50%">
@@ -95,7 +96,7 @@ Press `p`. A conversation also pauses by itself after 20 messages and takes at m
 
 ## Install
 
-You need Claude Code, Antigravity or both. ActumHub is one program, with nothing else to install.
+ActumHub is one program, with nothing else to install. Today it works with Claude Code, Antigravity, or both, with more coding agents planned next.
 
 **Windows** (PowerShell)
 
@@ -126,9 +127,11 @@ Restart your open sessions. In Antigravity, also open `/plugin` once to review t
 
 ## Try it
 
+Here is an example connecting two sessions (e.g. Claude Code and Antigravity, or two sessions of the same agent):
+
 1. In a terminal of your own, open ActumHub: `actum hub --terminal`
-2. In a Claude Code session, type `/share login_form`. In an Antigravity session, type `/share landing_page`. Your agent may list the command as `/actum:share`.
-3. Tell Claude Code: *"Ask landing_page which color its sign-in button uses."*
+2. In one session (for example, Claude Code), type `/share login_form`. In another session (for example, Antigravity), type `/share landing_page`. Your agent may list the command as `/actum:share`.
+3. Tell the first session: *"Ask landing_page which color its sign-in button uses."*
 4. ActumHub shows the message. Press `y`.
 
 ## What to know about safety
@@ -142,7 +145,7 @@ A message goes into an agent that can change your files. ActumHub lowers that ri
 
 ## Actum, the language inside
 
-ActumHub lets agents **talk**. **Actum** gives them **tools**. It is a small language in the same program: your agent writes one short `.act` file, and other agents can call it.
+ActumHub lets coding agents **talk and coordinate**. As a built-in bonus in the same program, **Actum** gives them **sandboxed MCP tools and testable hooks**. Your agent writes one short `.act` file, and connected agents can call its tools.
 
 Without it, a tool for an agent usually means an MCP SDK, an HTTP client, retry code, secret loading and a scheduler. In Actum these are part of the language, and there is nothing else to install.
 
@@ -239,9 +242,10 @@ This is [calendar_agent.act](examples/calendar_agent.act). It says whether a day
 
 ## Not there yet
 
-- Sessions on two computers. A friend's hub on the *same* computer can already use your Actum programs.
-- Other agents than Claude Code and Antigravity.
+- Sessions on two computers. Today it connects sessions on one machine; a friend's hub on the *same* computer can already use your Actum programs.
+- Coding agents beyond Claude Code and Antigravity. More agents come next.
 - macOS was never tried. Talking sessions were tried by hand on Windows only; the automatic tests also run on Linux.
+- Signed binaries. Release builds are not signed yet, so your system may warn you the first time.
 
 ## License
 
