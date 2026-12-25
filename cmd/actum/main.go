@@ -31,6 +31,11 @@ const usage = `usage: actum <command> [args]
   hub [file.act | folder ...] [--port N] [--no-browser] [--terminal]
   hub --install [--desktop] [--at-login] [files] | --uninstall    the icon that starts it
   connect <link> --as <name>    (needs a running hub)
+  share <name>                  (in a Claude Code or Antigravity session, as the four below)
+  unshare
+  people
+  send <name> [text]            (without text: reads standard input)
+  read                          (prints what waits for a Claude Code session)
   version`
 
 func main() { os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -64,6 +69,16 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 		return cmdHub(rest, stdout, stderr)
 	case "connect":
 		return cmdConnect(rest, stdout, stderr)
+	case "share":
+		return cmdShare(rest, stdout, stderr)
+	case "unshare":
+		return cmdUnshare(rest, stdout, stderr)
+	case "people":
+		return cmdPeople(rest, stdout, stderr)
+	case "send":
+		return cmdSend(rest, os.Stdin, stdout, stderr)
+	case "read":
+		return cmdRead(rest, stdout, stderr)
 	case "guide":
 		return cmdGuide(rest, stdout, stderr)
 	case "version":
