@@ -1,0 +1,327 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/toxice/actum/internal/disk"
+	"github.com/toxice/actum/internal/hub"
+)
+
+// The test program is also the fake agy: it writes down the text it was given.
+func init() {
+	if out := os.Getenv("ACTUM_FAKE_AGY"); out != "" && len(os.Args) > 1 && os.Args[1] == "agentapi" {
+		if os.WriteFile(out, []byte(os.Args[len(os.Args)-1]), 0o600) != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+}
+
+const pushToken = "very-secret-token"
+
+// The tests may run inside a real session, so every variable is set, also to nothing.
+func sessionEnv(claude, antigravity string) []string {
+	env := []string{"CLAUDE_CODE_SESSION_ID=" + claude, "ANTIGRAVITY_CONVERSATION_ID=" + antigravity, "ANTIGRAVITY_LS_ADDRESS=", "ANTIGRAVITY_CSRF_TOKEN="}
+	if antigravity != "" {
+		env = append(env, "ANTIGRAVITY_LS_ADDRESS=127.0.0.1:5555", "ANTIGRAVITY_CSRF_TOKEN="+pushToken)
+	}
+	return env
+}
+
+// session runs the built program as a session in the folder dir.
+func session(t *testing.T, dir string, env []string, stdin string, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	cmd := exec.Command(bin, args...)
+	cmd.Dir, cmd.Env, cmd.Stdin = dir, append(os.Environ(), env...), strings.NewReader(stdin)
+	var o, e bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &o, &e
+	var exit *exec.ExitError
+	if err := cmd.Run(); errors.As(err, &exit) {
+		code = exit.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return o.String(), e.String(), code
+}
+
+// testHub runs a hub in this process, on a folder of its own.
+func testHub(t *testing.T) *hub.Client {
+	t.Helper()
+	t.Setenv("ACTUM_HUB_DIR", t.TempDir())
+	c, stop, e := hostHub(context.Background(), hub.Options{Port: freePorts(t)})
+	if e != nil || stop == nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { stop() })
+	return c
+}
+
+func fakeAgy(t *testing.T) (got string) {
+	t.Helper()
+	dir := t.TempDir()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "agy"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	data, err := os.ReadFile(self)
+	if err == nil {
+		err = os.WriteFile(filepath.Join(dir, name), data, 0o700)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = filepath.Join(dir, "got")
+	t.Setenv("PATH", dir)
+	t.Setenv("ACTUM_FAKE_AGY", got)
+	return got
+}
+
+func TestSessionCommands(t *testing.T) {
+	got := fakeAgy(t)
+	c := testHub(t)
+	dir := t.TempDir()
+	claude, ag := sessionEnv("c-1", ""), sessionEnv("", "ab-1")
+	ok := func(env []string, stdin, want string, args ...string) string {
+		t.Helper()
+		out, errOut, code := session(t, dir, env, stdin, args...)
+		if code != 0 || !strings.Contains(out, want) || strings.Contains(out+errOut, pushToken) {
+			t.Fatalf("%v: exit %d, out %q, err %q", args, code, out, errOut)
+		}
+		return out
+	}
+
+	ok(claude, "", "No other session is shared yet.\n", "people")
+	const shared = ". Your user sees it in ActumHub. Nobody can write to it until your user allows the conversation.\n"
+	if out := ok(claude, "", "", "share", "api_work"); out != `Shared as "api_work"`+shared+"Messages wake this session by themselves once the ActumHub plugin is installed: actum setup\n" {
+		t.Errorf("share: %q", out)
+	}
+	if out := ok(ag, "", "", "share", "web_page"); out != `Shared as "web_page"`+shared {
+		t.Errorf("share: %q", out)
+	}
+	if out := ok(claude, "", "", "people"); out != "web_page  Antigravity  idle\n" {
+		t.Errorf("people: %q", out)
+	}
+	// as the hooks will say: without it a Claude Code session asks, and every message to it waits
+	if e := c.Mark("claude:c-1", "idle", false); e != nil {
+		t.Fatal(e)
+	}
+	ok(claude, "", "Sent. It waits until your user allows this conversation in ActumHub.\n", "send", "web_page", "which", "fields?")
+	s, e := c.State()
+	if e != nil || len(s.Talks) != 1 || s.Talks[0].Messages[0].Text != "which fields?" {
+		t.Fatal(s.Talks, e)
+	}
+	if e := c.Answer(s.Talks[0].ID, "allow"); e != nil {
+		t.Fatal(e)
+	}
+	pushed := ""
+	for end := time.Now().Add(5 * time.Second); !strings.Contains(pushed, "which fields?"); time.Sleep(20 * time.Millisecond) {
+		data, _ := os.ReadFile(got)
+		if pushed = string(data); time.Now().After(end) {
+			t.Fatalf("agy got %q", pushed)
+		}
+	}
+	if !strings.Contains(pushed, `for your session "web_page"`) || !strings.Contains(pushed, "api_work (Claude Code)") {
+		t.Errorf("pushed: %q", pushed)
+	}
+	ok(ag, "", "Sent to api_work.\n", "send", "api_work", "-- name and password")
+	out := ok(claude, "", "-- name and password", "read")
+	if !strings.Contains(out, `for your session "api_work"`) || !strings.Contains(out, "web_page (Antigravity)") {
+		t.Errorf("read: %q", out)
+	}
+	ok(claude, "", "Nothing new.\n", "read")
+	ok(ag, "", "Messages arrive here by themselves.\n", "read")
+	ok(claude, "from stdin\n", "Sent", "send", "web_page")
+	ok(claude, "from a dash", "Sent", "send", "web_page", "-")
+	if _, errOut, code := session(t, dir, claude, strings.Repeat("a", 20000), "send", "web_page"); code != 1 || !strings.Contains(errOut, "validation_error") {
+		t.Error("too long:", code, errOut)
+	}
+	ok(claude, "", "", "unshare")
+	for _, args := range [][]string{{"read"}, {"unshare"}, {"send", "web_page", "x"}} {
+		if _, errOut, code := session(t, dir, claude, "", args...); code != 1 || !strings.Contains(errOut, "not_shared") {
+			t.Error(args, code, errOut)
+		}
+	}
+	for _, args := range [][]string{{"share"}, {"share", "a", "b"}, {"send"}, {"send", "--help"}, {"people", "x"}, {"read", "x"}, {"unshare", "x"}} {
+		if _, errOut, code := session(t, dir, claude, "", args...); code != 2 {
+			t.Error(args, code, errOut)
+		}
+	}
+}
+
+type brokenOut struct{}
+
+func (brokenOut) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestReadAcksOnlyWhatWasWritten(t *testing.T) {
+	c := testHub(t)
+	for _, s := range []hub.Session{{ID: "claude:c-1", Name: "one", Agent: "Claude Code"}, {ID: "claude:c-2", Name: "two", Agent: "Claude Code"}} {
+		if e := c.Share(s); e != nil {
+			t.Fatal(e)
+		}
+	}
+	got, e := c.SendMessage("claude:c-2", "one", "hello")
+	if e == nil {
+		e = c.Answer(got.Talk, "allow")
+	}
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, kv := range sessionEnv("c-1", "") {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
+	var errOut bytes.Buffer
+	if code := realMain([]string{"read"}, brokenOut{}, &errOut); code != 1 {
+		t.Error(code, errOut.String())
+	}
+	if list, _ := c.Take("claude:c-1"); len(list) != 1 {
+		t.Error("acked although nothing was written:", list)
+	}
+}
+
+func TestSendRefusesASecret(t *testing.T) {
+	c := testHub(t)
+	shareDir, cwd := t.TempDir(), t.TempDir()
+	env := sessionEnv("c-1", "")
+	if _, errOut, code := session(t, shareDir, env, "", "share", "api_work"); code != 0 {
+		t.Fatal(errOut)
+	}
+	if e := c.Share(hub.Session{ID: "claude:c-2", Name: "other", Agent: "Claude Code"}); e != nil {
+		t.Fatal(e)
+	}
+	for dir, line := range map[string]string{shareDir: "API_KEY=sk-12345678\n", cwd: "DB_PASS=\"hunter22\"\nSHORT=abc\n"} {
+		if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for key, value := range map[string]string{"API_KEY": "sk-12345678", "DB_PASS": "hunter22"} {
+		out, errOut, code := session(t, cwd, env, "here: "+value+".", "send", "other")
+		if code != 1 || !strings.Contains(errOut, "secret_in_message") || !strings.Contains(errOut, key) || strings.Contains(out+errOut, value) {
+			t.Error(key, code, errOut)
+		}
+	}
+	if s, _ := c.State(); len(s.Talks) != 0 {
+		t.Error("something was sent:", s.Talks)
+	}
+	if out, errOut, code := session(t, cwd, env, "", "send", "other", "abc is fine"); code != 0 {
+		t.Error(out, errOut)
+	}
+	// a .env that cannot be read means the check did not run
+	if err := os.Remove(filepath.Join(cwd, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(cwd, ".env"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, errOut, code := session(t, cwd, env, "", "send", "other", "hi"); code != 1 || !strings.Contains(errOut, ".env") {
+		t.Error(code, errOut)
+	}
+}
+
+func TestCommandsOutsideASession(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"share", "a"}, {"unshare"}, {"people"}, {"send", "a", "x"}, {"read"}} {
+		_, errOut, code := session(t, t.TempDir(), sessionEnv("", ""), "", args...)
+		if code != 1 || !strings.Contains(errOut, "inside Claude Code or Antigravity") {
+			t.Error(args, code, errOut)
+		}
+	}
+}
+
+func TestNoHub(t *testing.T) {
+	t.Parallel()
+	env := append(sessionEnv("c-1", ""), "ACTUM_HUB_DIR="+t.TempDir())
+	_, errOut, code := session(t, t.TempDir(), env, "", "people")
+	if code != 1 || !strings.Contains(errOut, "hub_not_running") || !strings.Contains(errOut, "actum hub") {
+		t.Fatal(code, errOut)
+	}
+}
+
+func TestAntigravityOutsideTheSandbox(t *testing.T) {
+	t.Parallel()
+	const fix = "run this command outside the sandbox, and check that actum hub runs"
+	// a hub that holds its lock and never answers, as a network that drops everything
+	mute := t.TempDir()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	lock, err := os.OpenFile(filepath.Join(mute, "hub.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lock.Close() })
+	if free, err := disk.TryLock(lock); err != nil || !free {
+		t.Fatal(free, err)
+	}
+	control := `{"port":` + strconv.Itoa(l.Addr().(*net.TCPAddr).Port) + `,"key":"k"}`
+	if err := os.WriteFile(filepath.Join(mute, "control.json"), []byte(control), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{mute, t.TempDir()} {
+		start := time.Now()
+		out, errOut, code := session(t, t.TempDir(), append(sessionEnv("", "ab-1"), "ACTUM_HUB_DIR="+dir), "", "share", "web_page")
+		if code != 1 || !strings.Contains(errOut, fix) || strings.Contains(out+errOut, pushToken) || time.Since(start) > 5*time.Second {
+			t.Error(code, errOut, time.Since(start))
+		}
+	}
+	// without the two values the hub could never write to the session
+	_, errOut, code := session(t, t.TempDir(), append(sessionEnv("", "ab-1"), "ANTIGRAVITY_CSRF_TOKEN="), "", "share", "web_page")
+	if code != 1 || !strings.Contains(errOut, fix) {
+		t.Error(code, errOut)
+	}
+}
+
+// Approving exists only on the screens: no command answers a conversation or writes as the user.
+func TestNoCommandAllows(t *testing.T) {
+	t.Parallel()
+	files, err := filepath.Glob("*.go")
+	more, err2 := filepath.Glob("../../internal/bridge/*.go")
+	if err != nil || err2 != nil || len(files) == 0 || len(more) == 0 {
+		t.Fatal(files, more, err, err2)
+	}
+	fset := token.NewFileSet()
+	for _, f := range append(files, more...) {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		tree, err := parser.ParseFile(fset, f, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(tree, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.SelectorExpr:
+				if x.Sel.Name == "Answer" {
+					t.Error(fset.Position(x.Pos()), "uses Answer")
+				}
+			case *ast.CallExpr:
+				// an io.Writer's Write has one argument, the client's has two
+				if s, ok := x.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Write" && len(x.Args) == 2 {
+					t.Error(fset.Position(x.Pos()), "uses Write")
+				}
+			}
+			return true
+		})
+	}
+}
