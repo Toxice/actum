@@ -63,6 +63,7 @@ type invite struct {
 	Name     string    `json:"name"`
 	CodeHash string    `json:"code_hash"`
 	Made     time.Time `json:"made"`
+	Back     bool      `json:"back,omitempty"` // sent along by Connect, not a link the user made
 }
 
 // state is what hub.json holds.
@@ -210,7 +211,12 @@ func CheckName(name string) *errs.Error {
 }
 
 // Invite makes a code that works once, for 24 hours. It replaces an unused one of the same name.
-func (b *Book) Invite(name string) (code string, err *errs.Error) {
+func (b *Book) Invite(name string) (code string, err *errs.Error) { return b.invite(name, false) }
+
+// InviteBack is Invite for a code that Connect sends along. A link the user made for name stays usable next to it.
+func (b *Book) InviteBack(name string) (code string, err *errs.Error) { return b.invite(name, true) }
+
+func (b *Book) invite(name string, back bool) (code string, err *errs.Error) {
 	if e := CheckName(name); e != nil {
 		return "", e
 	}
@@ -219,8 +225,8 @@ func (b *Book) Invite(name string) (code string, err *errs.Error) {
 		if e := s.free(name); e != nil {
 			return e
 		}
-		s.dropInvites(name)
-		s.Invites = append(s.Invites, invite{name, hash(code), now})
+		s.Invites = slices.DeleteFunc(s.Invites, func(i invite) bool { return i.Name == name && i.Back == back })
+		s.Invites = append(s.Invites, invite{name, hash(code), now, back})
 		return nil
 	}); e != nil {
 		return "", e
@@ -288,7 +294,7 @@ func (b *Book) Ask(code, saidName, address, keyHash, backInvite string) (id, wai
 		}
 		s.Requests = append(s.Requests, Request{ID: id, Name: s.Invites[found].Name, SaidName: saidName, Address: address,
 			KeyHash: keyHash, WaitHash: hash(wait), BackInvite: backInvite, State: "waiting", Asked: now})
-		s.Invites = slices.Delete(s.Invites, found, found+1)
+		s.dropInvites(s.Invites[found].Name) // all of them, or another would make a second connection of this name
 		return nil
 	}); e != nil {
 		return "", "", e

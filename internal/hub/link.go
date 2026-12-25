@@ -256,7 +256,7 @@ func (h *Hub) Connect(link, name string, invite bool) *errs.Error {
 	if usable(h.address, origin) {
 		form.Address = h.address
 		if invite {
-			back, e := h.book.Invite(name)
+			back, e := h.book.InviteBack(name)
 			if e != nil && e.Code != "duplicate_name" { // the name is in the book: they reach us, or ask to
 				return e
 			}
