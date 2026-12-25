@@ -45,7 +45,7 @@ func Hook(ctx context.Context, agent, event string, in io.Reader, out, errOut io
 	switch agent + " " + event {
 	case "claude UserPromptSubmit", "antigravity PreInvocation":
 		status = "working"
-	case "claude Stop", "antigravity Stop":
+	case "claude Stop", "claude Interrupt", "antigravity Stop": // Stop does not run when the user presses Esc
 		status = "idle"
 	case "claude SessionEnd":
 		status = "away"
@@ -79,12 +79,9 @@ func listen(ctx context.Context, id string, asks bool, errOut io.Writer, dial fu
 	if e != nil {
 		return 0
 	}
+	// once, never after a reconnect: a later turn may have said otherwise by then
+	e = c.Mark(id, "idle", asks)
 	for {
-		if e == nil {
-			// shortcut: after a restart of the hub this marks idle with the mode of the last turn; a mode changed
-			// while the hub was away is heard at the next hook
-			e = c.Mark(id, "idle", asks)
-		}
 		if e == nil {
 			var n int
 			var again bool
@@ -115,8 +112,8 @@ var plugins embed.FS
 // PluginFiles is the files of both plugins by their path, which starts with claude/ or antigravity/. program is the
 // absolute path of actum that their hooks run.
 func PluginFiles(program string) map[string][]byte {
-	quoted, _ := json.Marshal(program) // a string cannot fail
-	path := strings.Trim(string(quoted), `"`)
+	quoted, _ := json.Marshal(program)        // a string cannot fail
+	path := string(quoted[1 : len(quoted)-1]) // not Trim: a path may end in a quote
 	files := map[string][]byte{}
 	_ = fs.WalkDir(plugins, "plugins", func(name string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {

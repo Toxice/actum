@@ -129,7 +129,7 @@ func TestSessionCommands(t *testing.T) {
 	if e != nil || len(s.Talks) != 1 || s.Talks[0].Messages[0].Text != "which fields?" {
 		t.Fatal(s.Talks, e)
 	}
-	if e := c.Answer(s.Talks[0].ID, "allow"); e != nil {
+	if e := c.Answer(s.Talks[0].ID, "allow", s.Talks[0].Messages[0].ID); e != nil {
 		t.Fatal(e)
 	}
 	pushed := ""
@@ -180,7 +180,7 @@ func TestReadAcksOnlyWhatWasWritten(t *testing.T) {
 	}
 	got, e := c.SendMessage("claude:c-2", "one", "hello")
 	if e == nil {
-		e = c.Answer(got.Talk, "allow")
+		e = c.Answer(got.Talk, "allow", got.Message)
 	}
 	if e != nil {
 		t.Fatal(e)
@@ -339,7 +339,7 @@ func TestReadHandsOutWhatAToolCanShow(t *testing.T) {
 	}
 	got, e := c.SendMessage("claude:c-2", "one", "n0 "+strings.Repeat("a", 16000))
 	if e == nil {
-		e = c.Answer(got.Talk, "allow")
+		e = c.Answer(got.Talk, "allow", got.Message)
 	}
 	for _, n := range []string{"n1", "n2", "n3"} {
 		if e == nil {
@@ -359,6 +359,40 @@ func TestReadHandsOutWhatAToolCanShow(t *testing.T) {
 		}
 		if list, _ := c.Take("claude:c-1"); len(list) != want.left {
 			t.Fatal("left:", len(list), "want", want.left)
+		}
+	}
+}
+
+// An agent that gets a sign-in link gets every approval with it.
+func TestHubInASessionGivesNoLink(t *testing.T) {
+	testHub(t)
+	for _, env := range [][]string{sessionEnv("c-1", ""), sessionEnv("", "ab-1")} {
+		out, errOut, code := session(t, t.TempDir(), env, "", "hub", "--no-browser")
+		if code != 0 || strings.Contains(out+errOut, "#login=") || !strings.Contains(out, "The hub runs already.\nHub: http://127.0.0.1:") ||
+			!strings.Contains(out, "The sign-in link is not shown inside an agent's session.") {
+			t.Error(code, out, errOut)
+		}
+		if _, errOut, code := session(t, t.TempDir(), env, "", "hub", "--terminal"); code != 1 || !strings.Contains(errOut, "agent_session") {
+			t.Error(code, errOut)
+		}
+	}
+	if out, _, code := session(t, t.TempDir(), sessionEnv("", ""), "", "hub", "--no-browser"); code != 0 || !strings.Contains(out, "#login=") {
+		t.Error("the user's own terminal:", code, out)
+	}
+}
+
+func TestNoHubTellsTheAgentToAsk(t *testing.T) {
+	t.Setenv("ACTUM_HUB_DIR", t.TempDir())
+	const ask = "ask your user to start it in a terminal of their own: actum hub"
+	for _, c := range []struct {
+		env  []string
+		want []string
+	}{{sessionEnv("c-1", ""), []string{"(fix: " + ask + ")"}}, {sessionEnv("", "ab-1"), []string{"outside the sandbox", ask}}} {
+		_, errOut, code := session(t, t.TempDir(), c.env, "", "people")
+		for _, want := range c.want {
+			if code != 1 || !strings.Contains(errOut, want) || strings.Contains(errOut, "start it: actum hub") {
+				t.Error(code, errOut)
+			}
 		}
 	}
 }

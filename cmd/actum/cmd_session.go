@@ -26,6 +26,7 @@ const (
 	reachWait  = 4 * time.Second // to reach the hub; a sandbox may drop what we send and never say so
 	sandboxFix = "run this command outside the sandbox, and check that actum hub runs"
 	maxRead    = 24000 // bytes of the frame that one actum read writes
+	askForHub  = "ask your user to start it in a terminal of their own: actum hub"
 )
 
 // reach gives the running hub and what it holds, or fails within reachWait.
@@ -74,6 +75,12 @@ func sessionArgs(name, use string, want int, args []string, stderr io.Writer) (p
 }
 
 func sessionFailed(e *errs.Error, stderr io.Writer) int {
+	if e.Code == "hub_not_running" { // a hub that an agent starts shows no sign-in link
+		e.Fix = askForHub
+		if os.Getenv("ANTIGRAVITY_CONVERSATION_ID") != "" {
+			e.Fix = sandboxFix + "; if that does not help, " + askForHub
+		}
+	}
 	printErrs(stderr, []*errs.Error{e}, nil, false)
 	return 1
 }
