@@ -106,6 +106,32 @@ func TestLinkBothWays(t *testing.T) { // not parallel: ASK reads ACTUM_HUB_DIR
 	}
 }
 
+// Asking to reach someone leaves the link we already sent them working, whether or not their hub answers.
+func TestLinkKeepsOurInvite(t *testing.T) {
+	t.Parallel()
+	a, b := linkRig(t, "Alice"), linkRig(t, "Bob")
+	ours := invited(t, b.hub.book, "alice")
+	for range 2 {
+		if e := b.hub.Connect("http://127.0.0.1:1/connect#"+token(), "alice", true); e == nil {
+			t.Fatal("nobody answers there")
+		}
+	}
+	if n := len(b.hub.book.s.Invites); n != 2 { // ours, and one to reach us back: a new one replaces the last
+		t.Fatal(n, "invites")
+	}
+	if e := b.hub.Connect(a.link("bob"), "alice", true); e != nil {
+		t.Fatal(e)
+	}
+	back := a.request().BackInvite
+	if _, _, e := b.hub.book.Ask(ours, "Alice", "", fingerprint("k"), ""); e != nil {
+		t.Fatal("our invite was cancelled:", e)
+	}
+	// the name is taken now, so the other invite of that name ends
+	if _, _, e := b.hub.book.Ask(back, "Alice", "", fingerprint("k2"), ""); code(e) != "bad_invite" {
+		t.Fatal(e)
+	}
+}
+
 // A name that already reaches us needs no invite back.
 func TestLinkNoBackInviteForAConnection(t *testing.T) {
 	t.Parallel()
