@@ -359,10 +359,18 @@ func (s *talkState) talk(id string) (*talk, *errs.Error) {
 	return &s.talks[i], nil
 }
 
-// waiting is what name has to get, oldest first.
+// waiting is what name has to get, oldest first. What a person sent is not given out while the session is not ticked
+// for them.
 func (s *talkState) waiting(name string) (list []Message) {
+	var people []string
+	if i := s.named(name); i >= 0 {
+		people = s.sessions[i].People
+	}
 	for _, k := range s.talks {
 		for _, m := range k.Messages {
+			if person, _, far := strings.Cut(m.From, "/"); far && !slices.Contains(people, person) {
+				continue
+			}
 			if m.State == "waiting" && slices.Contains(m.Left, name) && (!k.Stopped || m.From == "") {
 				list = append(list, m.Message)
 			}

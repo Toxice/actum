@@ -200,6 +200,52 @@ func TestUntickStopsWhatWaits(t *testing.T) {
 	}
 }
 
+// What Dana already sent, and was allowed, is not given out either while the session is not ticked for her.
+func TestUntickStopsWhatIsHere(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a := tt.friend()
+	tt.receive(parcel(1, "in"))
+	tt.answer(tt.only().ID, "allow")
+	tt.tick("dana")
+	if n, _ := tt.waitFor(a, 50*time.Millisecond); n != 0 || len(tt.Take(a)) != 0 {
+		t.Fatal("given out without the tick")
+	}
+	tt.tick("dana", a)
+	if n, _ := tt.waitFor(a, time.Second); n != 1 || texts(tt.Take(a)) != "in;" {
+		t.Fatal("ticked again, it did not arrive")
+	}
+}
+
+func TestUntickStopsThePush(t *testing.T) {
+	t.Parallel()
+	pushed := make(chan string, 1)
+	tt := newTalks(t, func(_ context.Context, _ Push, text string) error { pushed <- text; return nil })
+	s := Session{ID: "antigravity:g", Agent: "Antigravity", Name: "api_work", Status: "working", Push: &Push{"127.0.0.1:1", "t", "c"}}
+	if e := tt.Share(s); e != nil {
+		t.Fatal(e)
+	}
+	tt.tick("dana", s.ID)
+	tt.receive(parcel(1, "in"))
+	tt.answer(tt.only().ID, "allow") // it waits for the turn to end
+	tt.tick("dana")
+	tt.Mark(s.ID, "idle", false)
+	select {
+	case got := <-pushed:
+		t.Fatal("pushed without the tick:", got)
+	case <-time.After(100 * time.Millisecond):
+	}
+	tt.tick("dana", s.ID)
+	select {
+	case got := <-pushed:
+		if !strings.Contains(got, "\nin\n") {
+			t.Fatal(got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("not pushed")
+	}
+}
+
 // A refusal outlives the session, and what the user wrote in that conversation does not leave with a later one.
 func TestRefusedKeepsNothingToSend(t *testing.T) {
 	t.Parallel()
