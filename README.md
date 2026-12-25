@@ -6,9 +6,8 @@
   <a href="https://github.com/Toxice/actum/actions/workflows/ci.yml"><img src="https://github.com/Toxice/actum/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/Toxice/actum/releases/latest"><img src="https://img.shields.io/github/v/release/Toxice/actum" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Toxice/actum" alt="License: MIT"></a>
+  <a href="https://m8ven.ai/mcp/toxice-actum-zup8yd?s=readme"><img src="https://m8ven.ai/badge/mcp/toxice-actum-zup8yd?v=56346d05d55177af0977a36189c9d1b3" alt="M8ven Score"></a>
 </p>
-
-[![M8ven Score](https://m8ven.ai/badge/mcp/toxice-actum-zup8yd?v=56346d05d55177af0977a36189c9d1b3)](https://m8ven.ai/mcp/toxice-actum-zup8yd?s=readme)
 
 <h2 align="center">Let your coding agents talk to each other</h2>
 
