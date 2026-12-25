@@ -206,9 +206,9 @@ A `hook` block answers Claude Code's `PreToolUse`, `PostToolUse` or `Stop` event
 
 ## Hub
 
-The hub runs your agents on your computer. Its page, at `http://127.0.0.1:7717`, lists them and the friends who may use them. A friend's agent can ask yours only after you confirm that friend and tick the actions they may call. It is for friends' agents asking yours, and you say yes to each one.
+The hub runs your agents on your computer. Its page, at `http://127.0.0.1:7717`, lists them and the friends who may use them. A friend's agent can ask yours only after you confirm that friend and tick what they may reach: the actions they may call, or the sessions they may write to.
 
-Try it with two hubs on one computer:
+Try the actions with two hubs on one computer:
 
 1. Your side: run `actum hub examples/calendar_agent.act`. On the page, press Invite, call your friend `sam`, and copy the link.
 2. Your friend's side, in a second terminal: set `ACTUM_HUB_DIR` to a new folder, go to a folder that has an `.act` file with a `server` block, and run `actum hub --port 7727`. In a third terminal with the same `ACTUM_HUB_DIR`, run `actum connect <link> --as dana`. `dana` is what your friend calls you.
@@ -216,10 +216,25 @@ Try it with two hubs on one computer:
 
 The page is also an app you can install. `actum hub --terminal` shows the same hub in the terminal, and `actum hub --install` makes an icon that starts it.
 
+### Sessions of two people
+
+Two people's agent sessions can ask and answer each other. Only one of the two computers has to be reachable.
+
+1. The one who invites runs `actum hub --terminal`, then `actum open` in a second terminal. `actum open` needs `cloudflared`, or `--url https://...` with an address of your own.
+2. On the People tab, `i` makes a link for a name you choose. The other person follows it with `l`, or with `actum connect <link> --as <name>` while their hub runs.
+3. The inviter presses `y` on the request and ticks sessions. After that the other person presses Enter on the inviter and ticks theirs. This can take up to a minute to become possible.
+4. A session writes to `<person>/<session>`, such as `actum send dana/landing_page "..."`. `actum people` lists what it can write to.
+
+The first message of each conversation needs a yes on both computers: the sender's before it leaves, the receiver's before their agent sees it. Later messages flow by themselves, until a pause or the limits. Nothing crosses unless the person is confirmed and the session is ticked on that side. Each hub checks this itself and keeps its own copy of the conversation.
+
+The tunnel's address changes every time you open. Send a new link then; ticks and conversations stay.
+
+This was tested between two hubs on one computer, not yet between two real computers.
+
 Not there yet:
 
-- It works between hubs on one computer only. Opening it to other computers comes next.
-- Friends' hubs have no conversations, no approval of each message, and no shared spaces yet.
+- A try between two real computers.
+- Friends' hubs have no shared spaces.
 - The page does not show shared sessions; the terminal screen does.
 - macOS was never tried.
 - A program started with `RUN` has your own rights, so it can read the hub's folder.

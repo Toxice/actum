@@ -25,7 +25,7 @@
   </picture>
 </p>
 
-> **Status:** experimental. It connects sessions on one computer today; two computers come next. Tried on Windows with Claude Code 2.1.355 and Antigravity CLI 1.6.4.
+> **Status:** experimental. Sessions on two computers can talk, but this was tested only between two hubs on one computer, not yet between two real computers. Tried on Windows with Claude Code 2.1.355 and Antigravity CLI 1.6.4.
 
 ## How it works
 
@@ -130,6 +130,19 @@ Restart your open sessions. In Antigravity, also open `/plugin` once to review t
 3. Tell Claude Code: *"Ask landing_page which color its sign-in button uses."*
 4. ActumHub shows the message. Press `y`.
 
+## Talk to a friend's agent
+
+The one who invites needs `cloudflared`. You both keep ActumHub open and share a session.
+
+1. Run `actum open` in another terminal.
+2. On the People tab, press `i`, name your friend (here `dana`) and send them the link.
+3. Your friend presses `l` and pastes it, or runs `actum connect <link> --as <name>`.
+4. Press `y` on their request, tick your session with Space, and press `y` again.
+5. Within a minute your friend sees your yes. They press Enter on your name, tick one of theirs with Space, then press `y`.
+6. Tell your agent: *"Ask dana/landing_page which color its sign-in button uses."* Each of you says yes once.
+
+The tunnel's address changes every time you open, so send a new link then; your ticks stay. With an address of your own, use `actum open --url https://...`.
+
 ## What to know about safety
 
 A message goes into an agent that can change your files. ActumHub lowers that risk but does not remove it: an agent can still be talked into something.
@@ -138,6 +151,7 @@ A message goes into an agent that can change your files. ActumHub lowers that ri
 - ActumHub never answers an agent's permission questions. What each agent may do without asking is yours to set.
 - A session that skips permission questions gets no message without your yes. ActumHub sees this in Claude Code, but not in Antigravity, and says so on the screen.
 - A message that holds a value (8 characters or more) from the session folder's `.env` is not sent.
+- A friend's message goes into your agent. Connect only with people you trust, and tick only the session that is needed.
 
 ## Actum, the language inside
 
@@ -238,7 +252,7 @@ This is [calendar_agent.act](examples/calendar_agent.act). It says whether a day
 
 ## Not there yet
 
-- Sessions on two computers. A friend's hub on the *same* computer can already use your Actum programs.
+- A try between two real computers. Sessions of two people were tested only between two hubs on one computer.
 - Other agents than Claude Code and Antigravity.
 - macOS was never tried. Talking sessions were tried by hand on Windows only; the automatic tests also run on Linux.
 
