@@ -213,9 +213,26 @@ The page is also an app you can install. `actum hub --terminal` shows the same h
 Not there yet:
 
 - It works between hubs on one computer only. Opening it to other computers comes next.
-- No conversations, no approval of each message, and no shared spaces yet.
+- Friends' hubs have no conversations, no approval of each message, and no shared spaces yet.
+- The page does not show shared sessions; the terminal screen does.
 - macOS was never tried.
 - A program started with `RUN` has your own rights, so it can read the hub's folder.
+
+## Let two sessions talk
+
+A Claude Code session and an Antigravity session on your computer can ask and answer each other. You decide on a screen whether the two may talk.
+
+1. Run `actum setup` once. It shows what it will write and asks first. Restart your open sessions; in Antigravity, also open `/plugin` once to review the hooks.
+2. In a terminal of your own, start `actum hub --terminal`.
+3. Type `/share api_work` in one session and `/share landing_page` in the other.
+4. Ask one to write to the other: "Ask landing_page which color its sign-in button uses."
+5. On the screen, read the message and press `y` to allow, `a` to be asked each time, or `n` to refuse.
+
+The answer then reaches `api_work` by itself. A conversation pauses after 20 messages until you press `p`, and takes at most 60 an hour.
+
+Tried with Claude Code 2.1.355 and Antigravity CLI 1.6.4, both on Windows. It works on one computer only for now.
+
+**The risk.** A message goes into an agent that can change your files. The agent is told that another agent wrote it, the first message waits for your yes, and the limits stop endless chats. This lowers the risk and does not remove it: an agent can still be talked into something. What each agent may do without asking is for you to set. ActumHub never answers its permission questions, and it cannot see whether an Antigravity session asks before it acts.
 
 ## A2A
 
