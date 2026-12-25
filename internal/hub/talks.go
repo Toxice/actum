@@ -778,24 +778,26 @@ func (t *Talks) Ack(id string, messages []string) *errs.Error {
 	})
 }
 
-// Answer is the user's word on a conversation: allow, each (again: off), refuse, pause, go_on. last is the id of the
-// newest message the user saw: allow and each release nothing that came after it.
-func (t *Talks) Answer(id, how, last string) *errs.Error {
+// Answer is the user's word on a conversation: allow, each (again: off), refuse, pause, go_on. seen is the ids of the
+// held messages that the user saw: allow and each release those and no other.
+func (t *Talks) Answer(id, how string, seen []string) *errs.Error {
 	return t.change(func(s *talkState, now time.Time) *errs.Error {
 		k, e := s.talk(id)
 		if e != nil {
 			return e
 		}
-		seen := -1
 		if how == "allow" || how == "each" {
-			if seen = slices.IndexFunc(k.Messages, func(m letter) bool { return m.ID == last }); seen < 0 {
+			has := func(id string) bool {
+				return slices.ContainsFunc(k.Messages, func(m letter) bool { return m.ID == id })
+			}
+			if len(seen) == 0 || slices.ContainsFunc(seen, func(id string) bool { return !has(id) }) {
 				return errs.New("validation_error", "which messages this answers cannot be told", "look at the conversation again, then answer")
 			}
 		}
 		// move gives the held messages of the agents their new state
 		move := func(to string) {
 			for i := range k.Messages {
-				if m := &k.Messages[i]; m.From != "" && (m.State == "held" && (to == "refused" || i <= seen) || to == "refused" && m.State == "waiting") {
+				if m := &k.Messages[i]; m.From != "" && (m.State == "held" && (to == "refused" || slices.Contains(seen, m.ID)) || to == "refused" && m.State == "waiting") {
 					m.State = to
 				}
 			}

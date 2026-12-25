@@ -129,7 +129,7 @@ func TestSessionCommands(t *testing.T) {
 	if e != nil || len(s.Talks) != 1 || s.Talks[0].Messages[0].Text != "which fields?" {
 		t.Fatal(s.Talks, e)
 	}
-	if e := c.Answer(s.Talks[0].ID, "allow", s.Talks[0].Messages[0].ID); e != nil {
+	if e := c.Answer(s.Talks[0].ID, "allow", []string{s.Talks[0].Messages[0].ID}); e != nil {
 		t.Fatal(e)
 	}
 	pushed := ""
@@ -180,7 +180,7 @@ func TestReadAcksOnlyWhatWasWritten(t *testing.T) {
 	}
 	got, e := c.SendMessage("claude:c-2", "one", "hello")
 	if e == nil {
-		e = c.Answer(got.Talk, "allow", got.Message)
+		e = c.Answer(got.Talk, "allow", []string{got.Message})
 	}
 	if e != nil {
 		t.Fatal(e)
@@ -339,7 +339,7 @@ func TestReadHandsOutWhatAToolCanShow(t *testing.T) {
 	}
 	got, e := c.SendMessage("claude:c-2", "one", "n0 "+strings.Repeat("a", 16000))
 	if e == nil {
-		e = c.Answer(got.Talk, "allow", got.Message)
+		e = c.Answer(got.Talk, "allow", []string{got.Message})
 	}
 	for _, n := range []string{"n1", "n2", "n3"} {
 		if e == nil {

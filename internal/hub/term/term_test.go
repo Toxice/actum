@@ -38,8 +38,8 @@ func (f *fake) Update(name string, c hub.Change) *errs.Error {
 	}
 	return f.call("resume", name)
 }
-func (f *fake) Answer(talk, how, last string) *errs.Error {
-	return f.call("answer", talk, how, last)
+func (f *fake) Answer(talk, how string, seen []string) *errs.Error {
+	return f.call("answer", talk, how, strings.Join(seen, ","))
 }
 func (f *fake) Write(talk, text string) *errs.Error { return f.call("write", talk, text) }
 func (f *fake) Login() (string, *errs.Error)        { return "http://127.0.0.1:7717/#login=abc", nil }

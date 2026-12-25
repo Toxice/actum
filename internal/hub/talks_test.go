@@ -54,19 +54,22 @@ func (tt talkTest) send(from, to, text string) Receipt {
 }
 
 // last is the newest message of the conversation, as a screen that was just drawn shows it.
-func (tt talkTest) last(talk string) string {
+// ids is every message of the talk: a screen that showed them all.
+func (tt talkTest) ids(talk string) (out []string) {
 	_, talks := tt.Snapshot()
 	for _, k := range talks {
-		if k.ID == talk && len(k.Messages) > 0 {
-			return k.Messages[len(k.Messages)-1].ID
+		if k.ID == talk {
+			for _, m := range k.Messages {
+				out = append(out, m.ID)
+			}
 		}
 	}
-	return ""
+	return out
 }
 
 func (tt talkTest) answer(talk, how string) {
 	tt.t.Helper()
-	if e := tt.Answer(talk, how, tt.last(talk)); e != nil {
+	if e := tt.Answer(talk, how, tt.ids(talk)); e != nil {
 		tt.t.Fatal(e)
 	}
 }
@@ -718,7 +721,7 @@ func TestManyAtOnce(t *testing.T) {
 		wg.Go(func() {
 			r, e := tt.Send(id, "b", id+" 1")
 			if e == nil {
-				e = tt.Answer(r.Talk, "allow", r.Message)
+				e = tt.Answer(r.Talk, "allow", []string{r.Message})
 			}
 			if e == nil {
 				_, e = tt.Send(id, "b", id+" 2")
@@ -747,5 +750,23 @@ func TestManyAtOnce(t *testing.T) {
 		if n != 1 {
 			t.Fatal(text, n)
 		}
+	}
+}
+
+// A held message between two that were shown is not released with them.
+func TestYesReleasesOnlyTheIDsGiven(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	first, middle, third := tt.send(a, "b", "first"), tt.send(b, "a", "middle"), tt.send(a, "b", "third")
+	if e := tt.Answer(first.Talk, "allow", []string{first.Message, third.Message}); e != nil {
+		t.Fatal(e)
+	}
+	if got := texts(tt.Take(b)) + "|" + texts(tt.Take(a)); got != "first;third;|" {
+		t.Fatal(got)
+	}
+	_, talks := tt.Snapshot()
+	if m := talks[0].Messages[1]; m.ID != middle.Message || m.State != "held" {
+		t.Fatalf("%+v", m)
 	}
 }

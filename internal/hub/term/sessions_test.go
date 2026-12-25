@@ -1,6 +1,7 @@
 package term
 
 import (
+	"bytes"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/hub"
 )
 
@@ -124,6 +126,7 @@ func TestSessionsScreen(t *testing.T) {
 func TestAskedBox(t *testing.T) {
 	for key, how := range map[string]string{"y": "allow", "a": "each"} {
 		m, f := screen(t, asking(ask), 100, 30)
+		wait(m)
 		t.Log("\n" + shows(m))
 		has(t, m, "waits", "◆ 2 wait for you", "Waits for you", "Your session Data import wants to talk to your Api tests.", `"`+ask+`"`,
 			"If you allow it, later messages arrive without asking.", "Your agent's own permission settings stay as they are.",
@@ -144,6 +147,7 @@ func TestAskedBox(t *testing.T) {
 // A message that the screen did not draw is never answered for.
 func TestAskedBoxLastDrawn(t *testing.T) {
 	m, f := screen(t, asking(ask), 100, 30)
+	wait(m)
 	f.state = asking(ask, "second")
 	m.Update(stateMsg{c: f, s: f.state}) // taken in, not yet drawn
 	_, cmd := m.Update(key("y"))
@@ -174,6 +178,7 @@ func TestAskedBoxLongText(t *testing.T) {
 			seen += shows(m)
 		}
 		called(t, f)
+		wait(m)
 		has(t, m, "y allow")
 		if !strings.Contains(seen, "THEEND") {
 			t.Error("the end was not shown")
@@ -192,8 +197,10 @@ func TestAskedBoxLongText(t *testing.T) {
 	load(m, f)
 	send(t, m, "y")
 	called(t, f)
-	send(t, m, append(slices.Repeat([]string{"pgdown"}, 100), "y")...)
-	called(t, f, "answer w1 allow h2")
+	send(t, m, slices.Repeat([]string{"pgdown"}, 100)...)
+	wait(m)
+	send(t, m, "y")
+	called(t, f, "answer w1 allow h1,h2")
 	// what was counted below the message of a small window is not what was read, once more is held
 	m, f = screen(t, asking(strings.Join(lines[:4], "\n")), 80, 20)
 	for !m.drawn.end {
@@ -299,8 +306,9 @@ func TestCleanSessions(t *testing.T) {
 	}
 	send(t, m, "up", "up", "up", "up")
 	has(t, m, "badname", "(not in English, open the session to read it)", "You have not seen this text here.")
-	send(t, m, "y", "y", "y")
-	if !slices.Contains(f.calls, "answer w1 allow h2") {
+	wait(m)
+	send(t, m, "y")
+	if !slices.Contains(f.calls, "answer w1 allow h1,h2") {
 		t.Error(f.calls)
 	}
 }
@@ -361,4 +369,154 @@ func TestAllowKeyIsFilled(t *testing.T) {
 	}
 	m.color = false
 	has(t, m, "[y] Allow")
+}
+
+// wait lets the time of m go on by more than the second that a box must be on the screen.
+func wait(m *model) { pass(m, 1100*time.Millisecond) }
+
+func pass(m *model, d time.Duration) {
+	at := m.now().Add(d)
+	m.now = func() time.Time { return at }
+	m.View()
+}
+
+// wide is a text that a terminal which measures each character sees as much wider than wrap does.
+var family = strings.Repeat("👨\u200d👩\u200d👧\u200d👦 ", 17) + "EVILWORD"
+
+// The real renderer of Bubble Tea, on a terminal that did not say how it measures emoji.
+func TestWideTextReachesTheTerminal(t *testing.T) {
+	f := &fake{state: asking(family)}
+	m := &model{c: f, w: 80, h: 40, tick: func() tea.Cmd { return nil }, now: func() time.Time { return clock(14, 3) }}
+	var out bytes.Buffer
+	p := tea.NewProgram(m, tea.WithInput(nil), tea.WithOutput(&out), tea.WithWindowSize(80, 40), tea.WithoutSignals())
+	go func() { time.Sleep(300 * time.Millisecond); p.Quit() }()
+	if _, err := p.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ansi.Strip(out.String()), "EVILWORD") {
+		t.Errorf("the end of the message never reached the terminal:\n%q", out.String())
+	}
+}
+
+func TestWideTextFits(t *testing.T) {
+	m, f := screen(t, asking(family), 80, 40)
+	for _, l := range strings.Split(shows(m), "\n") {
+		if i := strings.LastIndex(l, "│"); i > 0 && ansi.StringWidthWc(strings.TrimRight(l[:i], " ")) > m.w-4 {
+			t.Errorf("too wide by the other measure: %q", l)
+		}
+	}
+	wait(m)
+	send(t, m, "y")
+	called(t, f, "answer w1 allow h1")
+
+	// one character that no line can hold by that measure: not shown, and a yes takes two presses
+	m, f = screen(t, asking(strings.Repeat("👨\u200d", 40)+"👨 EVILWORD"), 80, 24)
+	has(t, m, "You have not seen this text here.")
+	wait(m)
+	send(t, m, "y")
+	has(t, m, "This text may not be shown whole here. Press y again to allow it anyway.")
+	send(t, m, "y") // at once, as a key that repeats
+	called(t, f)
+	wait(m)
+	send(t, m, "a")
+	has(t, m, "Press a again")
+	wait(m)
+	send(t, m, "a")
+	called(t, f, "answer w1 each h1")
+}
+
+func TestAskedBoxWaitsASecond(t *testing.T) {
+	m, f := screen(t, asking(ask), 100, 30)
+	has(t, m, "read it first")
+	send(t, m, "y", "a")
+	pass(m, 600*time.Millisecond)
+	send(t, m, "y")
+	pass(m, 600*time.Millisecond)
+	send(t, m, "y") // each early press starts the second again
+	called(t, f)
+	wait(m)
+	has(t, m, "y allow")
+	// a key held down never gets there
+	m, f = screen(t, asking(ask), 100, 30)
+	for range 100 {
+		pass(m, 50*time.Millisecond)
+		send(t, m, "y")
+	}
+	called(t, f)
+	// another message arrives: the box is new
+	m, f = screen(t, asking(ask), 100, 50)
+	wait(m)
+	f.state = asking(ask, "second")
+	load(m, f)
+	send(t, m, "y")
+	called(t, f)
+
+	// after an answer, nothing more is answered until a new state is here
+	m, f = screen(t, asking(ask), 100, 30)
+	wait(m)
+	_, cmd := m.Update(key("a"))
+	m.asking = true // a request for the state runs, begun before the answer
+	_, next := m.Update(cmd())
+	m.View()
+	wait(m)
+	m.Update(stateMsg{c: f, s: f.state}) // that one is old
+	m.View()
+	wait(m)
+	send(t, m, "a", "y", "p", "n")
+	called(t, f, "answer w1 each h1")
+	if next != nil {
+		t.Fatal("a second request")
+	}
+	load(m, f)
+	wait(m)
+	send(t, m, "a")
+	called(t, f, "answer w1 each h1", "answer w1 each h1")
+}
+
+// two is two conversations that wait.
+func two() hub.State {
+	s := asking(ask)
+	s.Talks = append(s.Talks, hub.Talk{ID: "w2", A: "database_schema", B: "landing_page", State: "asked",
+		Messages: []hub.Message{msg("z1", "database_schema", clock(13, 0), "held", "other one")}})
+	return s
+}
+
+func TestRefuseQuestionIsNotAnAllow(t *testing.T) {
+	m, f := screen(t, two(), 100, 30)
+	send(t, m, "n")
+	wait(m)
+	s := two()
+	s.Talks = slices.DeleteFunc(s.Talks, func(k hub.Talk) bool { return k.ID == "w1" })
+	f.state = s
+	load(m, f)
+	wait(m)
+	send(t, m, "y")
+	called(t, f)
+	send(t, m, "y") // now it is about what is on the screen
+	called(t, f, "answer w2 allow z1")
+}
+
+func TestTypingWhenGone(t *testing.T) {
+	m, f := screen(t, mockup(), 100, 30)
+	send(t, m, "enter", "h", "i")
+	s := mockup()
+	s.Talks = slices.Delete(s.Talks, 1, 2)
+	f.state = s
+	load(m, f)
+	send(t, m, "y", "q", "n", "enter")
+	has(t, m, "> hiyqn", "That conversation is gone. Esc closes this line.")
+	called(t, f)
+	m.Update(stateMsg{e: errs.New("hub_not_running", "the hub does not answer", "start it again: actum hub")})
+	m.View()
+	_, cmd := m.Update(key("q"))
+	if cmd != nil {
+		t.Fatal("q is a command while typing")
+	}
+	send(t, m, "enter")
+	has(t, m, "> hiyqnq", "That conversation is gone. Esc closes this line.", "ActumHub is not running")
+	called(t, f)
+	send(t, m, "esc")
+	if strings.Contains(shows(m), "hiyqnq") {
+		t.Error("esc does not close the line")
+	}
 }

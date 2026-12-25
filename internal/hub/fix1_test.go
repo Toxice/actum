@@ -22,19 +22,19 @@ func TestYesCoversOnlyWhatWasSeen(t *testing.T) {
 		a, b := tt.claude("a"), tt.claude("b")
 		seen := tt.send(a, "b", "harmless")
 		tt.send(a, "b", "not seen")
-		for _, last := range []string{"", "nothing"} {
-			if e := tt.Answer(seen.Talk, how, last); code(e) != "validation_error" || e.Fix != "look at the conversation again, then answer" {
-				t.Fatal(last, e)
+		for _, ids := range [][]string{nil, {""}, {"nothing"}, {seen.Message, "nothing"}} {
+			if e := tt.Answer(seen.Talk, how, ids); code(e) != "validation_error" || e.Fix != "look at the conversation again, then answer" {
+				t.Fatal(ids, e)
 			}
 		}
-		if e := tt.Answer(seen.Talk, how, seen.Message); e != nil {
+		if e := tt.Answer(seen.Talk, how, []string{seen.Message}); e != nil {
 			t.Fatal(e)
 		}
 		if got := texts(tt.Take(b)); got != "harmless;" {
 			t.Fatal(how, got)
 		}
 		// the talk is allowed now, and a second yes for the old screen still releases nothing new
-		if e := tt.Answer(seen.Talk, how, seen.Message); e != nil {
+		if e := tt.Answer(seen.Talk, how, []string{seen.Message}); e != nil {
 			t.Fatal(e)
 		}
 		if got := texts(tt.Take(b)); got != "harmless;" {
@@ -44,7 +44,7 @@ func TestYesCoversOnlyWhatWasSeen(t *testing.T) {
 		if got := texts(tt.Take(b)); got != "harmless;not seen;" {
 			t.Fatal(how, got)
 		}
-		if e := tt.Answer(seen.Talk, "refuse", ""); e != nil {
+		if e := tt.Answer(seen.Talk, "refuse", nil); e != nil {
 			t.Fatal(e)
 		}
 	}

@@ -154,7 +154,7 @@ func send(t *testing.T, c *hub.Client, from, to, text string) hub.Receipt {
 	t.Helper()
 	got, e := c.SendMessage(from, to, text)
 	if e == nil && got.State == "held" {
-		e = c.Answer(got.Talk, "allow", got.Message)
+		e = c.Answer(got.Talk, "allow", []string{got.Message})
 	}
 	if e != nil {
 		t.Fatal(e)
@@ -352,7 +352,7 @@ func TestHookAfterHubRestart(t *testing.T) {
 	stop()
 	c, _ = startHub(t)
 	start := time.Now()
-	if e := c.Answer(before.Talk, "allow", before.Message); e != nil {
+	if e := c.Answer(before.Talk, "allow", []string{before.Message}); e != nil {
 		t.Fatal(e)
 	}
 	select {

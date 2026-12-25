@@ -13,7 +13,7 @@ import (
 
 const talkShown = 100 // messages of each conversation in State
 
-// lastShown is the last talkShown messages, or more: a yes releases every held one before the one it names.
+// lastShown is the last talkShown messages, or more: a screen has to show every held one to get a yes for it.
 func lastShown(list []Message) []Message {
 	from := max(0, len(list)-talkShown)
 	if i := slices.IndexFunc(list[:from], func(m Message) bool { return m.State == "held" }); i >= 0 {
@@ -41,7 +41,7 @@ type ackForm struct {
 }
 
 type answerForm struct {
-	Last string `json:"last"`
+	Seen []string `json:"seen"`
 }
 
 type writeForm struct {
@@ -112,7 +112,7 @@ func (h *Hub) talkRoutes(keyed func(string, http.HandlerFunc)) {
 			if r.ContentLength != 0 && !body(w, r, &f) {
 				return
 			}
-			e = h.talks.Answer(id, op, f.Last)
+			e = h.talks.Answer(id, op, f.Seen)
 		}
 		respond(w, done, e)
 	})
