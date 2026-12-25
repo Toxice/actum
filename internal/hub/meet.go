@@ -98,6 +98,10 @@ func (d *door) sessions(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w)
 		return
 	}
+	if c.Other { // not a person's hub: it has actions, and no sessions
+		notFound(w)
+		return
+	}
 	if !d.enter(c.Name) {
 		tooMany(w, busyRetry, "too many requests are in progress")
 		return
@@ -124,8 +128,7 @@ func (d *door) sessions(w http.ResponseWriter, r *http.Request) {
 	case "SendMessage":
 		d.message(w, c.Name, f.ID, f.Params)
 	case "actum/fetch":
-		leave()
-		d.fetch(w, r, c.Name, key, f.ID, f.Params)
+		d.fetch(w, r, c.Name, key, f.ID, f.Params, leave)
 	default:
 		rpcRefuse(w, http.StatusOK, f.ID, "validation_error")
 	}
@@ -170,18 +173,18 @@ func (d *door) message(w http.ResponseWriter, conn string, id, params json.RawMe
 }
 
 // fetch takes what they stored and what they share, then holds until there is something for them.
-func (d *door) fetch(w http.ResponseWriter, r *http.Request, conn, key string, id, params json.RawMessage) {
+func (d *door) fetch(w http.ResponseWriter, r *http.Request, conn, key string, id, params json.RawMessage, leave func()) {
 	var f fetchForm
 	if len(params) > 0 && json.Unmarshal(params, &f) != nil {
 		rpcRefuse(w, http.StatusOK, id, "validation_error")
 		return
 	}
 	d.talks.SetRemote(conn, f.Sessions)
-	for _, g := range f.Got[:min(len(f.Got), maxParcels)] {
-		if g.Code == "" || final(g.Code) {
-			_ = d.talks.Delivered(conn, g.ID, g.Code) // not saved: it is handed out again, and they drop the copy
-		}
+	got := slices.DeleteFunc(f.Got[:min(len(f.Got), maxParcels)], func(g receipt) bool { return g.Code != "" && !final(g.Code) })
+	if len(got) > 0 {
+		_ = d.talks.Delivered(conn, got) // not saved: they are handed out again, and the other hub drops the copies
 	}
+	leave() // the held request takes no place
 	ctx, cancel := context.WithTimeout(r.Context(), fetchWait)
 	defer cancel()
 	out, offered, sum := d.talks.Fetch(ctx, conn, f.Known)
@@ -318,11 +321,11 @@ func (h *Hub) fetching(ctx context.Context, r peers.Reach) {
 	var b backoff
 	for ctx.Err() == nil {
 		if h.pausedByUs(r.Name) {
-			h.talks.Lost(r.Name)
+			h.talks.Lost(r.Name, h.now())
 			pause(ctx, meetScan)
 			continue
 		}
-		start := time.Now()
+		start, asked := time.Now(), h.now()
 		offer := h.talks.Offered(r.Name)
 		changed, _, done := h.talks.listen("offer:" + r.Name)
 		held, cancel := context.WithCancel(ctx)
@@ -345,13 +348,15 @@ func (h *Hub) fetching(ctx context.Context, r peers.Reach) {
 		case ours:
 			pause(ctx, meetGap)
 		case !s.ok:
-			h.talks.Lost(r.Name)
+			if e == nil && now == r { // or a forgotten one would be listed again
+				h.talks.Lost(r.Name, asked)
+			}
 			pause(ctx, b.after(s))
 		case e != nil || now != r || h.pausedByUs(r.Name): // forgotten or paused while it was held
 			pause(ctx, meetGap)
 		default:
 			var left bool
-			got, left = h.take(r.Name, f)
+			got, left = h.take(ctx, r.Name, f)
 			known = ""
 			if len(f.Digest) <= 64 {
 				known = f.Digest
@@ -367,9 +372,12 @@ func (h *Hub) fetching(ctx context.Context, r peers.Reach) {
 }
 
 // take stores a fetch's answer. left says that a message could not be stored now.
-func (h *Hub) take(person string, f fetched) (got []receipt, left bool) {
+func (h *Hub) take(ctx context.Context, person string, f fetched) (got []receipt, left bool) {
 	h.talks.SetRemote(person, f.Sessions)
 	for _, p := range f.Messages[:min(len(f.Messages), maxParcels)] {
+		if ctx.Err() != nil { // the hub stops: what is not reported is given out again
+			return got, true
+		}
 		var code string
 		if e := h.talks.Receive(person, p); e != nil {
 			if !final(e.Code) {
@@ -404,12 +412,17 @@ func (h *Hub) posting(ctx context.Context, r peers.Reach) {
 			}
 			continue
 		}
+		// reach.json is read again only now and then by meet: a forgotten or changed entry gets nothing
+		if now, e := peers.Find(h.dir, r.Name); e != nil || now != r {
+			pause(ctx, meetScan)
+			continue
+		}
 		p := list[0]
 		var result json.RawMessage
 		s := ask(ctx, r, "SendMessage", messageForm{wireMessage{p.ID, "ROLE_USER", []wirePart{{p.Text}}, &wireMeta{p.From, p.To, p.Person}}}, linkWait, &result)
 		var e *errs.Error
 		if s.ok || s.code != "" {
-			e = h.talks.Delivered(r.Name, p.ID, s.code)
+			e = h.talks.Delivered(r.Name, []receipt{{p.ID, s.code}})
 		}
 		if !s.ok && s.code == "" || e != nil {
 			pause(ctx, b.after(s))

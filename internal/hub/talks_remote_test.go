@@ -86,7 +86,7 @@ func TestTickAndSend(t *testing.T) {
 	if got := tt.Outgoing("dana"); !slices.Equal(got, []Parcel{{ID: r.Message, From: "api_work", To: "landing_page", Text: "hi"}}) || len(tt.Outgoing("eli")) != 0 {
 		t.Fatal(got)
 	}
-	if e := tt.Delivered("dana", r.Message, ""); e != nil {
+	if e := tt.Delivered("dana", []receipt{{r.Message, ""}}); e != nil {
 		t.Fatal(e)
 	}
 	if k := tt.only(); len(tt.Outgoing("dana")) != 0 || k.Messages[0].State != "sent" {
@@ -110,13 +110,13 @@ func TestDeliveredRefusals(t *testing.T) {
 	r := tt.send(a, far, "one")
 	tt.answer(r.Talk, "allow")
 	two := tt.send(a, far, "two")
-	if e := tt.Delivered("dana", r.Message, "validation_error"); e != nil {
+	if e := tt.Delivered("dana", []receipt{{r.Message, "validation_error"}}); e != nil {
 		t.Fatal(e)
 	}
 	if k := tt.only(); k.State != "open" || k.Messages[0].State != "refused" || len(tt.Outgoing("dana")) != 1 {
 		t.Fatal(k)
 	}
-	if e := tt.Delivered("dana", two.Message, "talk_refused"); e != nil {
+	if e := tt.Delivered("dana", []receipt{{two.Message, "talk_refused"}}); e != nil {
 		t.Fatal(e)
 	}
 	if k := tt.only(); k.State != "refused" || k.Messages[1].State != "refused" || len(tt.Outgoing("dana")) != 0 {
@@ -331,6 +331,27 @@ func (tt talkTest) friendAgain(a string) {
 	tt.SetRemote("dana", []RemoteSession{{"landing_page", "Antigravity", "idle"}})
 }
 
+// readAll lets in and reads what Dana's hub sent, so that it takes none of the places one person has.
+func (tt talkTest) readAll(a string) {
+	tt.t.Helper()
+	k := tt.only()
+	var held, waiting []string
+	for _, m := range k.Messages {
+		if m.From == far && m.State == "held" {
+			held = append(held, m.ID)
+		}
+	}
+	if len(held) > 0 {
+		tt.answer(k.ID, "allow")
+	}
+	for _, m := range tt.Take(a) {
+		waiting = append(waiting, m.ID)
+	}
+	if e := tt.Ack(a, waiting); e != nil {
+		tt.t.Fatal(e)
+	}
+}
+
 func TestRemotePause(t *testing.T) {
 	t.Parallel()
 	tt := newTalks(t, nil)
@@ -341,6 +362,7 @@ func TestRemotePause(t *testing.T) {
 	for i := 1; i < beforePause; i++ {
 		tt.receive(parcel(i, "x"))
 	}
+	tt.readAll(a)
 	tt.receive(parcel(20, "still coming"))
 	if k := tt.only(); k.State != "paused" || k.Messages[20].State != "held" {
 		t.Fatal(k.State, k.Messages[20].State)
@@ -407,21 +429,28 @@ func TestReceiveHostile(t *testing.T) {
 		t.Fatal(k.Messages)
 	}
 	for i := 4; i <= perHour; i++ {
+		if i%10 == 0 {
+			tt.readAll(a)
+		}
 		tt.receive(parcel(i, "x"))
 	}
 	if e := tt.Receive("dana", parcel(61, "x")); e == nil || e.Code != "too_many_requests" {
 		t.Fatal(e)
 	}
 	tt.receive(parcel(4, "x")) // one that is here already
-	for i := perHour + 1; i <= maxWaiting; i++ {
-		if (i-perHour-1)%50 == 0 {
-			tt.clock.pass(61 * time.Minute)
+	tt.readAll(a)
+	// ten friends with all one person may leave fill the session
+	for n := range maxWaiting / maxFromOne {
+		person := fmt.Sprintf("friend_%d", n)
+		tt.tick(person, a)
+		for i := range maxFromOne {
+			if e := tt.Receive(person, parcel(100+i, "x")); e != nil {
+				t.Fatal(person, i, e)
+			}
 		}
-		tt.receive(parcel(i, "x"))
 	}
-	// 199 are to get: ours waits for Dana, not for api_work
-	tt.receive(parcel(201, "x"))
-	if e := tt.Receive("dana", parcel(202, "x")); e == nil || e.Code != "too_many_requests" {
+	tt.tick("last", a)
+	if e := tt.Receive("last", parcel(1, "x")); e == nil || e.Code != "too_many_requests" {
 		t.Fatal(e)
 	}
 
@@ -431,7 +460,7 @@ func TestReceiveHostile(t *testing.T) {
 	}
 	tt.SetRemote("dana", list)
 	got := tt.Remote()["dana"]
-	if len(got) != 100 || got[0].Name != "s000" || got[99].Name != "s099" {
+	if len(got) != 100 || got[0] != (RemoteSession{"a", "another agent", "idle"}) || got[99].Name != "s096" {
 		t.Fatal(len(got), got[0])
 	}
 }

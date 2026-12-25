@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/toxice/actum/internal/errs"
 )
@@ -20,6 +19,8 @@ const (
 	maxRemote   = 100              // sessions that one person can offer
 	maxOutgoing = 1 << 20          // bytes of text in one Outgoing
 	farFresh    = 40 * time.Second // a person not heard from for longer is away
+	maxFromOne  = 20               // held or waiting messages from one person to one session
+	maxAsked    = 5                // conversations of one person that wait for a first yes
 )
 
 var parcelID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
@@ -77,14 +78,21 @@ func (t *Talks) offer(person, name string) (RemoteSession, bool) {
 	return x, true
 }
 
-// online says whether person was heard from lately. The mutex is held.
-func (t *Talks) online(person string) bool { return t.now().Sub(t.heard[person]) <= farFresh }
+// online says whether person was heard from lately; a time that the clock has not reached does not count. The mutex
+// is held.
+func (t *Talks) online(person string) bool {
+	since := t.now().Sub(t.heard[person])
+	return since >= 0 && since <= farFresh
+}
 
-// Lost records that person's hub did not answer: they are away until it is heard from again.
-func (t *Talks) Lost(person string) {
+// Lost records that person's hub did not answer a request made at asked. They are away until heard from again,
+// unless they were heard from since.
+func (t *Talks) Lost(person string, asked time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.heard[person] = time.Time{}
+	if !t.heard[person].After(asked) {
+		t.heard[person] = time.Time{}
+	}
 }
 
 // People is every person whose hub was in touch, by name, with what they share with us.
@@ -166,13 +174,15 @@ func (t *Talks) SetRemote(person string, list []RemoteSession) {
 	var kept []RemoteSession
 	seen := map[string]bool{}
 	for _, x := range list {
-		// the agent's name goes into a frame: no line breaks, nothing invisible
-		if len(kept) == maxRemote || !goodName(x.Name) || seen[x.Name] || len([]rune(x.Agent)) > 40 ||
-			strings.ContainsFunc(x.Agent, func(r rune) bool { return !unicode.IsPrint(r) }) ||
+		if len(kept) == maxRemote || !goodName(x.Name) || seen[x.Name] ||
 			x.Status != "working" && x.Status != "idle" && x.Status != "away" {
 			continue
 		}
 		seen[x.Name] = true
+		// the agent's name goes into a frame's own lines: only our words, or it could speak as the user
+		if x.Agent != "Claude Code" && x.Agent != "Antigravity" {
+			x.Agent = "another agent"
+		}
 		kept = append(kept, x)
 	}
 	t.mu.Lock()
@@ -238,8 +248,13 @@ func (t *Talks) Outgoing(person string) []Parcel {
 	return out
 }
 
-// Delivered records what person's hub did with the message id: code "" means it has it, else why it did not take it.
-func (t *Talks) Delivered(person, id, code string) *errs.Error {
+// Delivered records what person's hub did with messages of ours: code "" means it has one, else why it did not take
+// it. Only a waiting one can have been given out.
+func (t *Talks) Delivered(person string, list []receipt) *errs.Error {
+	codes := map[string]string{}
+	for _, r := range list {
+		codes[r.ID] = r.Code
+	}
 	return t.change(func(s *talkState, now time.Time) *errs.Error {
 		found := false
 		for i := range s.talks {
@@ -248,22 +263,24 @@ func (t *Talks) Delivered(person, id, code string) *errs.Error {
 			if !ok {
 				continue
 			}
-			j := slices.IndexFunc(k.Messages, func(m letter) bool { return m.ID == id && slices.Contains(m.Left, theirs) })
-			if j < 0 {
-				continue
-			}
-			found = true
-			m := &k.Messages[j]
-			m.Left = slices.DeleteFunc(m.Left, func(n string) bool { return n == theirs })
-			if len(m.Left) == 0 { // else it is the user's own, and our session still has to get it
-				m.State = "sent"
-				if code != "" {
-					m.State = "refused"
+			for j := range k.Messages {
+				m := &k.Messages[j]
+				code, told := codes[m.ID]
+				if !told || m.State != "waiting" || !slices.Contains(m.Left, theirs) {
+					continue
 				}
-			}
-			if code == "talk_refused" {
-				k.refuse()
-				k.Changed = now
+				found = true
+				m.Left = slices.DeleteFunc(m.Left, func(n string) bool { return n == theirs })
+				if len(m.Left) == 0 { // else it is the user's own, and our session still has to get it
+					m.State = "sent"
+					if code != "" {
+						m.State = "refused"
+					}
+				}
+				if code == "talk_refused" {
+					k.refuse()
+					k.Changed = now
+				}
 			}
 		}
 		if !found {
@@ -288,15 +305,39 @@ func (t *Talks) Receive(person string, p Parcel) *errs.Error {
 			return errs.New("not_found", "there is no such session", "write to a session that is shared with you")
 		}
 		from := person + "/" + p.From
+		// one that is here already, in any of their conversations with this session: they may have renamed theirs
+		asked, held := 0, 0
+		for _, k := range s.talks {
+			ours, _, ok := k.farEnd(person)
+			if !ok {
+				continue
+			}
+			if k.State == "asked" {
+				asked++
+			}
+			for _, m := range k.Messages {
+				theirs := strings.HasPrefix(m.From, person+"/")
+				if ours == p.To && theirs && m.Their == p.ID {
+					if k.State == "refused" && now.Sub(k.Changed) < refusedLife {
+						return errs.New("talk_refused", "the user refused this conversation", "do not send again")
+					}
+					return unchanged
+				}
+				if theirs && (m.State == "held" || m.State == "waiting") && slices.Contains(m.Left, p.To) {
+					held++
+				}
+			}
+		}
 		n := s.between(from, p.To)
+		// or one person could fill what a session can hold, and ask the user without end
+		if held >= maxFromOne || asked >= maxAsked && (n < 0 || s.talks[n].State == "refused") {
+			return errs.New("too_many_requests", "too many messages wait for the user", "wait until they are answered")
+		}
 		if n < 0 {
 			n = len(s.talks)
 			s.talks = append(s.talks, talk{ID: token()[:16], A: from, B: p.To, State: "asked"})
 		}
 		k := &s.talks[n]
-		if slices.ContainsFunc(k.Messages, func(m letter) bool { return m.Their == p.ID }) {
-			return unchanged
-		}
 		if !k.reopen(now) {
 			return errs.New("talk_refused", "the user refused this conversation", "do not send again")
 		}

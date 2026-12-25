@@ -235,6 +235,15 @@ func (h *Hub) Connect(link, name string, invite bool) *errs.Error {
 	if e := CheckName(name); e != nil {
 		return e
 	}
+	// the one we would reach under this name need not be the one who reaches us: confirm calls connect
+	if conns, _, _ := h.book.Snapshot(); connectedAs(conns, name) {
+		return errs.New("duplicate_name", "someone named "+strconv.Quote(name)+" reaches you already", "remove that connection first, or choose another name")
+	}
+	return h.connect(link, name, invite)
+}
+
+// connect is Connect to a name that is checked, or to the person who has it here already.
+func (h *Hub) connect(link, name string, invite bool) *errs.Error {
 	origin, code, e := parseLink(link)
 	if e != nil {
 		return e
@@ -342,7 +351,7 @@ func (h *Hub) confirm(id string, allowed, sessions []string, perHour int, back b
 		}
 	}
 	if back {
-		if e := h.Connect(r.Address+"/connect#"+r.BackInvite, c.Name, false); e != nil {
+		if e := h.connect(r.Address+"/connect#"+r.BackInvite, c.Name, false); e != nil {
 			return errs.New(e.Code, c.Name+" is connected and may reach you, but asking to reach them failed: "+e.Message,
 				"ask them for a link and connect with it; "+e.Fix)
 		}
@@ -426,13 +435,16 @@ func (h *Hub) settle(id, state string) *errs.Error {
 	if p := &list[i]; state != "confirmed" {
 		p.State, p.Key, p.Wait = state, "", ""
 	} else {
-		if conns, _, _ := h.book.Snapshot(); !connectedAs(conns, p.Name) { // someone new
+		entry := peers.Reach{Name: p.Name, URL: p.Address, Key: p.Key}
+		had, missing := peers.Find(h.dir, p.Name)
+		kept := missing == nil && had == entry                                      // settled before, and the list of requests was not saved
+		if conns, _, _ := h.book.Snapshot(); !kept && !connectedAs(conns, p.Name) { // someone new
 			if e := h.talks.DropPerson(p.Name); e != nil {
 				return e
 			}
 		}
 		// first the key, then the entry goes: a crash between the two loses nothing
-		if err := peers.Put(h.dir, peers.Reach{Name: p.Name, URL: p.Address, Key: p.Key}); err != nil {
+		if err := peers.Put(h.dir, entry); err != nil {
 			return errs.New("internal_error", "the key of "+p.Name+" cannot be saved: "+err.Error(), "check that the hub folder can be written")
 		}
 		list = slices.Delete(list, i, i+1)

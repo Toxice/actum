@@ -439,11 +439,19 @@ func (s *talkState) read(name string, ids []string) {
 	}
 }
 
-// room refuses one more message for a session that has too many to get.
+// room refuses one more message for a session that has too many to get. What a person sent who may not reach it
+// is not given out, and takes no place.
 func (s *talkState) room(name string) *errs.Error {
+	var people []string
+	if i := s.named(name); i >= 0 {
+		people = s.sessions[i].People
+	}
 	n := 0
 	for _, k := range s.talks {
 		for _, m := range k.Messages {
+			if person, _, far := strings.Cut(m.From, "/"); far && !slices.Contains(people, person) {
+				continue
+			}
 			if (m.State == "held" || m.State == "waiting") && slices.Contains(m.Left, name) {
 				n++
 			}

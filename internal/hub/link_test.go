@@ -132,12 +132,15 @@ func TestLinkKeepsOurInvite(t *testing.T) {
 	}
 }
 
-// A name that already reaches us needs no invite back.
+// A name that reaches us is a person already: the user cannot connect to another one under it.
 func TestLinkNoBackInviteForAConnection(t *testing.T) {
 	t.Parallel()
 	a, b := linkRig(t, "Alice"), linkRig(t, "Bob")
 	connect(t, b.hub.book, "alice", 0)
-	if e := b.hub.Connect(a.link("bob"), "alice", true); e != nil {
+	if e := b.hub.Connect(a.link("bob"), "alice", true); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "remove that connection") {
+		t.Fatal(e)
+	}
+	if e := b.hub.connect(a.link("bob"), "alice", true); e != nil { // as when we confirm them and ask to reach back
 		t.Fatal(e)
 	}
 	r := a.request()

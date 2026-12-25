@@ -530,6 +530,14 @@ func (h *Hub) invite(f inviteForm) (Invitation, *errs.Error) {
 	if e := h.offered(f.Actions, nil); e != nil {
 		return Invitation{}, e
 	}
+	// a new person under a name that we reach would share what the old one can do
+	_, unreached := peers.Find(h.dir, f.Name)
+	if unreached == nil {
+		return Invitation{}, errs.New("duplicate_name", "you still reach someone named "+strconv.Quote(f.Name), "forget them first, or choose another name")
+	}
+	if unreached.Code != "unknown_peer" {
+		return Invitation{}, unreached
+	}
 	if !f.Other {
 		if len(f.Actions) > 0 {
 			return Invitation{}, errs.New("validation_error", "a link carries no actions", "choose them when you confirm their request")
@@ -542,6 +550,10 @@ func (h *Hub) invite(f inviteForm) (Invitation, *errs.Error) {
 	}
 	key, e := h.book.AddOther(f.Name)
 	if e != nil {
+		return Invitation{}, e
+	}
+	if e := h.talks.DropPerson(f.Name); e != nil { // before the key is given out
+		_ = h.book.Remove(f.Name)
 		return Invitation{}, e
 	}
 	if e := h.book.Update(f.Name, &f.Actions, nil, nil); e != nil {
