@@ -12,7 +12,7 @@ Actum is a small language that AI agents write and other agents call as tools. P
 
 [Download for Windows, Linux or macOS](https://github.com/Toxice/actum/releases/latest), then follow [Install](#install): it takes three commands to see a program pass its tests.
 
-**Status:** v0.2.0, experimental. The v2 syntax replaces v1's and old `.act` files do not run. The `LLM` step works with Claude, OpenAI, Gemini, Ollama and any service that speaks OpenAI's chat format ([LLM vendors](#llm-vendors)). Licensed under [MIT](../LICENSE). The licences of what the binary links are in [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md).
+**Status:** v0.3.0, experimental. The v2 syntax replaces v1's and old `.act` files do not run. The `LLM` step works with Claude, OpenAI, Gemini, Ollama and any service that speaks OpenAI's chat format ([LLM vendors](#llm-vendors)). Licensed under [MIT](../LICENSE). The licences of what the binary links are in [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md).
 
 ## What it looks like
 
