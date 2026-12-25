@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/toxice/actum/internal/hub"
@@ -15,22 +16,19 @@ import (
 /* drawing */
 
 func (m *model) View() tea.View {
-	v := tea.NewView(m.draw())
-	v.AltScreen, v.WindowTitle = true, "ActumHub"
+	screen, cursor := m.draw()
+	v := tea.NewView(screen)
+	v.AltScreen, v.WindowTitle, v.Cursor = true, "ActumHub", cursor
 	return v
 }
 
-func (m *model) paint(code, s string) string {
-	if !m.color && code == "36" {
-		return s
-	}
-	return "\x1b[" + code + "m" + s + "\x1b[0m"
-}
+func (m *model) look() look.Look { return look.New(m.color, !m.light) }
 
 // wrap breaks the lines to the width w.
 func wrap(lines []string, w int) (out []string) {
 	for _, l := range lines {
-		out = append(out, strings.Split(ansi.Wrap(l, max(1, w), ""), "\n")...)
+		// Hardwrap after Wrap: a line that is still too wide would be cut, and its end never read
+		out = append(out, strings.Split(ansi.Hardwrap(ansi.Wrap(l, max(1, w), ""), max(1, w), true), "\n")...)
 	}
 	return out
 }
@@ -41,49 +39,194 @@ func window(lines []string, from, n int) []string {
 	return lines[from:min(len(lines), from+max(0, n))]
 }
 
-func (m *model) draw() string {
-	var head []string
-	for i, name := range []string{"Agents", "Connections", "Waiting", "Activity"} {
-		if i == waitingTab && m.state != nil {
-			name += " (" + strconv.Itoa(len(m.state.Requests)) + ")"
+// header is what stands above every tab: the large logo where there is room for it.
+func (m *model) header() []string {
+	l := m.look()
+	waits := ""
+	if n := m.waits(); n > 0 {
+		words := " wait for you"
+		if n == 1 {
+			words = " waits for you"
 		}
-		if i == m.tab {
-			name = m.paint("1", m.paint("36", "["+name+"]"))
-		} else {
-			name = " " + name + " "
-		}
-		head = append(head, name)
+		waits = l.Waits.Bold(true).Render("◆ " + strconv.Itoa(n) + words)
 	}
-	line := strings.Repeat("─", max(0, m.w))
+	var open, names []string
+	door := ""
+	if s := m.state; s != nil {
+		door = look.Clean(s.Door)
+		for _, c := range s.Connections {
+			names = append(names, show(c.Name))
+		}
+		for _, r := range s.Reach {
+			if !slices.Contains(names, show(r.Name)) {
+				names = append(names, show(r.Name))
+			}
+		}
+	}
+	// a door on this computer is no news; "Open" says that others get in
+	public := strings.HasPrefix(door, "https://")
+	rule := "  " + l.Rule(max(0, m.w-4), "", "")
+	tight := m.h < 16
+
+	var out []string
+	if m.h >= 30 && m.w >= narrow {
+		if door != "" {
+			word := l.Dim.Render("Page  ")
+			if public {
+				word = l.Good.Render("Open  ")
+			}
+			open = append(open, word+door)
+		}
+		connected := ""
+		if n := len(names); n > 0 {
+			list := names[0]
+			if n > 1 {
+				list = strings.Join(names[:n-1], ", ") + l.Dim.Render(" and ") + names[n-1]
+			}
+			connected = l.Dim.Render("Connected to ") + list
+		}
+		text := []string{"", l.Bold.Render("ActumHub") + l.Dim.Render(" "+m.version), strings.Join(open, ""), connected}
+		out = append(out, "")
+		for i, logo := range l.Logo() {
+			out = append(out, "   "+logo+"    "+text[i])
+		}
+		out = append(out, "", m.right(m.tabLine(), waits), rule)
+		return out
+	}
+	mark := "  " + l.Mark()
+	switch {
+	case public && len(names) > 0:
+		mark += "  " + l.Good.Render("Open") + l.Dim.Render("  "+strings.Join(names, ", "))
+	case len(names) > 0:
+		mark += "  " + l.Dim.Render(strings.Join(names, ", "))
+	}
+	out = append(out, m.right(mark, waits))
+	if !tight {
+		out = append(out, "")
+	}
+	return append(out, m.tabLine(), rule)
+}
+
+// right puts tail at the right end of the line s; s is cut to leave it in sight.
+func (m *model) right(s, tail string) string {
+	if tail == "" {
+		return s
+	}
+	room := max(0, m.w-2-ansi.StringWidth(tail))
+	return pad(s, room) + tail
+}
+
+func (m *model) tabLine() string {
+	l := m.look()
+	var counts [tabs]int
+	if m.state != nil {
+		counts = [tabs]int{len(m.sessionRows()), len(m.rowsOf(peopleTab)), len(m.state.Agents), 0}
+	}
+	out := []string{}
+	for i, name := range []string{"Sessions", "People", "Agents", "Activity"} {
+		n := ""
+		if counts[i] > 0 {
+			n = " " + strconv.Itoa(counts[i])
+		}
+		switch {
+		case i != m.tab:
+			name = l.Dim.Render(" "+name) + l.Faint.Render(n+" ")
+		case !m.color:
+			name = l.Bold.Render("[" + name + n + "]")
+		default:
+			on := "#13111c"
+			if m.light {
+				on = "#ffffff"
+			}
+			st := lipgloss.NewStyle().Background(l.Accent.GetForeground()).Foreground(lipgloss.Color(on))
+			name = st.Bold(true).Render(" "+name+" ") + st.Render(strings.TrimPrefix(n+" ", " "))
+		}
+		out = append(out, name)
+	}
+	return "  " + strings.Join(out, " ")
+}
+
+// allKeys is what ? shows.
+var allKeys = []string{
+	"Tab, Shift+Tab, ← →   next or last tab", "↑ ↓   choose", "PgUp PgDn   read on, or back",
+	"Sessions: Enter write to both, Esc keep the text and leave",
+	"Sessions: p pause or go on", "Sessions: y allow, a ask each time, n refuse",
+	"People: y confirm, n refuse, p pause or resume", "People, confirming: space tick, y send",
+	"Agents: s stop or start, r reload", "Narrow window: Enter details, Esc back",
+	"o open the page", "? this list", "q leave",
+}
+
+func (m *model) footer() (foot []string, input int) {
+	l := m.look()
+	rule := "  " + l.Rule(max(0, m.w-4), "", "")
 	leave := "q leaves, the hub stays on"
 	if m.stops {
 		leave = "q stops the hub"
 	}
-	var message, keys []string
+	var message string
 	switch {
 	case m.state == nil:
-		keys = []string{leave}
 	case m.ask != nil && m.ask.refuse:
-		message = []string{"Refuse " + m.ask.name + "? y/n"}
+		message = "Refuse " + m.ask.name + "? y/n"
+	case m.refusing != "":
+		message = "Refuse? y/n"
+	case m.note != "":
+		message = m.note
+	case len(m.state.Problems) > 0:
+		p := m.state.Problems[0]
+		message = "Problem: " + look.Clean(p.Message) + " (" + look.Clean(p.Fix) + ")"
+	}
+	if message != "" {
+		foot = wrap([]string{message}, m.w)
+	}
+	foot = append(foot, rule)
+	input = -1
+	var keys []string
+	switch {
+	case m.help:
+		keys = []string{"any key closes"}
+	case m.state != nil && m.ask != nil && m.ask.refuse:
 		keys = []string{"y refuse   n or Esc close"}
-	case m.ask != nil:
+	case m.state != nil && m.ask != nil:
 		keys = []string{"↑↓ move   space tick   y send   n or Esc close"}
-	default:
-		if m.note != "" {
-			message = []string{m.note}
-		} else if p := m.state.Problems; len(p) > 0 {
-			message = []string{"Problem: " + look.Clean(p[0].Message) + " (" + look.Clean(p[0].Fix) + ")"}
+	case m.state != nil && m.tab == sessionsTab:
+		line, hints := m.sessionFoot()
+		if line != "" {
+			input = len(foot)
 		}
-		tabKeys := [tabs]string{"s stop or start   r reload   ", "p pause or resume   ", "y confirm   n refuse   ", ""}[m.tab]
+		foot = append(foot, line, "  "+l.Keys(max(0, m.w-2), hints...))
+		if m.h >= 16 {
+			foot = append(foot, "")
+		}
+		return foot, input
+	case m.state == nil:
+		keys = []string{leave}
+	default:
+		tabKeys := ""
+		switch m.tab {
+		case peopleTab:
+			tabKeys = "p pause or resume   "
+			if rows := m.rows(); len(rows) > 0 && m.isRequest(rows[m.idx[m.tab]].key) {
+				tabKeys = "y confirm   n refuse   "
+			}
+		case agentsTab:
+			tabKeys = "s stop or start   r reload   "
+		}
 		if m.w < narrow {
 			tabKeys += "Enter details   Esc back   "
 		} else {
 			tabKeys += "PgUp PgDn details   "
 		}
-		keys = []string{tabKeys + "↑↓ move   Tab next", leave + "   more on the page: o opens it"}
+		keys = []string{tabKeys + "↑↓ move   Tab next   ? all keys", leave + "   more on the page: o opens it"}
 	}
-	foot := append(append(wrap(message, m.w), line), wrap(keys, m.w)...)
-	body := max(1, m.h-2-len(foot))
+	return append(foot, wrap(keys, m.w)...), input
+}
+
+func (m *model) draw() (string, *tea.Cursor) {
+	m.drawn = nil
+	head := m.header()
+	foot, input := m.footer()
+	room := max(0, m.h-len(head)-len(foot))
 
 	var mid []string
 	switch {
@@ -95,22 +238,48 @@ func (m *model) draw() string {
 		mid = wrap(mid, m.w)
 	case m.state == nil:
 		mid = []string{"Asking the hub..."}
+	case m.help:
+		mid = m.boxed("All keys", wrap(allKeys, min(70, m.w)-6), false)
 	case m.ask != nil && !m.ask.refuse:
-		mid = m.confirmLines(body)
+		mid = m.confirmLines(max(1, room))
+	case m.tab == sessionsTab:
+		mid = m.sessionLines(room)
 	default:
-		mid = m.listLines(body)
+		mid = m.listLines(max(1, room))
 	}
-	for len(mid) < body {
+	if m.tab == sessionsTab {
+		foot, input = m.footer() // its hints follow what was just drawn; its height stays
+	}
+	for len(mid) < room {
 		mid = append(mid, "")
 	}
-	all := append(append([]string{strings.Join(head, " "), line}, mid[:body]...), foot...)
+	all := append(append(head, mid[:room]...), foot...)
 	if len(all) > m.h {
 		all = all[:max(0, m.h)]
 	}
 	for i := range all {
 		all[i] = ansi.Truncate(all[i], max(0, m.w), "…")
 	}
-	return strings.Join(all, "\n")
+	var cursor *tea.Cursor
+	if y := len(head) + room + input; input >= 0 && m.writing != "" && y < m.h {
+		_, at := m.inputLine()
+		cursor = tea.NewCursor(at, y)
+	}
+	return strings.Join(all, "\n"), cursor
+}
+
+// boxed is a box of at most 70 cells, indented where there is room.
+func (m *model) boxed(title string, lines []string, waits bool) []string {
+	w := min(70, m.w)
+	if w < 8 {
+		return lines
+	}
+	indent := strings.Repeat(" ", min(3, m.w-w))
+	out := strings.Split(m.look().Box(w, title, lines, waits), "\n")
+	for i := range out {
+		out[i] = indent + out[i]
+	}
+	return out
 }
 
 // confirmLines is the question about a request, with the list moved so that the cursor is in sight.
@@ -133,7 +302,7 @@ func (m *model) confirmLines(body int) []string {
 		}
 		list[i] = mark + box + o[1]
 		if i == at {
-			list[i] = m.paint("36", list[i])
+			list[i] = m.look().Accent.Render(list[i])
 		}
 	}
 	if len(offered) == 0 {
@@ -150,7 +319,7 @@ func (m *model) confirmLines(body int) []string {
 func (m *model) listLines(body int) []string {
 	rows := m.rows()
 	if len(rows) == 0 {
-		empty := [tabs]string{"No agents.", "No connections yet. Invite or connect on the page.", "Nothing waits for you.", "Nothing has happened yet."}[m.tab]
+		empty := [tabs]string{"", "No connections yet. Invite or connect on the page.", "No agents.", "Nothing has happened yet."}[m.tab]
 		return wrap([]string{empty}, m.w)
 	}
 	left, right := m.w, 0
@@ -160,6 +329,9 @@ func (m *model) listLines(body int) []string {
 	}
 	details := func(w int) []string {
 		d := wrap(rows[m.idx[m.tab]].detail, w)
+		if m.tab == peopleTab && w >= 20 && m.isRequest(rows[m.idx[m.tab]].key) {
+			d = strings.Split(m.look().Box(w, "Waits for you", wrap(rows[m.idx[m.tab]].detail, w-4), true), "\n")
+		}
 		m.scroll = max(0, min(m.scroll, len(d)-body))
 		shown := slices.Clone(window(d, m.scroll, body))
 		if m.scroll+body < len(d) {
@@ -178,7 +350,7 @@ func (m *model) listLines(body int) []string {
 		}
 		list[i] = ansi.Truncate(mark+r.label, left, "…")
 		if i == m.idx[m.tab] {
-			list[i] = m.paint("36", list[i])
+			list[i] = m.look().Accent.Render(list[i])
 		}
 	}
 	list = window(list, m.idx[m.tab]-body/2, body)

@@ -212,6 +212,13 @@ func TestStateShowsTheLastMessages(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+	// a yes releases every held message before the one it names, so a held one is never cut off
+	if list := c.hub.state().Talks[0].Messages; len(list) != 106 || list[0].State != "held" {
+		t.Fatal(len(list), list[0].Text)
+	}
+	if e := c.hub.talks.Answer(r.Talk, "allow", r.Message); e != nil {
+		t.Fatal(e)
+	}
 	list := c.hub.state().Talks[0].Messages
 	if len(list) != 100 || list[0].Text != "m5" || list[99].Text != "m104" {
 		t.Fatal(len(list), list[0].Text)

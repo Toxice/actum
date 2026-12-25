@@ -126,7 +126,7 @@ func hubScreen(ctx context.Context, o hub.Options) *errs.Error {
 	if stop == nil && len(o.Files) > 0 {
 		note = "The hub runs already; the files you named were not added."
 	}
-	e = term.Run(ctx, c, out, stop != nil, note)
+	e = term.Run(ctx, c, out, stop != nil, note, version)
 	if stop != nil {
 		fmt.Fprintln(out, "Stopping the hub...")
 		if broke := stop(); e == nil {
