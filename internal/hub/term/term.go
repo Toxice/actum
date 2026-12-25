@@ -37,7 +37,7 @@ const (
 type client interface {
 	State() (hub.State, *errs.Error)
 	Agent(name, op string) *errs.Error
-	Confirm(id string, allowed []string, perHour int, back bool) *errs.Error
+	Confirm(id string, allowed, sessions []string, perHour int, back bool) *errs.Error
 	Refuse(id string) *errs.Error
 	Update(name string, change hub.Change) *errs.Error
 	Login() (string, *errs.Error)
@@ -403,7 +403,7 @@ func (m *model) answer(k string) tea.Cmd {
 			}
 		}
 		// 0 is the hub's usual limit; asking to reach them too stays on the page, where it is off at first
-		return m.do("Confirming "+q.name+"...", "Confirmed "+q.name+".", func() *errs.Error { return c.Confirm(q.id, allowed, 0, false) })
+		return m.do("Confirming "+q.name+"...", "Confirmed "+q.name+".", func() *errs.Error { return c.Confirm(q.id, allowed, nil, 0, false) })
 	case q.refuse || len(offered) == 0:
 	case k == "up" || k == "down":
 		if k == "up" {

@@ -175,7 +175,13 @@ func Run(ctx context.Context, o Options) *errs.Error {
 	go func() { failed <- door.Serve(doorLn) }()
 	following, stopFollowing := context.WithCancel(ctx)
 	followed := make(chan struct{})
-	go func() { defer close(followed); h.follow(following) }()
+	go func() {
+		defer close(followed)
+		met := make(chan struct{})
+		go func() { defer close(met); h.meet(following) }()
+		h.follow(following)
+		<-met
+	}()
 
 	served = true
 	h.report(o)

@@ -299,10 +299,10 @@ func (h *Hub) Connect(link, name string, invite bool) *errs.Error {
 }
 
 // confirm makes a waiting request a connection; with back, it then asks to reach them with the invite they sent.
-func (h *Hub) confirm(id string, allowed []string, perHour int, back bool) *errs.Error {
+func (h *Hub) confirm(id string, allowed, sessions []string, perHour int, back bool) *errs.Error {
 	// taken before Confirm, which erases the invite; a request that is not waiting is left for Confirm to report
 	var r Request
-	_, requests, _ := h.book.Snapshot()
+	conns, requests, _ := h.book.Snapshot()
 	for _, q := range requests {
 		if q.ID == id && q.State == "waiting" {
 			r = q
@@ -316,6 +316,14 @@ func (h *Hub) confirm(id string, allowed []string, perHour int, back bool) *errs
 			return errs.New("validation_error", "the address they sent is one of this computer", "confirm without \"Also ask to reach\", or ask them for a link")
 		}
 	}
+	// before they can use anything, so that nothing of an earlier person of this name is theirs
+	if r.ID != "" && !connectedAs(conns, r.Name) {
+		if _, e := peers.Find(h.dir, r.Name); e != nil { // else we reach them already: the same person
+			if e := h.talks.DropPerson(r.Name); e != nil {
+				return e
+			}
+		}
+	}
 	c, e := func() (Connection, *errs.Error) { // no action goes away between the check and the save
 		h.agents.offering.Lock()
 		defer h.agents.offering.Unlock()
@@ -324,14 +332,26 @@ func (h *Hub) confirm(id string, allowed []string, perHour int, back bool) *errs
 		}
 		return h.book.Confirm(id, allowed, perHour)
 	}()
-	if e != nil || !back {
+	if e != nil {
 		return e
 	}
-	if e := h.Connect(r.Address+"/connect#"+r.BackInvite, c.Name, false); e != nil {
-		return errs.New(e.Code, c.Name+" is connected and may reach you, but asking to reach them failed: "+e.Message,
-			"ask them for a link and connect with it; "+e.Fix)
+	var ticked *errs.Error
+	if len(sessions) > 0 { // none: what is ticked from the other way round stays
+		if te := h.talks.Tick(c.Name, sessions); te != nil {
+			ticked = errs.New(te.Code, c.Name+" is connected, but ticking the sessions failed: "+te.Message, te.Fix)
+		}
 	}
-	return nil
+	if back {
+		if e := h.Connect(r.Address+"/connect#"+r.BackInvite, c.Name, false); e != nil {
+			return errs.New(e.Code, c.Name+" is connected and may reach you, but asking to reach them failed: "+e.Message,
+				"ask them for a link and connect with it; "+e.Fix)
+		}
+	}
+	return ticked
+}
+
+func connectedAs(conns []Connection, name string) bool {
+	return slices.ContainsFunc(conns, func(c Connection) bool { return c.Name == name })
 }
 
 func (h *Hub) wake() chan struct{} {
@@ -406,6 +426,11 @@ func (h *Hub) settle(id, state string) *errs.Error {
 	if p := &list[i]; state != "confirmed" {
 		p.State, p.Key, p.Wait = state, "", ""
 	} else {
+		if conns, _, _ := h.book.Snapshot(); !connectedAs(conns, p.Name) { // someone new
+			if e := h.talks.DropPerson(p.Name); e != nil {
+				return e
+			}
+		}
 		// first the key, then the entry goes: a crash between the two loses nothing
 		if err := peers.Put(h.dir, peers.Reach{Name: p.Name, URL: p.Address, Key: p.Key}); err != nil {
 			return errs.New("internal_error", "the key of "+p.Name+" cannot be saved: "+err.Error(), "check that the hub folder can be written")

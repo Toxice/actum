@@ -1,0 +1,739 @@
+package hub
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httptrace"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/toxice/actum/internal/peers"
+)
+
+// Set before any server starts, once for every test of the package.
+func init() {
+	fetchWait, meetGap, meetStep = time.Second, 10*time.Millisecond, 20*time.Millisecond
+	meetMax, meetDenied, meetScan = 200*time.Millisecond, 200*time.Millisecond, 20*time.Millisecond
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("never:", what)
+		}
+	}
+}
+
+// side is one of two hubs. Others reach it through front, which can be down or lose an answer.
+type side struct {
+	*doorRig
+	front   *httptest.Server
+	down    atomic.Bool
+	lose    atomic.Pointer[func(asked, answered string) bool]
+	asked   atomic.Int32 // fetches that came in
+	stop    func()       // ends meet
+	session string       // the id of the one session it shares
+	name    string       // of that session
+	other   string       // what it calls the other side
+}
+
+func newSide(t *testing.T, account, session, other string) *side {
+	s := &side{doorRig: linkRig(t, account), name: session, session: "claude:" + session, other: other}
+	logins, err := OpenLogins(s.dir, s.clock.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.hub.logins, s.hub.port, s.hub.key = logins, testPort, token()
+	s.front = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if s.down.Load() {
+			panic(http.ErrAbortHandler)
+		}
+		if strings.Contains(string(body), "actum/fetch") {
+			s.asked.Add(1)
+		}
+		q, err := http.NewRequestWithContext(r.Context(), r.Method, s.s.URL+r.URL.RequestURI(), bytes.NewReader(body))
+		if err != nil {
+			panic(err)
+		}
+		q.Header = r.Header.Clone()
+		resp, err := http.DefaultClient.Do(q)
+		if err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		defer resp.Body.Close()
+		got, err := io.ReadAll(resp.Body)
+		if lose := s.lose.Load(); err != nil || s.down.Load() || lose != nil && (*lose)(string(body), string(got)) {
+			panic(http.ErrAbortHandler)
+		}
+		for k, v := range resp.Header {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(resp.StatusCode)
+		w.Write(got)
+	}))
+	t.Cleanup(s.front.Close)
+	s.hub.address = s.front.URL
+	if e := s.hub.talks.Share(Session{ID: s.session, Agent: "Claude Code", Name: session}); e != nil {
+		t.Fatal(e)
+	}
+	s.hub.talks.Mark(s.session, "idle", false)
+	s.run(t)
+	return s
+}
+
+func (s *side) run(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	gone := make(chan struct{})
+	h := s.hub
+	go func() { defer close(gone); h.meet(ctx) }()
+	s.stop = func() { cancel(); <-gone }
+	t.Cleanup(s.stop)
+}
+
+// join has b connect to a, and a confirm it.
+func join(t *testing.T, a, b *side) {
+	t.Helper()
+	if e := b.hub.Connect(a.front.URL+"/connect#"+invited(t, a.hub.book, "bob"), "alice", false); e != nil {
+		t.Fatal(e)
+	}
+	if e := a.hub.confirm(a.request().ID, nil, nil, 0, false); e != nil {
+		t.Fatal(e)
+	}
+	b.hub.askAll(context.Background())
+}
+
+func pair(t *testing.T) (a, b *side) {
+	t.Helper()
+	a, b = newSide(t, "Alice", "api_work", "bob"), newSide(t, "Bob", "web_page", "alice")
+	join(t, a, b)
+	return a, b
+}
+
+func (s *side) tick(ids ...string) {
+	s.t.Helper()
+	if e := s.hub.talks.Tick(s.other, ids); e != nil {
+		s.t.Fatal(e)
+	}
+}
+
+func (s *side) sees(name string) bool {
+	return s.offered(name) != ""
+}
+
+// offered is the status of the other side's session name, or "".
+func (s *side) offered(name string) string {
+	for _, p := range s.hub.state().Remote {
+		for _, x := range p.Sessions {
+			if p.Name == s.other && x.Name == name {
+				return x.Status
+			}
+		}
+	}
+	return ""
+}
+
+func (s *side) send(to *side, text string) Receipt {
+	s.t.Helper()
+	r, e := s.hub.talks.Send(s.session, s.other+"/"+to.name, text)
+	if e != nil {
+		s.t.Fatal(e)
+	}
+	return r
+}
+
+// allow says yes to what is held, once it is there.
+func (s *side) allow(text string) {
+	s.t.Helper()
+	eventually(s.t, "held "+text, func() bool {
+		_, talks := s.hub.talks.Snapshot()
+		for _, k := range talks {
+			for _, m := range k.Messages {
+				if m.Text == text && m.State == "held" {
+					if e := s.hub.talks.Answer(k.ID, "allow", []string{m.ID}); e != nil {
+						s.t.Fatal(e)
+					}
+					return true
+				}
+			}
+		}
+		return false
+	})
+}
+
+// count is how many messages of the text s holds, and the state of the last one.
+func (s *side) count(text string) (n int, state string) {
+	_, talks := s.hub.talks.Snapshot()
+	for _, k := range talks {
+		for _, m := range k.Messages {
+			if m.Text == text {
+				n, state = n+1, m.State
+			}
+		}
+	}
+	return
+}
+
+func (s *side) gets(text string) {
+	s.t.Helper()
+	eventually(s.t, s.name+" gets "+text, func() bool { return strings.Contains(texts(s.hub.talks.Take(s.session)), text+";") })
+}
+
+func (s *side) sent(text string) {
+	s.t.Helper()
+	eventually(s.t, text+" is sent", func() bool { _, state := s.count(text); return state == "sent" })
+}
+
+func connected(t *testing.T) (a, b *side) {
+	t.Helper()
+	a, b = pair(t)
+	a.tick(a.session)
+	b.tick(b.session)
+	eventually(t, "they see each other", func() bool { return a.sees("web_page") && b.sees("api_work") })
+	return a, b
+}
+
+func TestTwoHubsTalk(t *testing.T) {
+	t.Parallel()
+	for _, firstConnected := range []bool{true, false} {
+		a, b := connected(t)
+		x, y := a, b
+		if firstConnected {
+			x, y = b, a
+		}
+		if r := x.send(y, "question"); r.State != "held" {
+			t.Fatal(r)
+		}
+		if n, _ := y.count("question"); n != 0 {
+			t.Fatal("it left before the yes")
+		}
+		x.allow("question")
+		y.allow("question")
+		y.gets("question")
+		x.sent("question")
+		y.send(x, "answer")
+		x.gets("answer")
+		y.sent("answer")
+	}
+}
+
+func stateOf(t *testing.T, s *side) string {
+	t.Helper()
+	data, err := json.Marshal(s.hub.state())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// rounds waits until b has asked a twice more, so that whatever could cross has.
+func rounds(t *testing.T, a, b *side) {
+	t.Helper()
+	for range 2 {
+		n := a.asked.Load()
+		a.hub.talks.Tick("nobody_else", nil) // a change: the held fetch looks again
+		b.hub.talks.Tick("nobody_else", nil)
+		eventually(t, "another fetch", func() bool { return a.asked.Load() > n })
+	}
+}
+
+func (s *side) rpc(key, body string) reply { return s.do("POST", "/sessions", key, body) }
+
+func TestNothingCrossesWithoutATick(t *testing.T) {
+	t.Parallel()
+	a, b := newSide(t, "Alice", "api_work", "bob"), newSide(t, "Bob", "web_page", "alice")
+	if e := b.hub.Connect(a.front.URL+"/connect#"+invited(t, a.hub.book, "bob"), "alice", false); e != nil {
+		t.Fatal(e)
+	}
+	waiting, _ := b.hub.loadPending()
+	if got := a.rpc(waiting[0].Key, `{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{}}`); got.status != 401 {
+		t.Fatal("unconfirmed:", got.status, got.body)
+	}
+	if e := a.hub.confirm(a.request().ID, nil, nil, 0, false); e != nil {
+		t.Fatal(e)
+	}
+	b.hub.askAll(context.Background())
+	rounds(t, a, b)
+	if _, e := a.hub.talks.Send(a.session, "bob/web_page", "secret-early"); code(e) != "not_ticked" || a.sees("web_page") || b.sees("api_work") {
+		t.Fatal("confirmed without a tick:", e, stateOf(t, a), stateOf(t, b))
+	}
+
+	a.tick(a.session)
+	eventually(t, "b sees api_work", func() bool { return b.sees("api_work") })
+	if _, e := b.hub.talks.Send(b.session, "alice/api_work", "secret-one-side"); code(e) != "not_ticked" {
+		t.Fatal(e)
+	}
+	if _, e := a.hub.talks.Send(a.session, "bob/web_page", "secret-one-side"); code(e) != "unknown_session" {
+		t.Fatal(e)
+	}
+	if a.sees("web_page") || strings.Contains(stateOf(t, a), "web_page") {
+		t.Fatal("the name of an unticked session crossed")
+	}
+	// an unticked session and one that is not there answer the same
+	if e := a.hub.talks.Share(Session{ID: "claude:hidden", Agent: "Claude Code", Name: "hidden_one"}); e != nil {
+		t.Fatal(e)
+	}
+	list, _ := peers.List(b.dir)
+	message := func(to string) string {
+		return a.rpc(list[0].Key, `{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"abcdefgh12","role":"ROLE_USER","parts":[{"text":"secret-raw"}],"metadata":{"from":"web_page","to":"`+to+`"}}}}`).body
+	}
+	if one, two := message("hidden_one"), message("no_such_one"); one != two || !strings.Contains(one, "not_found") {
+		t.Fatal(one, two)
+	}
+	if strings.Contains(stateOf(t, b), "hidden_one") || strings.Contains(stateOf(t, a), "secret-raw") {
+		t.Fatal("something crossed")
+	}
+
+	b.tick(b.session)
+	eventually(t, "a sees web_page", func() bool { return a.sees("web_page") })
+	paused := true
+	if e := a.hub.book.Update("bob", nil, nil, &paused); e != nil {
+		t.Fatal(e)
+	}
+	a.send(b, "secret-paused")
+	a.allow("secret-paused")
+	time.Sleep(100 * time.Millisecond)
+	if strings.Contains(stateOf(t, b), "secret-") {
+		t.Fatal("paused:", stateOf(t, b))
+	}
+	if got := a.rpc(list[0].Key, `{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{}}`); got.status != 401 {
+		t.Fatal(got.status)
+	}
+
+	if w := a.control("DELETE", "/api/connections/bob"); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	sessions, talks := a.hub.talks.Snapshot()
+	if len(talks) != 0 || len(sessions[0].People) != 0 || a.sees("web_page") {
+		t.Fatal("removed:", sessions, talks)
+	}
+	a.tick(a.session) // even ticked again, the removed one is nobody
+	time.Sleep(100 * time.Millisecond)
+	if strings.Contains(stateOf(t, b), "secret-") {
+		t.Fatal(stateOf(t, b))
+	}
+}
+
+// A person of a name that was used before inherits nothing.
+func TestNewPersonStartsClean(t *testing.T) {
+	t.Parallel()
+	a, b := newSide(t, "Alice", "api_work", "bob"), newSide(t, "Bob", "web_page", "alice")
+	a.tick(a.session) // left over from an earlier person
+	b.tick(b.session)
+	join(t, a, b)
+	for _, s := range []*side{a, b} {
+		sessions, _ := s.hub.talks.Snapshot()
+		if len(sessions[0].People) != 0 {
+			t.Error(s.name, "kept a tick:", sessions[0].People)
+		}
+	}
+}
+
+// The ticks of a confirm are set once the connection exists.
+func TestConfirmTicks(t *testing.T) {
+	t.Parallel()
+	a, b := newSide(t, "Alice", "api_work", "bob"), newSide(t, "Bob", "web_page", "alice")
+	if e := b.hub.Connect(a.front.URL+"/connect#"+invited(t, a.hub.book, "bob"), "alice", false); e != nil {
+		t.Fatal(e)
+	}
+	if e := a.hub.confirm(a.request().ID, nil, []string{a.session}, 0, false); e != nil {
+		t.Fatal(e)
+	}
+	b.hub.askAll(context.Background())
+	eventually(t, "b sees api_work", func() bool { return b.sees("api_work") })
+
+	// forgetting whom we reach forgets their ticks too
+	b.tick(b.session)
+	if w := b.control("DELETE", "/api/reach/alice"); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	if sessions, _ := b.hub.talks.Snapshot(); len(sessions[0].People) != 0 || b.sees("api_work") {
+		t.Fatal("forgotten:", sessions, stateOf(t, b))
+	}
+}
+
+// control is a request of the user's own commands.
+func (s *side) control(method, path string) *httptest.ResponseRecorder {
+	q := httptest.NewRequest(method, "http://"+testHost+path, nil)
+	q.Header.Set("X-Actum-Hub", s.hub.key)
+	w := httptest.NewRecorder()
+	s.hub.control().ServeHTTP(w, q)
+	return w
+}
+
+func TestLostAnswer(t *testing.T) {
+	t.Parallel()
+	a, b := connected(t)
+	a.send(b, "one")
+	var lost atomic.Int32
+	// the first fetch answer that carries it
+	fetch := func(asked, answered string) bool {
+		return strings.Contains(asked, "actum/fetch") && strings.Contains(answered, `"one"`) && lost.Add(1) == 1
+	}
+	a.lose.Store(&fetch)
+	a.allow("one")
+	b.allow("one")
+	b.gets("one")
+	a.sent("one")
+	if n, _ := b.count("one"); n != 1 || lost.Load() < 1 {
+		t.Fatal(n, lost.Load())
+	}
+
+	var lostSend atomic.Int32
+	send := func(asked, _ string) bool { return strings.Contains(asked, "SendMessage") && lostSend.Add(1) == 1 }
+	a.lose.Store(&send)
+	b.send(a, "two")
+	a.gets("two")
+	b.sent("two")
+	if n, _ := a.count("two"); n != 1 || lostSend.Load() < 2 {
+		t.Fatal(n, lostSend.Load())
+	}
+}
+
+func TestOtherHubAway(t *testing.T) {
+	t.Parallel()
+	a, b := connected(t)
+	a.send(b, "hello")
+	a.allow("hello")
+	b.allow("hello")
+	b.gets("hello")
+
+	// the side that is reached goes away
+	a.down.Store(true)
+	eventually(t, "away for b", func() bool { return b.offered("api_work") == "away" })
+	if r := b.send(a, "while you were out"); r.State != "away" {
+		t.Fatal(r)
+	}
+	a.down.Store(false)
+	a.gets("while you were out")
+
+	// the side that connected stops, and starts again from its folder
+	b.stop()
+	b.hub.talks.Close()
+	a.clock.add(41 * time.Second)
+	a.hub.talks.Mark(a.session, "idle", false)
+	if got := a.offered("web_page"); got != "away" {
+		t.Fatal(got)
+	}
+	if r := a.send(b, "are you back"); r.State != "away" {
+		t.Fatal(r)
+	}
+	var err error
+	if b.hub.talks, err = OpenTalks(b.dir, b.clock.now, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(b.hub.talks.Close)
+	b.hub.talks.Mark(b.session, "idle", false)
+	b.run(t)
+	b.gets("are you back")
+	a.sent("are you back")
+}
+
+func TestFetchIsHeld(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a := tt.friend()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	out, offered, known := tt.Fetch(ctx, "dana", "old")
+	if len(out) != 0 || len(offered) != 1 || known == "" || time.Since(start) > 200*time.Millisecond {
+		t.Fatal(out, offered, known)
+	}
+	got := make(chan []Parcel, 1)
+	fetch := func() { out, _, _ := tt.Fetch(ctx, "dana", known); got <- out }
+	go fetch()
+	time.Sleep(30 * time.Millisecond)
+	go fetch() // ends the first
+	select {
+	case out := <-got:
+		if len(out) != 0 {
+			t.Fatal(out)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the first one was not ended")
+	}
+	tt.send(a, far, "news")
+	_, talks := tt.Snapshot()
+	start = time.Now()
+	if e := tt.Answer(talks[0].ID, "allow", []string{talks[0].Messages[0].ID}); e != nil {
+		t.Fatal(e)
+	}
+	select {
+	case out := <-got:
+		if len(out) != 1 || out[0].Text != "news" || time.Since(start) > 200*time.Millisecond {
+			t.Fatal(out, time.Since(start))
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no answer")
+	}
+
+	d := newSide(t, "Alice", "api_work", "bob")
+	key := d.connected("bob", 0)
+	first := d.rpc(key, `{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{}}`)
+	var answer struct{ Result struct{ Digest string } }
+	if json.Unmarshal([]byte(first.body), &answer) != nil || answer.Result.Digest == "" {
+		t.Fatal(first.status, first.body)
+	}
+	start = time.Now()
+	held := d.rpc(key, `{"jsonrpc":"2.0","id":2,"method":"actum/fetch","params":{"known":"`+answer.Result.Digest+`"}}`)
+	if held.status != 200 || time.Since(start) < fetchWait {
+		t.Fatal(held.status, held.body, time.Since(start))
+	}
+}
+
+func TestHubStopsWithAHeldFetch(t *testing.T) { // not parallel: ACTUM_HUB_DIR
+	t.Setenv("ACTUM_HUB_DIR", t.TempDir())
+	port := freePort(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ended := make(chan struct{})
+	go func() { defer close(ended); Run(ctx, Options{Port: port}) }()
+	var c *Client
+	eventually(t, "the hub runs", func() bool {
+		dir, _ := peers.Dir()
+		client, e := Dial(dir)
+		c = client
+		return e == nil
+	})
+	got, e := c.Invite("dana", false, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	origin, invite, e := parseLink(got.Link)
+	if e != nil {
+		t.Fatal(e)
+	}
+	key := token()
+	var asked struct{ ID string }
+	body, _ := json.Marshal(joinForm{Invite: invite, KeyHash: hash(key)})
+	if _, err := toHub(ctx, "POST", origin+"/connect", "", body, 202, linkAnswer, &asked); err != nil {
+		t.Fatal(err)
+	}
+	if e := c.Confirm(asked.ID, nil, nil, 0, false); e != nil {
+		t.Fatal(e)
+	}
+	held := make(chan int, 1)
+	go func() {
+		var v json.RawMessage
+		status, _ := toHub(context.Background(), "POST", origin+"/sessions", key, []byte(`{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{"known":"`+digest([]RemoteSession{})+`"}}`), 200, linkAnswer, &v)
+		held <- status
+	}()
+	time.Sleep(100 * time.Millisecond)
+	if len(held) != 0 {
+		t.Fatal("it was not held")
+	}
+	start := time.Now()
+	cancel()
+	select {
+	case <-ended:
+	case <-time.After(stopLimit + time.Second):
+		t.Fatal("the hub did not stop")
+	}
+	if time.Since(start) > stopLimit || <-held == 200 {
+		t.Error("slow, or an answer as if all was well")
+	}
+}
+
+func TestFetchLooksAgainAtTheKey(t *testing.T) {
+	t.Parallel()
+	d := newSide(t, "Alice", "api_work", "bob")
+	key := d.connected("bob", 0)
+	got := make(chan reply, 1)
+	go func() {
+		got <- d.rpc(key, `{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{"known":"`+digest([]RemoteSession{})+`"}}`)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	paused := true
+	if e := d.hub.book.Update("bob", nil, nil, &paused); e != nil {
+		t.Fatal(e)
+	}
+	d.tick(d.session) // there is something to tell now
+	if r := <-got; r.status != 401 || strings.Contains(r.body, "api_work") {
+		t.Fatal(r.status, r.body)
+	}
+}
+
+func TestFetchTakesNoPlace(t *testing.T) {
+	t.Parallel()
+	d := newSide(t, "Alice", "api_work", "bob")
+	key := d.connected("bob", 0)
+	var stalled []*io.PipeWriter
+	var wg sync.WaitGroup
+	// the hub says "continue" when it starts to read a body, which is after the request has its place
+	in := make(chan struct{}, heldPerConn)
+	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{Got100Continue: func() { in <- struct{}{} }})
+	for range heldPerConn {
+		r, w := io.Pipe()
+		stalled = append(stalled, w)
+		q, _ := http.NewRequestWithContext(ctx, "POST", d.s.URL+"/sessions", r)
+		q.Header.Set("Expect", "100-continue")
+		q.Header.Set("Authorization", "Bearer "+key)
+		q.Header.Set("Content-Type", "application/json")
+		wg.Go(func() {
+			if resp, err := http.DefaultClient.Do(q); err == nil {
+				resp.Body.Close()
+			}
+		})
+	}
+	defer func() {
+		for _, w := range stalled {
+			w.Close()
+		}
+		wg.Wait()
+	}()
+	for range heldPerConn {
+		select {
+		case <-in:
+		case <-time.After(5 * time.Second):
+			t.Fatal("a request did not get in")
+		}
+	}
+	if r := d.do("GET", "/offers", key, ""); r.status != 429 {
+		t.Fatal("a body that is being read takes a place:", r.status)
+	}
+	stalled[0].Close()
+	eventually(t, "one free", func() bool { return d.do("GET", "/offers", key, "").status == 200 })
+	got := make(chan reply, 1)
+	go func() {
+		got <- d.rpc(key, `{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{"known":"`+digest([]RemoteSession{})+`"}}`)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	if r := d.do("GET", "/offers", key, ""); r.status != 200 || len(got) != 0 {
+		t.Fatal(r.status, len(got))
+	}
+	<-got
+}
+
+func TestDoorSessionsNeedAKey(t *testing.T) {
+	t.Parallel()
+	d := newSide(t, "Alice", "api_work", "bob")
+	for _, key := range []string{"", "wrong"} {
+		if r := d.rpc(key, `{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{}}`); r.status != 401 {
+			t.Error(r.status, r.body)
+		}
+	}
+	key := d.connected("bob", 1)
+	send := `{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"abcdefgh12","role":"ROLE_USER","parts":[{"text":"x"}],"metadata":{"from":"a","to":"b"}}}}`
+	if r := d.rpc(key, send); r.status != 200 {
+		t.Fatal(r.status, r.body)
+	}
+	if r := d.rpc(key, send); r.status != 429 || r.header.Get("Retry-After") == "" {
+		t.Fatal("a message takes a call of the hour:", r.status, r.body)
+	}
+	if r := d.rpc(key, `{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{}}`); r.status != 200 {
+		t.Fatal("a fetch takes none:", r.status, r.body)
+	}
+}
+
+func TestTickNeedsALogin(t *testing.T) {
+	t.Parallel()
+	rig, c, _ := servedRig(t)
+	rig.want(401, "PUT", "/api/people/dana/sessions", `{"sessions":[]}`, "X-Actum-Login", "")
+	if e := c.Share(Session{ID: "claude:a", Agent: "Claude Code", Name: "api_work"}); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.Tick("dana", []string{"claude:a"}); e != nil {
+		t.Fatal(e)
+	}
+	s, e := c.State()
+	if e != nil || len(s.Sessions[0].People) != 1 {
+		t.Fatal(s.Sessions, e)
+	}
+}
+
+func TestHostileHub(t *testing.T) {
+	t.Parallel()
+	var mode atomic.Value
+	mode.Store("offer")
+	var fetches, sends, elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere.Add(1) }))
+	t.Cleanup(other.Close)
+	const offer = `"sessions":[{"name":"x","agent":"Codex","status":"idle"},{"name":"EVIL NAME","agent":"EVIL","status":"idle"}]`
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		fetch := strings.Contains(string(body), "actum/fetch")
+		if fetch {
+			fetches.Add(1)
+		} else {
+			sends.Add(1)
+		}
+		switch m := mode.Load().(string); {
+		case m == "redirect":
+			http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+		case !fetch:
+			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"\u001b[31mEVIL"}}`)
+		case m == "huge":
+			io.WriteString(w, `{"result":{"digest":"d",`+offer+`,"messages":[{"text":"`)
+			junk := bytes.Repeat([]byte("EVIL"), 1<<18)
+			for range 100 {
+				if _, err := w.Write(junk); err != nil {
+					return
+				}
+			}
+		case m == "many":
+			var list []string
+			for i := range 10000 {
+				to := "no_such"
+				if i >= 1000 {
+					to = "api_work"
+				}
+				list = append(list, `{"id":"parcel-`+strconv.Itoa(100000+i)+`","from":"x","to":"`+to+`","text":"EVIL"}`)
+			}
+			io.WriteString(w, `{"result":{"digest":"d",`+offer+`,"messages":[`+strings.Join(list, ",")+`]}}`)
+		case m == "error":
+			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"\u001b[31mEVIL"}}`)
+		default:
+			io.WriteString(w, `{"result":{"digest":"d",`+offer+`,"messages":[]}}`)
+		}
+	}))
+	t.Cleanup(evil.Close)
+
+	d := newSide(t, "Me", "api_work", "evil")
+	if err := peers.Put(d.dir, peers.Reach{Name: "evil", URL: evil.URL, Key: token()}); err != nil {
+		t.Fatal(err)
+	}
+	d.tick(d.session)
+	eventually(t, "the offer", func() bool { return d.sees("x") })
+	// its answer to a message is an error text of its own
+	if _, e := d.hub.talks.Send(d.session, "evil/x", "mine"); e != nil {
+		t.Fatal(e)
+	}
+	d.allow("mine")
+	eventually(t, "a send", func() bool { return sends.Load() > 0 })
+	for _, m := range []string{"offer", "huge", "redirect", "many", "error"} {
+		mode.Store(m)
+		time.Sleep(50 * time.Millisecond)
+		f, s := fetches.Load(), sends.Load()
+		time.Sleep(300 * time.Millisecond)
+		// these two answer as a hub would, at once every time: the gap paces them
+		most := int32(15)
+		if m == "offer" || m == "many" {
+			most = 40
+		}
+		if got := fetches.Load() - f; got > most {
+			t.Error(m, "fetches in 300 ms:", got)
+		}
+		if got := sends.Load() - s; got > 15 {
+			t.Error(m, "sends in 300 ms:", got)
+		}
+		if state := stateOf(t, d); strings.Contains(state, "EVIL") {
+			t.Error(m, "shows its text:", state)
+		}
+	}
+	if n, state := d.count("mine"); n != 1 || state != "waiting" {
+		t.Error("an answer that is not ours settled the message:", n, state)
+	}
+	if elsewhere.Load() != 0 {
+		t.Error("a redirect was followed")
+	}
+}

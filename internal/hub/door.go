@@ -56,6 +56,7 @@ func (h *Hub) door() http.Handler {
 	mux.HandleFunc("POST /connect", d.connect)
 	mux.HandleFunc("GET /connect/status", d.status)
 	mux.HandleFunc("GET /offers", d.withKey(d.offers))
+	mux.HandleFunc("POST /sessions", d.sessions)
 	mux.HandleFunc("GET "+actionRoute+"/.well-known/agent-card.json", address(d.card))
 	mux.HandleFunc(actionRoute, address(d.withKey(d.call)))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { notFound(w) })

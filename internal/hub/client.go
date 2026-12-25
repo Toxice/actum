@@ -158,8 +158,8 @@ func (c *Client) Connect(link, name string, back bool) *errs.Error {
 	return c.call("POST", "/api/connect", connectForm{link, name, back}, nil)
 }
 
-func (c *Client) Confirm(id string, allowed []string, perHour int, back bool) *errs.Error {
-	return c.call("POST", "/api/requests/"+url.PathEscape(id)+"/confirm", confirmForm{allowed, perHour, back}, nil)
+func (c *Client) Confirm(id string, allowed, sessions []string, perHour int, back bool) *errs.Error {
+	return c.call("POST", "/api/requests/"+url.PathEscape(id)+"/confirm", confirmForm{allowed, sessions, perHour, back}, nil)
 }
 
 func (c *Client) Refuse(id string) *errs.Error {
@@ -172,6 +172,11 @@ func (c *Client) Update(name string, change Change) *errs.Error {
 
 func (c *Client) Remove(name string) *errs.Error {
 	return c.call("DELETE", "/api/connections/"+url.PathEscape(name), nil, nil)
+}
+
+// Tick makes exactly the sessions in ids the ones that person may reach.
+func (c *Client) Tick(person string, ids []string) *errs.Error {
+	return c.call("PUT", "/api/people/"+url.PathEscape(person)+"/sessions", tickForm{ids}, nil)
 }
 
 // Forget drops an agent we can reach.

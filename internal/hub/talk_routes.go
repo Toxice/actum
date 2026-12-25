@@ -40,6 +40,10 @@ type ackForm struct {
 	Messages []string `json:"messages"`
 }
 
+type tickForm struct {
+	Sessions []string `json:"sessions"`
+}
+
 type answerForm struct {
 	Seen []string `json:"seen"`
 }
@@ -97,6 +101,12 @@ func (h *Hub) talkRoutes(keyed func(string, http.HandlerFunc)) {
 	})
 	keyed("GET /api/sessions/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, map[string]any{"messages": h.talks.Take(r.PathValue("id"))}, nil)
+	})
+	keyed("PUT /api/people/{name}/sessions", func(w http.ResponseWriter, r *http.Request) {
+		var f tickForm
+		if body(w, r, &f) {
+			respond(w, done, h.talks.Tick(r.PathValue("name"), f.Sessions))
+		}
 	})
 	keyed("POST /api/talks/{id}/{op}", func(w http.ResponseWriter, r *http.Request) {
 		id, op := r.PathValue("id"), r.PathValue("op")

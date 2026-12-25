@@ -42,10 +42,6 @@ func newControlRig(t *testing.T) *controlRig {
 		t.Fatal(err)
 	}
 	d.hub.logins, d.hub.port, d.hub.key = logins, testPort, token()
-	if d.hub.talks, err = OpenTalks(d.dir, d.clock.now, nil); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(d.hub.talks.Close)
 	login, e := logins.Trade(logins.Link(), "test")
 	if e != nil {
 		t.Fatal(e)
@@ -706,7 +702,7 @@ func TestRunLifeAndClient(t *testing.T) {
 	if len(s.Requests) != 1 || len(s.Pending) != 1 {
 		t.Fatalf("%+v", s)
 	}
-	if e := c.Confirm(s.Requests[0].ID, []string{"other/hi"}, 0, false); e != nil {
+	if e := c.Confirm(s.Requests[0].ID, []string{"other/hi"}, nil, 0, false); e != nil {
 		t.Fatal(e)
 	}
 	for end := time.Now().Add(5 * time.Second); len(s.Reach) == 0 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
@@ -1208,7 +1204,7 @@ func TestRunPageOpenAsksOften(t *testing.T) {
 	if len(s.Requests) != 1 {
 		t.Fatal(s)
 	}
-	if e := c.Confirm(s.Requests[0].ID, nil, 0, false); e != nil {
+	if e := c.Confirm(s.Requests[0].ID, nil, nil, 0, false); e != nil {
 		t.Fatal(e)
 	}
 	for end := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {

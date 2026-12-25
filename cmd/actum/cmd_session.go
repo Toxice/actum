@@ -156,6 +156,12 @@ func cmdPeople(args []string, stdout, stderr io.Writer) int {
 			none = false
 		}
 	}
+	for _, p := range state.Remote {
+		for _, s := range p.Sessions {
+			fmt.Fprintf(stdout, "%s/%s  %s  %s\n", p.Name, s.Name, s.Agent, s.Status)
+			none = false
+		}
+	}
 	if none {
 		fmt.Fprintln(stdout, "No other session is shared yet.")
 	}
@@ -267,6 +273,11 @@ func cmdRead(args []string, stdout, stderr io.Writer) int {
 	agents := map[string]string{}
 	for _, s := range state.Sessions {
 		agents[s.Name] = s.Agent
+	}
+	for _, p := range state.Remote {
+		for _, s := range p.Sessions {
+			agents[p.Name+"/"+s.Name] = s.Agent
+		}
 	}
 	// Claude Code cuts a command's output at about 30,000 characters, and what is cut must not count as read
 	n := 1

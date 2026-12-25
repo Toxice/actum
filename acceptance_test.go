@@ -791,7 +791,7 @@ action "ask_dana" {
 		}
 		return requestID != ""
 	})
-	if e := dial(t, a.dir).Confirm(requestID, []string{"calendar/ask_calendar"}, 0, false); e != nil {
+	if e := dial(t, a.dir).Confirm(requestID, []string{"calendar/ask_calendar"}, nil, 0, false); e != nil {
 		t.Fatal(e)
 	}
 

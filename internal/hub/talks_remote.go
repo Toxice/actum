@@ -2,6 +2,10 @@
 package hub
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"regexp"
 	"slices"
 	"strconv"
@@ -13,8 +17,9 @@ import (
 )
 
 const (
-	maxRemote   = 100     // sessions that one person can offer
-	maxOutgoing = 1 << 20 // bytes of text in one Outgoing
+	maxRemote   = 100              // sessions that one person can offer
+	maxOutgoing = 1 << 20          // bytes of text in one Outgoing
+	farFresh    = 40 * time.Second // a person not heard from for longer is away
 )
 
 var parcelID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
@@ -65,7 +70,38 @@ func (t *Talks) offer(person, name string) (RemoteSession, bool) {
 	if i < 0 {
 		return RemoteSession{}, false
 	}
-	return t.remote[person][i], true
+	x := t.remote[person][i]
+	if !t.online(person) {
+		x.Status = "away"
+	}
+	return x, true
+}
+
+// online says whether person was heard from lately. The mutex is held.
+func (t *Talks) online(person string) bool { return t.now().Sub(t.heard[person]) <= farFresh }
+
+// Lost records that person's hub did not answer: they are away until it is heard from again.
+func (t *Talks) Lost(person string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.heard[person] = time.Time{}
+}
+
+// People is every person whose hub was in touch, by name, with what they share with us.
+func (t *Talks) People() []RemotePerson {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	list := []RemotePerson{}
+	for person := range t.heard {
+		p := RemotePerson{Name: person, Online: t.online(person), Sessions: []RemoteSession{}}
+		for _, x := range t.remote[person] {
+			x, _ = t.offer(person, x.Name)
+			p.Sessions = append(p.Sessions, x)
+		}
+		list = append(list, p)
+	}
+	slices.SortFunc(list, func(a, b RemotePerson) int { return strings.Compare(a.Name, b.Name) })
+	return list
 }
 
 // Tick makes exactly the sessions in ids the ones that person may reach.
@@ -102,6 +138,7 @@ func (t *Talks) DropPerson(person string) *errs.Error {
 			return ok
 		})
 		delete(t.remote, person)
+		delete(t.heard, person)
 		return nil
 	})
 }
@@ -140,6 +177,7 @@ func (t *Talks) SetRemote(person string, list []RemoteSession) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.heard[person] = t.now()
 	if slices.Equal(t.remote[person], kept) {
 		return
 	}
@@ -203,6 +241,7 @@ func (t *Talks) Outgoing(person string) []Parcel {
 // Delivered records what person's hub did with the message id: code "" means it has it, else why it did not take it.
 func (t *Talks) Delivered(person, id, code string) *errs.Error {
 	return t.change(func(s *talkState, now time.Time) *errs.Error {
+		found := false
 		for i := range s.talks {
 			k := &s.talks[i]
 			_, theirs, ok := k.farEnd(person)
@@ -213,6 +252,7 @@ func (t *Talks) Delivered(person, id, code string) *errs.Error {
 			if j < 0 {
 				continue
 			}
+			found = true
 			m := &k.Messages[j]
 			m.Left = slices.DeleteFunc(m.Left, func(n string) bool { return n == theirs })
 			if len(m.Left) == 0 { // else it is the user's own, and our session still has to get it
@@ -225,6 +265,9 @@ func (t *Talks) Delivered(person, id, code string) *errs.Error {
 				k.refuse()
 				k.Changed = now
 			}
+		}
+		if !found {
+			return unchanged
 		}
 		return nil
 	})
@@ -252,7 +295,7 @@ func (t *Talks) Receive(person string, p Parcel) *errs.Error {
 		}
 		k := &s.talks[n]
 		if slices.ContainsFunc(k.Messages, func(m letter) bool { return m.Their == p.ID }) {
-			return nil
+			return unchanged
 		}
 		if !k.reopen(now) {
 			return errs.New("talk_refused", "the user refused this conversation", "do not send again")
@@ -277,4 +320,58 @@ func (t *Talks) Receive(person string, p Parcel) *errs.Error {
 		}
 		return nil
 	})
+}
+
+// listen is woken by every change, under a key that no session id can be. A newer one of the key wakes the older,
+// which newest then tells apart.
+func (t *Talks) listen(key string) (changed chan struct{}, newest func() bool, done func()) {
+	mine := make(chan struct{}, 1)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if old := t.waits[key]; old != nil {
+		wake(old)
+	}
+	t.waits[key] = mine
+	newest = func() bool {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		return t.waits[key] == mine
+	}
+	done = func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.waits[key] == mine {
+			delete(t.waits, key)
+		}
+	}
+	return mine, newest, done
+}
+
+// digest tells two offers of sessions apart.
+func digest(list []RemoteSession) string {
+	data, _ := json.Marshal(list) // strings only: it cannot fail
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// Fetch blocks until there is a parcel for person, or what they may reach differs from known, or ctx ends.
+// A newer Fetch for the same person ends the older one.
+func (t *Talks) Fetch(ctx context.Context, person, known string) (out []Parcel, offered []RemoteSession, sum string) {
+	changed, newest, done := t.listen("fetch:" + person)
+	defer done()
+	for {
+		offered = t.Offered(person)
+		sum = digest(offered)
+		if !newest() {
+			return nil, offered, sum
+		}
+		if out = t.Outgoing(person); len(out) > 0 || sum != known || ctx.Err() != nil || t.ctx.Err() != nil {
+			return out, offered, sum
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+		case <-t.ctx.Done():
+		}
+	}
 }

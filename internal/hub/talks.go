@@ -127,6 +127,7 @@ type Talks struct {
 	pushing, down map[string]bool            // by session id: a push runs; the last one failed
 	failed, woke  map[string]tries           // by session id: of its oldest message that was pushed, its newest that woke it
 	remote        map[string][]RemoteSession // by person: theirs that we may reach. Not saved
+	heard         map[string]time.Time       // by person: when their hub was last in touch; zero after it did not answer
 	ctx           context.Context            // ends when Close is called
 	stop          context.CancelFunc
 	pushes        sync.WaitGroup
@@ -140,7 +141,7 @@ func OpenTalks(dir string, now func() time.Time, push func(context.Context, Push
 	}
 	t := &Talks{path: filepath.Join(dir, "talks.json"), now: now, push: push,
 		waits: map[string]chan struct{}{}, pushing: map[string]bool{}, down: map[string]bool{},
-		failed: map[string]tries{}, woke: map[string]tries{}, remote: map[string][]RemoteSession{}}
+		failed: map[string]tries{}, woke: map[string]tries{}, remote: map[string][]RemoteSession{}, heard: map[string]time.Time{}}
 	t.ctx, t.stop = context.WithCancel(context.Background())
 	data, err := os.ReadFile(t.path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -217,13 +218,18 @@ func (t *Talks) current(now time.Time) talkState {
 	return s
 }
 
+// unchanged is what f of change returns when there is nothing to keep.
+var unchanged = &errs.Error{}
+
 // change applies f to a copy of the state and keeps it only once it is saved. Then it wakes who has something to get.
 func (t *Talks) change(f func(s *talkState, now time.Time) *errs.Error) *errs.Error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
 	s := t.current(now)
-	if e := f(&s, now); e != nil {
+	if e := f(&s, now); e == unchanged {
+		return nil // nothing to save
+	} else if e != nil {
 		return e
 	}
 	out := talkFile{Sessions: []storedSession{}, Talks: s.talks}

@@ -25,7 +25,7 @@ func (f *fake) call(s ...string) *errs.Error {
 	return nil
 }
 func (f *fake) Agent(name, op string) *errs.Error { return f.call(op, name) }
-func (f *fake) Confirm(id string, allowed []string, _ int, back bool) *errs.Error {
+func (f *fake) Confirm(id string, allowed, _ []string, _ int, back bool) *errs.Error {
 	if back {
 		return f.call("confirm back", id)
 	}

@@ -43,17 +43,25 @@ var pageTypes = map[string]string{
 
 // State is what GET /api/state answers: what the page shows, and nothing secret.
 type State struct {
-	Door        string        `json:"door"`
-	Agents      []AgentState  `json:"agents"`
-	Connections []Connected   `json:"connections"`
-	Requests    []Waiting     `json:"requests"`
-	Pending     []PendingLink `json:"pending"`
-	Reach       []Reachable   `json:"reach"`
-	Events      []Event       `json:"events"`   // newest first
-	Problems    []Problem     `json:"problems"` // files of the hub that cannot be read
-	Icon        bool          `json:"icon"`     // is the Start-menu (or applications) icon there
-	Sessions    []Session     `json:"sessions"`
-	Talks       []Talk        `json:"talks"` // each with its last talkShown messages, and all that are held
+	Door        string         `json:"door"`
+	Agents      []AgentState   `json:"agents"`
+	Connections []Connected    `json:"connections"`
+	Requests    []Waiting      `json:"requests"`
+	Pending     []PendingLink  `json:"pending"`
+	Reach       []Reachable    `json:"reach"`
+	Events      []Event        `json:"events"`   // newest first
+	Problems    []Problem      `json:"problems"` // files of the hub that cannot be read
+	Icon        bool           `json:"icon"`     // is the Start-menu (or applications) icon there
+	Sessions    []Session      `json:"sessions"`
+	Talks       []Talk         `json:"talks"` // each with its last talkShown messages, and all that are held
+	Remote      []RemotePerson `json:"remote"`
+}
+
+// RemotePerson is another person's hub as it was last heard, and what it shares with us.
+type RemotePerson struct {
+	Name     string          `json:"name"`
+	Online   bool            `json:"online"` // heard from in the last 40 seconds
+	Sessions []RemoteSession `json:"sessions"`
 }
 
 type Problem struct {
@@ -147,9 +155,10 @@ type connectForm struct {
 }
 
 type confirmForm struct {
-	Allowed []string `json:"allowed"`
-	PerHour int      `json:"per_hour"`
-	Back    bool     `json:"back"`
+	Allowed  []string `json:"allowed"`
+	Sessions []string `json:"sessions"` // ids of the sessions they may reach
+	PerHour  int      `json:"per_hour"`
+	Back     bool     `json:"back"`
 }
 
 type deskForm struct {
@@ -251,7 +260,7 @@ func (h *Hub) control() http.Handler {
 		if !body(w, r, &f) {
 			return
 		}
-		respond(w, done, h.confirm(r.PathValue("id"), f.Allowed, f.PerHour, f.Back))
+		respond(w, done, h.confirm(r.PathValue("id"), f.Allowed, f.Sessions, f.PerHour, f.Back))
 	})
 	keyed("POST /api/requests/{id}/refuse", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, done, h.book.Refuse(r.PathValue("id")))
@@ -268,6 +277,7 @@ func (h *Hub) control() http.Handler {
 		e := h.book.Remove(name)
 		if e == nil {
 			h.tasks.Forget(func(conn string) bool { return conn == name })
+			e = h.talks.DropPerson(name)
 		}
 		respond(w, done, e)
 	})
@@ -276,6 +286,8 @@ func (h *Hub) control() http.Handler {
 		if e == nil {
 			if err := peers.Drop(h.dir, r.PathValue("name")); err != nil {
 				e = asError(err)
+			} else {
+				e = h.talks.DropPerson(r.PathValue("name"))
 			}
 		}
 		respond(w, done, e)
@@ -428,6 +440,7 @@ func (h *Hub) state() State {
 	s := State{Door: h.address, Agents: []AgentState{}, Connections: []Connected{}, Requests: []Waiting{}, Pending: []PendingLink{},
 		Reach: []Reachable{}, Events: h.activity.Last(eventsShown), Problems: []Problem{}, Icon: desk.Installed()}
 	s.Sessions, s.Talks = h.talks.Snapshot()
+	s.Remote = h.talks.People()
 	for i, k := range s.Talks {
 		s.Talks[i].Messages = lastShown(k.Messages)
 	}

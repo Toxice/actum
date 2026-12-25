@@ -77,7 +77,7 @@ func TestLinkBothWays(t *testing.T) { // not parallel: ASK reads ACTUM_HUB_DIR
 	if got := states(b.hub); got != "alice:waiting" || reached(t, b.dir) != "" {
 		t.Fatal(got, reached(t, b.dir))
 	}
-	if e := a.hub.confirm(r.ID, []string{"cook/echo"}, 0, true); e != nil {
+	if e := a.hub.confirm(r.ID, []string{"cook/echo"}, nil, 0, true); e != nil {
 		t.Fatal(e)
 	}
 	b.hub.askAll(ctx)
@@ -88,7 +88,7 @@ func TestLinkBothWays(t *testing.T) { // not parallel: ASK reads ACTUM_HUB_DIR
 	if back.Name != "alice" || back.SaidName != "Alice" || back.BackInvite != "" {
 		t.Fatalf("%+v", back)
 	}
-	if e := b.hub.confirm(back.ID, []string{"cook/echo"}, 0, false); e != nil {
+	if e := b.hub.confirm(back.ID, []string{"cook/echo"}, nil, 0, false); e != nil {
 		t.Fatal(e)
 	}
 	a.hub.askAll(ctx)
@@ -144,7 +144,7 @@ func TestLinkNoBackInviteForAConnection(t *testing.T) {
 	if r.BackInvite != "" {
 		t.Fatal("a back invite was sent")
 	}
-	if e := a.hub.confirm(r.ID, nil, 0, true); code(e) != "validation_error" {
+	if e := a.hub.confirm(r.ID, nil, nil, 0, true); code(e) != "validation_error" {
 		t.Error(e)
 	}
 	a.request() // still waiting: nothing was confirmed
@@ -292,7 +292,7 @@ func TestLinkRestart(t *testing.T) { // not parallel: shortens the pauses
 	if e := b.hub.Connect(a.link("bob"), "alice", false); e != nil {
 		t.Fatal(e)
 	}
-	again := &Hub{dir: b.dir, now: b.clock.now}
+	again := &Hub{dir: b.dir, now: b.clock.now, book: b.hub.book, talks: b.hub.talks}
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { again.follow(ctx); close(done) }()
@@ -329,7 +329,7 @@ func TestLinkLoopback(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if e := a.hub.confirm(id, nil, 0, true); code(e) != "validation_error" {
+		if e := a.hub.confirm(id, nil, nil, 0, true); code(e) != "validation_error" {
 			t.Error(address, e)
 		}
 		if e := a.hub.book.Refuse(id); e != nil { // it was still waiting
@@ -348,7 +348,7 @@ func TestLinkWayBackFails(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	e = a.hub.confirm(id, []string{"cook/echo"}, 0, true)
+	e = a.hub.confirm(id, []string{"cook/echo"}, nil, 0, true)
 	if code(e) != "a2a_error" || !strings.HasPrefix(e.Message, "bob is connected and may reach you, but ") {
 		t.Fatal(e)
 	}

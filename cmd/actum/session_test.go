@@ -3,12 +3,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -397,5 +401,66 @@ func TestNoHubTellsTheAgentToAsk(t *testing.T) {
 				t.Error(code, errOut)
 			}
 		}
+	}
+}
+
+func TestSendToAFriend(t *testing.T) {
+	c := testHub(t)
+	// the friend is a hub that we only play: it connects, and says what it offers
+	got, e := c.Invite("dana", false, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	origin, code, _ := strings.Cut(got.Link, "/connect#")
+	key := strings.Repeat("k", 43)
+	hash := sha256.Sum256([]byte(key))
+	post := func(path, body string) string {
+		t.Helper()
+		q, err := http.NewRequest("POST", origin+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		q.Header.Set("Content-Type", "application/json")
+		q.Header.Set("Authorization", "Bearer "+key)
+		resp, err := http.DefaultClient.Do(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode/100 != 2 {
+			t.Fatal(resp.StatusCode, string(data), err)
+		}
+		return string(data)
+	}
+	var asked struct{ ID string }
+	if err := json.Unmarshal([]byte(post("/connect", `{"invite":"`+code+`","key_hash":"`+hex.EncodeToString(hash[:])+`"}`)), &asked); err != nil {
+		t.Fatal(err)
+	}
+	if e := c.Confirm(asked.ID, nil, nil, 0, false); e != nil {
+		t.Fatal(e)
+	}
+	dir, claude := t.TempDir(), sessionEnv("c-1", "")
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("API_KEY=sk-123456789\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, errOut, code := session(t, dir, claude, "", "share", "api_work"); code != 0 {
+		t.Fatal(errOut)
+	}
+	if e := c.Mark("claude:c-1", "idle", false); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.Tick("dana", []string{"claude:c-1"}); e != nil {
+		t.Fatal(e)
+	}
+	post("/sessions", `{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{"sessions":[{"name":"landing_page","agent":"Antigravity","status":"idle"}]}}`)
+	if out, errOut, _ := session(t, dir, claude, "", "people"); out != "dana/landing_page  Antigravity  idle\n" {
+		t.Errorf("people: %q %q", out, errOut)
+	}
+	if out, errOut, _ := session(t, dir, claude, "", "send", "dana/landing_page", "which", "fields?"); out != "Sent. It waits until your user allows this conversation in ActumHub.\n" {
+		t.Errorf("send: %q %q", out, errOut)
+	}
+	if _, errOut, code := session(t, dir, claude, "", "send", "dana/landing_page", "it is sk-123456789"); code != 1 || !strings.Contains(errOut, "secret_in_message") {
+		t.Error(code, errOut)
 	}
 }

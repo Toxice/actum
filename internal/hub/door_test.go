@@ -73,8 +73,11 @@ func newDoorRig(t *testing.T) *doorRig {
 		t.Fatal(err)
 	}
 	h := &Hub{book: book, tasks: tasks, agents: g.agents(g.write("cook.act", doorProg)), activity: activity, now: clock.now}
+	if h.talks, err = OpenTalks(dir, clock.now, nil); err != nil {
+		t.Fatal(err)
+	}
 	s := httptest.NewServer(h.door())
-	t.Cleanup(func() { s.Close(); tasks.Close(0) })
+	t.Cleanup(func() { h.talks.Close(); s.Close(); tasks.Close(0) })
 	return &doorRig{t, dir, clock, h, g, s}
 }
 
