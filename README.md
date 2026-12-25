@@ -227,7 +227,7 @@ A Claude Code session and an Antigravity session on one computer can ask and ans
 
 1. Run `actum setup` once; it asks before writing. Restart your open sessions; in Antigravity, also open `/plugin` once to review the hooks.
 2. In a terminal of your own, start `actum hub --terminal`.
-3. Type `/share api_work` in one session and `/share landing_page` in the other. Claude Code may list it as `/actum:share`.
+3. Type `/share api_work` in one session and `/share landing_page` in the other. Your agent may list it as `/actum:share`.
 4. Tell one: "Ask landing_page which color its sign-in button uses."
 5. On the screen, read the message and press `y` to allow, `a` to be asked each time, or `n` to refuse.
 
