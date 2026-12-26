@@ -27,18 +27,18 @@ const usage = `usage: actum <command> [args]
   serve file.act [--json] [--http ADDR]
   deploy file.act [--json]
   hook file.act name            (reads the harness's event on stdin)
-  hooks print file.act [--target claude-code]
+  hooks print file.act [--target claude-code|gemini-cli|codex|cursor|antigravity]
   guide [--full | --agents]
   hub [file.act | folder ...] [--port N] [--no-browser] [--terminal]
   hub --install [--desktop] [--at-login] [files] | --uninstall    the icon that starts it
   connect <link> --as <name>    (needs a running hub)
   open [--url https://...]      let a friend reach this hub until Ctrl+C (needs a running hub)
-  setup [--remove] [--yes]      plugins for Claude Code and Antigravity
-  share <name>                  (in a Claude Code or Antigravity session, as the four below)
+  setup [--remove] [--yes] [--agent <id>]    plugins and skills for installed coding agents
+  share [--tmux [--target <pane>]] <name>    (in a coding-agent session or tmux pane)
   unshare
   people
   send <name> [text]            (without text: reads standard input)
-  read                          (prints what waits for a Claude Code session)
+  read                          (prints what waits for a pull-based session)
   version`
 
 func main() { os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr)) }

@@ -71,7 +71,7 @@ func TestReportStyled(t *testing.T) {
 		"Agents    calendar\n",
 		"\n  ✗ travel.act was not started\n    Line 2: ",
 		"\n    Fix: ",
-		"\n  Once: actum setup. Then type /share in Claude Code or Antigravity\n  to put a session here.\n  Press Ctrl+C to stop the hub.\n",
+		"\n  Once: actum setup. Then run /share in your coding agent (or actum share --tmux <name>)\n  to put a session here.\n  Press Ctrl+C to stop the hub.\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)

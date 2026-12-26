@@ -91,8 +91,8 @@ func startScreen(o Options, l look.Look, print func(string), link string, s Stat
 	if running && len(o.Files) > 0 {
 		out += "\n  The files you named were not added.\n  To add them, stop the running hub and start it with them.\n"
 	}
-	out += "\n  " + l.Dim.Render("Once: ") + l.Bold.Render("actum setup") + l.Dim.Render(". Then type ") + l.Bold.Render("/share") +
-		l.Dim.Render(" in Claude Code or Antigravity") + "\n  " + l.Dim.Render("to put a session here.") + "\n"
+	out += "\n  " + l.Dim.Render("Once: ") + l.Bold.Render("actum setup") + l.Dim.Render(". Then run ") + l.Bold.Render("/share") +
+		l.Dim.Render(" in your coding agent (or ") + l.Bold.Render("actum share --tmux <name>") + l.Dim.Render(")") + "\n  " + l.Dim.Render("to put a session here.") + "\n"
 	if !running {
 		out += "  " + l.Faint.Render("Press Ctrl+C to stop the hub.") + "\n"
 	}

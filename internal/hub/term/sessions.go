@@ -479,7 +479,7 @@ func (m *model) sessionLines(room int) []string {
 	rows := m.sessionRows()
 	if len(rows) == 0 {
 		return wrap([]string{"", "  No session is shared yet.", "",
-			"  To begin: run actum setup once.", "  Then type /share in Claude Code or Antigravity to put a session here."}, m.w)
+			"  To begin: run actum setup once.", "  Then run /share in your coding agent (or actum share --tmux <name>) to put a session here."}, m.w)
 	}
 	if m.w < narrow && m.detail {
 		return m.panel(room)
