@@ -569,3 +569,66 @@ func TestRemoteSurvivesRestart(t *testing.T) {
 		t.Fatal(s, talks)
 	}
 }
+
+// ActumHub cannot see whether Antigravity asks before it acts, so a friend's messages to it wait one by one until the
+// user turns that off.
+func TestBlindAsksEachTime(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, func(context.Context, Push, string) error { return nil })
+	id := "antigravity:ab-12"
+	if e := tt.Share(Session{ID: id, Agent: "Antigravity", Name: "api_work", Blind: true, Push: &Push{Address: "127.0.0.1:5555", Token: "t", Conversation: "ab-12"}}); e != nil {
+		t.Fatal(e)
+	}
+	tt.Mark(id, "working", false)
+	mine := tt.claude("notes")
+	tt.tick("dana", id)
+	tt.SetRemote("dana", []RemoteSession{{"landing_page", "Antigravity", "idle"}})
+
+	state := func(want string) {
+		t.Helper()
+		for _, k := range tt.talks() {
+			if isFar(k.A) || isFar(k.B) {
+				if got := k.Messages[len(k.Messages)-1].State; got != want {
+					t.Fatalf("the last message is %s, want %s", got, want)
+				}
+				return
+			}
+		}
+		t.Fatal("no conversation")
+	}
+	tt.receive(parcel(1, "one"))
+	k := tt.only()
+	if !k.EachTime {
+		t.Fatal("a friend's messages do not wait each time")
+	}
+	tt.answer(k.ID, "allow")
+	state("waiting")
+	tt.receive(parcel(2, "two"))
+	state("held")
+	tt.answer(k.ID, "each") // turns it off, and allows this one
+	tt.receive(parcel(3, "three"))
+	state("waiting")
+
+	own := tt.send(mine, "api_work", "hello").Talk
+	for _, x := range tt.talks() {
+		if x.ID == own && x.EachTime {
+			t.Fatal("the user's own two sessions ask each time")
+		}
+	}
+
+	tt.answer(k.ID, "refuse")
+	tt.clock.pass(refusedLife + time.Minute)
+	tt.Mark(id, "working", false)
+	tt.SetRemote("dana", []RemoteSession{{"landing_page", "Antigravity", "idle"}})
+	tt.receive(parcel(4, "four"))
+	for _, x := range tt.talks() {
+		if x.ID == k.ID && (!x.EachTime || x.State != "asked") {
+			t.Fatalf("after a refusal: %+v", x)
+		}
+	}
+}
+
+func (tt talkTest) talks() []Talk {
+	_, talks := tt.Snapshot()
+	return talks
+}

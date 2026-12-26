@@ -193,7 +193,7 @@ func TestTickSessions(t *testing.T) {
 	called(t, f)
 
 	send(t, m, "enter", "space", "down", "down", "down", "space") // Login form off, Database schema on
-	has(t, m, "Database schema runs without permission questions")
+	has(t, m, "Database schema can act without asking you")
 	later := s
 	later.Sessions = append(slices.Delete(slices.Clone(s.Sessions), 2, 3), hub.Session{ID: "claude:new", Name: "new_one", People: []string{"dana"}})
 	f.state = later

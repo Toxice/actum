@@ -636,7 +636,7 @@ func (m *model) warnings(names ...string) (out []string) {
 			out = append(out, titled(n)+": ActumHub cannot see whether this session asks before it acts.")
 		}
 		if s.Asks {
-			out = append(out, titled(n)+" runs without permission questions: every message to it waits for you.")
+			out = append(out, titled(n)+" can act without asking you: every message to it waits for you.")
 		}
 	}
 	return out

@@ -269,7 +269,7 @@ func TestBlindWarning(t *testing.T) {
 	s := mockup()
 	s.Sessions[1].Blind, s.Sessions[0].Asks = true, true
 	m, _ := screen(t, s, 100, 30)
-	has(t, m, "Landing page: ActumHub cannot see whether this session asks before it acts.", "Login form runs without permission questions")
+	has(t, m, "Landing page: ActumHub cannot see whether this session asks before it acts.", "Login form can act without asking you")
 	s = asking(ask)
 	s.Sessions[2].Blind = true
 	m, _ = screen(t, s, 100, 30)

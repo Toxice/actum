@@ -33,8 +33,8 @@ func Hook(ctx context.Context, agent, event string, in io.Reader, out, errOut io
 	err := json.NewDecoder(io.LimitReader(in, 16<<20)).Decode(&f)
 	id, asks := f.Session, false
 	switch agent {
-	case "claude": // a mode that is not said may be the one that asks nothing
-		asks = f.Mode == "bypassPermissions" || f.Mode == ""
+	case "claude": // only these two ask before they act; a mode that is new or not said may not
+		asks = f.Mode != "default" && f.Mode != "plan"
 	case "antigravity":
 		defer fmt.Fprintln(out, "{}")
 		id = f.Conversation

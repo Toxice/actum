@@ -42,7 +42,7 @@ type Session struct {
 	Name   string    `json:"name"`
 	Folder string    `json:"folder"`
 	Status string    `json:"status"` // working, idle, away
-	Asks   bool      `json:"asks"`   // every message to it waits: it runs without permission questions
+	Asks   bool      `json:"asks"`   // every message to it waits: it can act without asking the user
 	Blind  bool      `json:"blind"`  // we cannot tell whether it does (Antigravity)
 	Seen   time.Time `json:"seen"`
 	Push   *Push     `json:"-"`                // how the hub writes to it; nil for Claude Code, which waits. Stored, never shown
@@ -697,10 +697,10 @@ func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
 		n := s.between(from, to)
 		if n < 0 {
 			n = len(s.talks)
-			s.talks = append(s.talks, talk{ID: token()[:16], A: from, B: to, State: "asked"})
+			s.talks = append(s.talks, talk{ID: token()[:16], A: from, B: to, State: "asked", EachTime: s.startsEach(from, to)})
 		}
 		k := &s.talks[n]
-		if !k.reopen(now) {
+		if !k.reopen(now, s.startsEach(k.A, k.B)) {
 			return errs.New("talk_refused", "the user refused this conversation", "do not send again; tell your user")
 		}
 		if k.State == "paused" || k.Count >= beforePause {
@@ -743,15 +743,25 @@ func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
 	return r, nil
 }
 
+// startsEach says whether a conversation of a and b asks the user each time from its start: one is a session elsewhere,
+// and we cannot see whether ours asks before it acts.
+func (s *talkState) startsEach(a, b string) bool {
+	if isFar(b) {
+		a, b = b, a
+	}
+	i := s.named(b)
+	return isFar(a) && i >= 0 && s.sessions[i].Blind
+}
+
 // reopen starts a refused conversation again once the refusal has run out; false while it lasts.
-func (k *talk) reopen(now time.Time) bool {
+func (k *talk) reopen(now time.Time, each bool) bool {
 	if k.State != "refused" {
 		return true
 	}
 	if now.Sub(k.Changed) < refusedLife {
 		return false
 	}
-	k.State, k.EachTime, k.Allowed, k.Stopped, k.Count = "asked", false, false, false, 0
+	k.State, k.EachTime, k.Allowed, k.Stopped, k.Count = "asked", each, false, false, 0
 	return true
 }
 

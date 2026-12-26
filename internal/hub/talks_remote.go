@@ -335,10 +335,10 @@ func (t *Talks) Receive(person string, p Parcel) *errs.Error {
 		}
 		if n < 0 {
 			n = len(s.talks)
-			s.talks = append(s.talks, talk{ID: token()[:16], A: from, B: p.To, State: "asked"})
+			s.talks = append(s.talks, talk{ID: token()[:16], A: from, B: p.To, State: "asked", EachTime: s.startsEach(from, p.To)})
 		}
 		k := &s.talks[n]
-		if !k.reopen(now) {
+		if !k.reopen(now, s.startsEach(k.A, k.B)) {
 			return errs.New("talk_refused", "the user refused this conversation", "do not send again")
 		}
 		if hour, _ := lastHour(k.Messages, now); hour >= perHour {

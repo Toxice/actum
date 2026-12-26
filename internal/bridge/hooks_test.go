@@ -288,6 +288,19 @@ func TestClaudeBypass(t *testing.T) {
 	}
 }
 
+func TestClaudeModes(t *testing.T) {
+	dir := newDir(t)
+	c, _ := startHub(t)
+	shareAll(t, c)
+	for mode, asks := range map[string]bool{"default": false, "plan": false, "acceptEdits": true, "auto": true, "dontAsk": true,
+		"bypassPermissions": true, "somethingNew": true, "": true} {
+		hook(dir, "claude", "UserPromptSubmit", claudeIn("c-1", mode))
+		if s := session(t, c, "claude:c-1"); s.Asks != asks {
+			t.Errorf("%q: every message waits: %v, want %v", mode, s.Asks, asks)
+		}
+	}
+}
+
 func shareAgy(t *testing.T, c *hub.Client) {
 	t.Helper()
 	p := &hub.Push{Address: "127.0.0.1:5555", Token: "tok", Conversation: "ab-1"}

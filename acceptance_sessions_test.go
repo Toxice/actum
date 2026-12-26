@@ -343,7 +343,7 @@ func TestTwoComputers(t *testing.T) {
 	if pushed() != "" {
 		t.Fatal("pushed before B's yes:", pushed())
 	}
-	b.answer("landing_page", "allow")
+	b.answer("landing_page", "each") // Antigravity asks each time from the start; this turns it off
 	until(t, "the question to arrive", func() bool { return strings.Contains(pushed(), "Which color is the button?") })
 	b.hook(google, "antigravity", "PreInvocation", googleIn)
 	b.says(google, "Sent to dana/api_work.", "send", "dana/api_work", "It is #2F6FED.")
