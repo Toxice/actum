@@ -21,9 +21,6 @@ func cmdHooks(args []string, stdout, stderr io.Writer) int {
 	if len(pos) != 2 || pos[0] != "print" {
 		return usageErr(stderr, "write: actum hooks print file.act --target claude-code")
 	}
-	if *target != "claude-code" {
-		return usageErr(stderr, "the only target is claude-code")
-	}
 	p, ok := loadChecked(pos[1], true, false, stderr)
 	if !ok {
 		return 1
@@ -38,7 +35,11 @@ func cmdHooks(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, humanErr(asErr(err)))
 		return 1
 	}
-	stdout.Write(hook.Snippet(p, exe, file))
-	fmt.Fprintln(stderr, `Paste "hooks" into your Claude Code settings.json. "onFailure": "block" needs Claude Code v2.1.295 or later.`)
+	snippet, note, err := hook.SnippetFor(*target, p, exe, file)
+	if err != nil {
+		return usageErr(stderr, err.Error())
+	}
+	stdout.Write(snippet)
+	fmt.Fprintln(stderr, note)
 	return 0
 }

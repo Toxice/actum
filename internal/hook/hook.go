@@ -60,8 +60,10 @@ func top(stdin []byte) (name string, active, hasActive, whole bool) {
 			}
 		}
 		switch key {
-		case "hook_event_name":
-			name, _ = value.(string)
+		case "hook_event_name", "hookEventName", "event":
+			if name == "" {
+				name, _ = value.(string)
+			}
 		case "stop_hook_active":
 			hasActive = true
 			active = value == true
@@ -75,7 +77,24 @@ func top(stdin []byte) (name string, active, hasActive, whole bool) {
 	return
 }
 
-func stopName(name string) bool { return name == "Stop" || name == "SubagentStop" }
+func stopName(name string) bool {
+	return name == "Stop" || name == "SubagentStop" || name == "AfterAgent" || name == "stop"
+}
+
+func eventMatches(on, event string) bool {
+	if event == "" {
+		return true
+	}
+	switch on {
+	case "before_tool":
+		return event == "PreToolUse" || event == "BeforeTool" || event == "preToolUse"
+	case "after_tool":
+		return event == "PostToolUse" || event == "AfterTool" || event == "postToolUse"
+	case "stop":
+		return stopName(event)
+	}
+	return false
+}
 
 // IsStop reports a Stop event. Nothing may block one, or the agent could never finish. A broken or cut-off
 // event is one only when its own top level already says so.
@@ -140,7 +159,7 @@ func Run(rt *interp.Runtime, name string, stdin []byte) (stdout []byte, exit int
 	if err != nil {
 		return fail("hook " + name + ": the event on stdin is not a JSON object: " + err.Error())
 	}
-	if event != "" && event != events[a.On] && !(a.On == "stop" && event == "SubagentStop") {
+	if !eventMatches(a.On, event) {
 		return fail("hook " + name + " has on = " + a.On + " but got a " + event + " event; print the settings again with actum hooks print")
 	}
 	// a broken chain under fail = open is no opinion; stop hooks are open unless they say otherwise
@@ -209,13 +228,28 @@ func read(stdin []byte) (event string, args *value.Object, err error) {
 		return "", nil, fmt.Errorf("it is not an object")
 	}
 	args = value.NewObject()
-	for _, m := range [][2]string{{"tool_name", "tool"}, {"tool_input", "args"}, {"tool_response", "result"}, {"session_id", "session"}, {"cwd", "cwd"}} {
+	for _, m := range [][2]string{
+		{"tool_name", "tool"}, {"toolName", "tool"},
+		{"tool_input", "args"}, {"toolInput", "args"},
+		{"tool_response", "result"}, {"toolResponse", "result"},
+		{"session_id", "session"}, {"sessionId", "session"}, {"conversation_id", "session"}, {"conversationId", "session"},
+		{"cwd", "cwd"},
+	} {
+		if _, already := args.Get(m[1]); already {
+			continue
+		}
 		if x, ok := in.Get(m[0]); ok {
 			args.Set(m[1], x)
 		}
 	}
-	e, _ := in.Get("hook_event_name")
-	event, _ = e.(string)
+	for _, k := range []string{"hook_event_name", "hookEventName", "event"} {
+		if e, ok := in.Get(k); ok {
+			if s, ok := e.(string); ok && s != "" {
+				event = s
+				break
+			}
+		}
+	}
 	return event, args, nil
 }
 

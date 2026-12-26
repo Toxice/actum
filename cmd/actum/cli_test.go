@@ -486,11 +486,17 @@ func TestHookCommandFailures(t *testing.T) {
 
 func TestHooksPrint(t *testing.T) {
 	out, errOut, code := run(t, nil, "hooks", "print", "../../examples/guard.act", "--target", "claude-code")
-	if code != 0 || !json.Valid([]byte(out)) || !strings.Contains(out, `"block_danger"`) || !strings.Contains(errOut, "2.1.295") {
-		t.Errorf("exit %d\n%s\n%s", code, out, errOut)
+	if code != 0 || !json.Valid([]byte(out)) || !strings.Contains(out, `"block_danger"`) || !strings.Contains(errOut, "2.1.295") || !strings.Contains(errOut, "--bare") {
+		t.Errorf("claude-code: exit %d\n%s\n%s", code, out, errOut)
 	}
-	if _, _, code := run(t, nil, "hooks", "print", "../../examples/guard.act", "--target", "codex"); code != 2 {
-		t.Errorf("unknown target: exit %d, want 2", code)
+	for _, target := range []string{"gemini-cli", "codex", "cursor", "antigravity"} {
+		out, errOut, code := run(t, nil, "hooks", "print", "../../examples/guard.act", "--target", target)
+		if code != 0 || !json.Valid([]byte(out)) || !strings.Contains(out, "block_danger") || errOut == "" {
+			t.Errorf("%s: exit %d\n%s\n%s", target, code, out, errOut)
+		}
+	}
+	if _, errOut, code := run(t, nil, "hooks", "print", "../../examples/guard.act", "--target", "unknown-harness"); code != 2 || !strings.Contains(errOut, "gemini-cli") {
+		t.Errorf("unknown target: exit %d %q, want 2", code, errOut)
 	}
 }
 

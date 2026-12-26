@@ -163,7 +163,15 @@ func cmdShare(args []string, stdout, stderr io.Writer) int {
 	if shareNote != "" {
 		fmt.Fprintln(stdout, shareNote)
 	}
+	if strings.HasPrefix(s.ID, "claude:") && claudeHookBypass(os.Getenv) {
+		fmt.Fprintln(stderr, "warning: Claude Code appears to be running in a hook-bypass mode (--bare or -p); ActumHub status and auto-wake hooks will not fire automatically.")
+	}
 	return 0
+}
+
+// claudeHookBypass detects environment flags indicating Claude Code skips interactive hooks (--bare / -p).
+func claudeHookBypass(env func(string) string) bool {
+	return env("CLAUDE_CODE_BARE") != "" || env("CLAUDE_CODE_DISABLE_HOOKS") != "" || env("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli"
 }
 
 func cmdUnshare(args []string, stdout, stderr io.Writer) int {

@@ -580,3 +580,13 @@ func TestShareTmux(t *testing.T) {
 		t.Fatalf("share --tmux without target: exit %d err %q", code, errOut)
 	}
 }
+
+func TestShareWarnsOnClaudeBypassEnv(t *testing.T) {
+	testHub(t)
+	dir := t.TempDir()
+	env := append(sessionEnv("c-bare", ""), "CLAUDE_CODE_BARE=1")
+	out, errOut, code := session(t, dir, env, "", "share", "bare_session")
+	if code != 0 || !strings.Contains(out, `Shared as "bare_session"`) || !strings.Contains(errOut, "--bare") {
+		t.Fatalf("bypass warning: exit %d out %q err %q", code, out, errOut)
+	}
+}

@@ -175,3 +175,52 @@ func TestSnippet(t *testing.T) {
 		t.Errorf("Claude Code must wait longer than Actum's 60 s:\n%s", got)
 	}
 }
+
+func TestSnippetForTargets(t *testing.T) {
+	p := load(t, block("a", pre, `DENY("x")`)+block("b", post, `NOTE("y")`)+block("c", stop, `DENY("z")`))
+	for _, tc := range []struct {
+		target, wantKey, wantNote string
+	}{
+		{"claude-code", "PreToolUse", "--bare"},
+		{"gemini-cli", "BeforeTool", "settings.json"},
+		{"codex", "PreToolUse", "Codex"},
+		{"cursor", "preToolUse", "hooks.json"},
+		{"antigravity", "PreToolUse", "Antigravity"},
+	} {
+		out, note, err := SnippetFor(tc.target, p, `/usr/local/bin/actum`, `/tmp/guard.act`)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.target, err)
+		}
+		if !json.Valid(out) || !strings.Contains(string(out), tc.wantKey) || !strings.Contains(note, tc.wantNote) {
+			t.Errorf("%s:\nout=%s\nnote=%s", tc.target, out, note)
+		}
+	}
+	if _, _, err := SnippetFor("unknown-harness", p, "actum", "h.act"); err == nil || !strings.Contains(err.Error(), "gemini-cli") {
+		t.Fatalf("expected error listing targets, got %v", err)
+	}
+}
+
+func TestHookRunMultiTargetEvents(t *testing.T) {
+	rt := newRT(t, hooks)
+	cases := []struct {
+		name, stdin, want string
+	}{
+		{"deny", `{"hook_event_name":"BeforeTool","tool_name":"Bash","tool_input":{"command":"rm -rf /"}}`, `"deny"`},
+		{"after_note", `{"hook_event_name":"AfterTool","tool_name":"Bash","session_id":"g1","cwd":"/w"}`, `saw Bash in g1 at /w`},
+		{"finish", `{"hook_event_name":"AfterAgent"}`, `"block"`},
+		{"deny", `{"hook_event_name":"preToolUse","toolName":"Bash","toolInput":{"command":"rm -rf /"}}`, `"deny"`},
+		{"finish", `{"hook_event_name":"stop"}`, `"block"`},
+	}
+	for _, c := range cases {
+		out, exit, errLine := Run(rt, c.name, []byte(c.stdin))
+		if exit != 0 || !strings.Contains(string(out), c.want) || errLine != "" {
+			t.Errorf("%s %s: exit %d out %q err %q", c.name, c.stdin, exit, out, errLine)
+		}
+	}
+	// Gemini AfterAgent and Cursor stop events must never exit 2 on failure
+	for _, s := range []string{`{"hook_event_name":"AfterAgent"}`, `{"hook_event_name":"stop"}`} {
+		if !IsStop([]byte(s)) || FailCode([]byte(s)) != 1 {
+			t.Errorf("%s should be treated as stop event", s)
+		}
+	}
+}
