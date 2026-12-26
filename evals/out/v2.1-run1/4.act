@@ -1,0 +1,36 @@
+server "receipts" {
+  description = "Read shop receipt OCR text into structured data"
+}
+
+type LineItem = {name: str, quantity: int, price: float}
+
+type Receipt = {merchant: str, date: str, currency: "USD" | "EUR" | "GBP" | "ILS", total: float, items: list<LineItem>}
+
+action "extract_receipt" {
+  description = "Extract merchant, ISO date, currency, total and line items from shop receipt OCR text. Fails with total_mismatch when the total differs from the line items."
+  input {
+    text: str "Raw OCR text of a shop receipt"
+  }
+  output = Receipt
+  do {
+    // price in each line item is the line total
+    LLM("Extract the shop receipt below. Return only JSON with keys merchant, date (ISO 8601 YYYY-MM-DD), currency (USD, EUR, GBP or ILS), total (number) and items (list of name, quantity, price). Price is the line total.\n\nReceipt:\n{input.text}")
+      .check(Receipt).as(r)
+      .then(r.items.map(_.price).sum()).as(items_total)
+      .when {
+        ((r.total - items_total) > 0.01) or ((items_total - r.total) > 0.01) => FAIL("total_mismatch", "Total {r.total} does not match line items sum {items_total}", fix: "Re-run on clearer OCR text"),
+        else => r
+      }
+  }
+}
+
+test "happy path returns receipt when total matches items" {
+  mock LLM = {merchant: "Corner Shop", date: "2026-01-05", currency: "USD", total: 5.5, items: [{name: "Milk", quantity: 1, price: 2.5}, {name: "Bread", quantity: 1, price: 3.0}]}
+  expect extract_receipt(text: "CORNER SHOP 01/05/2026 MILK 2.50 BREAD 3.00 TOTAL 5.50").merchant == "Corner Shop"
+  expect extract_receipt(text: "CORNER SHOP 01/05/2026 MILK 2.50 BREAD 3.00 TOTAL 5.50").total == 5.5
+}
+
+test "mismatch fails with total_mismatch" {
+  mock LLM = {merchant: "Corner Shop", date: "2026-01-05", currency: "USD", total: 10.0, items: [{name: "Milk", quantity: 1, price: 2.5}, {name: "Bread", quantity: 1, price: 3.0}]}
+  expect extract_receipt(text: "CORNER SHOP 01/05/2026 MILK 2.50 BREAD 3.00 TOTAL 10.00") fails "total_mismatch"
+}

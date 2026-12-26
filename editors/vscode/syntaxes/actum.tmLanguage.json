@@ -66,12 +66,48 @@
     "strings": {
       "patterns": [
         {
+          "include": "#string-raw-triple"
+        },
+        {
+          "include": "#string-raw-double"
+        },
+        {
           "include": "#string-triple"
         },
         {
           "include": "#string-double"
         }
       ]
+    },
+    "string-raw-triple": {
+      "name": "string.quoted.triple.raw.actum",
+      "begin": "\\br\"\"\"",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.actum"
+        }
+      },
+      "end": "\"\"\"",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.actum"
+        }
+      }
+    },
+    "string-raw-double": {
+      "name": "string.quoted.double.raw.actum",
+      "begin": "\\br\"",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.actum"
+        }
+      },
+      "end": "(\")|$",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.string.end.actum"
+        }
+      }
     },
     "string-triple": {
       "name": "string.quoted.triple.actum",
@@ -464,6 +500,20 @@
           }
         },
         {
+          "match": "(\\.)?\\b(when)(\\s*)(\\{)",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.actum"
+            },
+            "2": {
+              "name": "support.function.pure.actum"
+            },
+            "4": {
+              "name": "punctuation.section.braces.begin.actum"
+            }
+          }
+        },
+        {
           "match": "(\\.)?\\b(or)()(\\()",
           "captures": {
             "1": {
@@ -594,6 +644,10 @@
     },
     "operators": {
       "patterns": [
+        {
+          "name": "keyword.operator.arrow.actum",
+          "match": "=>"
+        },
         {
           "name": "keyword.operator.comparison.actum",
           "match": "==|!=|<=|>=|<|>"

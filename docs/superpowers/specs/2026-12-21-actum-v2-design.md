@@ -148,11 +148,10 @@ test "an empty title is refused" {
 4. An **option** changes the step right before it: `GET(u).retry(2).timeout(5s)` **[user]**.
 5. A later step reaches an earlier value through a **named step**: `.as(task)`, then `task` or `task.id`. `input.x` is the tool input. That is the whole variable story **[user]**.
 
-**The dot rule [call]** (how "the dot is a reading aid" stays true):
-- `.name(...)` (with parentheses) is always the next step or an option, from the fixed list in 5.4. Users cannot define new ones.
-- A dot **without** parentheses is a field path, and paths are allowed **only on a reference**: `_`, `input`, a named step, a secret or setting. This is Terraform's own reference style (`task.id`).
-- After a step call, `GET(u).title` is a `parse_error` with the fix "use .get(title)".
-- So inside a chain the dot means only "next". Field paths appear only on names.
+**The dot rule [v2.1]:**
+- `.name(...)` (with parentheses) or `.when { ... }` is always the next step or an option, from the fixed list in 5.4 (or an action/script call). Users cannot define new built-in steps.
+- A dot **without** parentheses (`.field` or `.0`) reads a field or list index on the preceding value — whether a reference (`task.id`), a step call (`GET(u).items.or([])`, `list_tasks().tasks.0.title`), a literal (`{a: 1}.a`), or a parenthesized expression (`(a + b).text()`).
+- `.field` raises `null_access` when the preceding value is `null` and is statically checked against known record types; `.get("a.b")` remains the explicit null-safe and dynamic-path step.
 
 ### 5.2a Chain semantics [grill]
 
@@ -162,7 +161,7 @@ test "an empty title is refused" {
 - **Names (`.as`):**
   - scoped to the chain they are made in and to the chains nested inside it, from that point on;
   - cannot be redefined in the same scope (`duplicate_name`);
-  - must not clash with a step, option or action name (`.as(all)` is a check error because `all()` is a step);
+  - must not clash with an UPPERCASE effect/decision step, `_`, `input`, `caller`, or a declared action, script, hook, api, secret or setting name; lowercase built-in step and option names (`text`, `query`, `model`, `limit`, `first`) are allowed because calls always require `(...)` **[v2.1]**;
   - inside `map`, each item gets its own scope, so parallel items never share a name; a name made inside `map` is not visible after it.
 - **`map` and errors:** items start in order, up to the `limit`. If any item fails, no new items start, the items already running finish, and the error of the lowest-index failed item is raised. Results stay in item order, but the **side effects** of parallel items happen in any order; `.limit(1)` makes a `map` run one item at a time, for when the order of stores or writes matters **[grill: found converting the appendix]**. Mocks that return lists (`mock UUID = [...]`) are consumed in item order, not in time order.
 - **`retry` and `catch` placement:** `retry` is allowed only directly after an effect step or after that step's other options (`LLM(p).system(s).retry(2)` is fine) (`.map(POST(...).retry(2, safe))`, never `.map(...).retry(...)`, which would repeat writes that already succeeded). `catch` is allowed after an effect step, after `then(...)` and after `map(...)`.
@@ -196,9 +195,10 @@ nested    = ident [ STRING ] "{" body "}" ;           (* a2a { }, allow { } *)
 fieldblock= ("input"|"output") "{" { field [","|NL] } "}" | "output" "=" type ;
 field     = ident ":" type [ "=" literal ] [ STRING ] ; (* STRING = description; required in input *)
 doblock   = "do" "{" chain "}" ;
-chain     = head { "." step } ;                       (* newlines before "." are free *)
-head      = VERB "(" args ")" | ref | literal | step ; (* a bare step starts from _ *)
-step      = ident "(" [ args ] ")" ;                  (* the fixed list in 5.4, or an action/script name *)
+chain     = head { "." (step | ident | INT) } ;       (* newlines before "." are free *)
+head      = VERB "(" args ")" | ref | literal | step | "(" expr ")" ; (* a bare step starts from _ *)
+step      = ident "(" [ args ] ")" | "when" "{" whenarm { (","|NL) whenarm } "}" ;
+whenarm   = (expr | "else") "=>" expr ;
 ref       = ("_" | "input" | name | UPPER) { "." (ident | INT) } ;
 expr      = chain { binop chain } | "not" expr | "(" expr ")" ;
 binop     = "==" | "!=" | "<" | "<=" | ">" | ">=" | "+" | "-" | "*" | "/" | "%" | "and" | "or" ;
@@ -211,8 +211,8 @@ type      = "str"|"int"|"float"|"bool"|"any"|"null" | "list<" type ">" | "map<" 
 testline  = "mock" mocktarget ( "=" expr | "fails" STRING ) | "call" chain | "expect" expr | "expect" chain "fails" STRING ;
 ```
 
-- Comments: `// to end of line`. Strings: `"..."` and `"""..."""`, with `{ref}` interpolation.
-- **Interpolation [user, 2026-12-21]:** a reference, optionally followed by steps that take **no arguments**: `"{input.title}"`, `"{tasks.len()}"`, `"{name.trim().upper()}"`. No arguments means no nested quotes or nested chains, so the lexer stays simple. Anything more complex is named with `.as(...)` first. A secret inside interpolation is a `secret_leak` check error.
+- Comments: `// to end of line`. Strings: `"..."` and `"""..."""`, with `{ref}` interpolation; raw strings `r"..."` and `r"""..."""` take their body verbatim with no escape processing and no `{...}` interpolation **[v2.1]**.
+- **Interpolation [user, 2026-12-21 / v2.1]:** a reference, optionally followed by `.field`/`.0` accesses and steps that take **no arguments**: `"{input.title}"`, `"{tasks.len()}"`, `"{items.first().title}"`, `"{name.trim().upper()}"`. No arguments means no nested quotes or nested chains, so the lexer stays simple. Anything more complex is named with `.as(...)` first. A secret inside interpolation is a `secret_leak` check error.
 - **One record syntax [user, 2026-12-21]:** `name: type` everywhere, in `type` declarations, record types and `input`/`output` blocks: `input { title: str "Note title" }`. Record literals use the same colon: `{id: "p1"}`. Keys that are not identifiers are quoted: `{"Accept": "application/json"}`.
 - **Bare names in arguments [user, 2026-12-21]:** field paths and error codes are strings: `get("items.0.name")`, `pick("title", "url")`, `catch("run_failed", X)`. A bare name in an argument is always a reference, so `get(items)` never means two things.
 - Names: actions, scripts and hooks are `snake_case` (MCP tool names); types `PascalCase`; secrets and settings `UPPER_CASE`.
@@ -272,7 +272,7 @@ Each v1 construct that left was replaced, not dropped: lambdas → chains that s
 
 Only four constructs:
 - **`when(cond, X)`**, with an optional `else:` argument: the one branch. Mostly a guard: `.when(_ == "", FAIL(...))`.
-  - **Several branches [user, 2026-12-21]:** `when` takes pairs and an optional `else:`, as one step: `.when(_ == "a", "A", _ == "b", "B", else: "other")`. All conditions test the same incoming `_`. A `when` directly after another `when` is a check error with the fix "merge them into one `when`". Without this, `.when(..).when(..)` tests the first branch's result, a trap the review found.
+  - **Several branches [user, 2026-12-21 / v2.1]:** `when` takes either comma-separated pairs with an optional `else:` (`.when(_ == "a", "A", _ == "b", "B", else: "other")`) or the block form `.when { _ == "a" => "A", _ == "b" => "B", else => "other" }` (newline- or comma-separated arms, desugared to the same `when` step). Stray `=>` outside `when { ... }` remains a `parse_error` (`"there are no lambdas"`). All conditions test the same incoming `_`. A `when` directly after another `when` is a check error with the fix "merge them into one `when`". Without this, `.when(..).when(..)` tests the first branch's result, a trap the review found.
   - Without `else`, an unmatched `when` passes `_` on unchanged, so its type is the union of `_` and the branch's type; the checker reports a `type_error` when that union cannot fit the place it flows into **[grill]**.
 - **`map(X)`**: ordered; runs in parallel when X has an effect step; `.limit(n)` caps parallel calls (default 8). Inside, `_` is the item. Replaces `for` and `par`.
 - **`filter(cond)` / `find(cond)`**.

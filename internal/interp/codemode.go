@@ -20,7 +20,7 @@ func (rt *Runtime) refuse(c *ast.Chain) *errs.Error {
 		}
 	}
 	env := func(x ast.Expr) { // env is an option, so as a step it has its own message
-		if s, ok := x.(*ast.Step); ok && s.Name == "env" {
+		if s, ok := x.(*ast.Step); ok && !s.Field && s.Name == "env" {
 			deny(s.Pos, "cannot read the environment")
 		}
 	}
@@ -36,6 +36,9 @@ func (rt *Runtime) refuse(c *ast.Chain) *errs.Error {
 				denied = errs.At(x.Pos, "unknown_name", "a Code Mode script has no secrets or settings, so no name "+x.Name, only)
 			}
 		case *ast.Step:
+			if x.Field {
+				return
+			}
 			spec, builtin := steps.Lookup(x.Name)
 			allowed := spec.Options
 			switch a := rt.Prog.Actions[x.Name]; {

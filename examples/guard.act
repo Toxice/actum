@@ -3,10 +3,10 @@ hook "block_danger" {
   on    = before_tool
   match = "Bash"
   do {
-    input.args.command.when(
-      _.matches("rm -rf /|git push --force"), DENY("Blocked: {_}"),
-      _.matches("DROP TABLE|TRUNCATE"),       CONFIRM("This command deletes data: {_}")
-    )
+    input.args.command.or("").when {
+      _.matches(r"rm -rf /|git push --force") => DENY("Blocked: {_}")
+      _.matches(r"DROP TABLE|TRUNCATE")       => CONFIRM("This command deletes data: {_}")
+    }
   }
 }
 
@@ -15,7 +15,7 @@ hook "safer_installs" {
   on    = before_tool
   match = "Bash"
   do {
-    input.args.command
+    input.args.command.or("")
       .when(_.starts_with("npm install") and not _.contains("--ignore-scripts"), REWRITE({command: "{_} --ignore-scripts"}))
   }
 }
@@ -29,8 +29,8 @@ hook "log_web" {
 }
 
 test "rm -rf / is denied and DROP TABLE asks" {
-  expect block_danger(tool: "Bash", args: {command: "rm -rf /"}).get("decision") == "deny"
-  expect block_danger(tool: "Bash", args: {command: "psql -c 'DROP TABLE users'"}).get("decision") == "ask"
+  expect block_danger(tool: "Bash", args: {command: "rm -rf /"}).decision == "deny"
+  expect block_danger(tool: "Bash", args: {command: "psql -c 'DROP TABLE users'"}).decision == "ask"
   expect block_danger(tool: "Bash", args: {command: "ls"}) == null
 }
 
@@ -43,5 +43,5 @@ test "log_web keeps the last 500 entries" {
 }
 
 test "npm install gets --ignore-scripts" {
-  expect safer_installs(tool: "Bash", args: {command: "npm install left-pad"}).get("args.command") == "npm install left-pad --ignore-scripts"
+  expect safer_installs(tool: "Bash", args: {command: "npm install left-pad"}).args.command == "npm install left-pad --ignore-scripts"
 }

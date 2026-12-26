@@ -85,6 +85,11 @@ func TestCodeModeCallsActions(t *testing.T) {
 	if res.IsError || result(res) != `{"result":[[2,"p1"],[4,"p1"]]}` {
 		t.Fatalf("res: %v %s %s", res.IsError, result(res), text(res))
 	}
+	// v2.1 uniform .field and (expr).step() in Code Mode
+	res = callScript(t, cs, `[1, 2].map([double(x: _), add_note(title: "n").id, (_ + 10).text()])`)
+	if res.IsError || result(res) != `{"result":[[2,"p1","11"],[4,"p1","12"]]}` {
+		t.Fatalf("v2.1 res: %v %s %s", res.IsError, result(res), text(res))
+	}
 }
 
 // The example of design 5.14.

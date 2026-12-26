@@ -59,7 +59,7 @@ func (p *parser) block(f *ast.File) {
 	switch t.Text {
 	case "use":
 		s := p.peek()
-		if s.Kind != lexer.Str {
+		if !isStr(s.Kind) {
 			p.fail(s.Pos, "expected a file path in quotes after use", `write use "./other.act"`)
 		}
 		f.Uses = append(f.Uses, ast.Use{Pos: t.Pos, Path: p.plainStr(p.next())})
@@ -106,7 +106,7 @@ func (p *parser) name(what, fix string) lexer.Token {
 // blockName reads the quoted name of a block.
 func (p *parser) blockName(kind string) string {
 	t := p.peek()
-	if t.Kind != lexer.Str {
+	if !isStr(t.Kind) {
 		example := "name"
 		if t.Kind == lexer.Ident {
 			example = t.Text
@@ -170,7 +170,7 @@ func (p *parser) assign(name lexer.Token) {
 func (p *parser) str(name lexer.Token) string {
 	p.assign(name)
 	t := p.peek()
-	if t.Kind != lexer.Str && t.Kind != lexer.StrTriple {
+	if !isAnyStr(t.Kind) {
 		p.fail(t.Pos, name.Text+" needs a quoted string, found "+describe(t), "write "+name.Text+` = "..."`)
 	}
 	return p.plainStr(p.next())
@@ -181,7 +181,7 @@ func (p *parser) literalStr(name lexer.Token) string {
 	p.assign(name)
 	fix := name.Text + ` must be a literal string without {...}, as in ` + name.Text + ` = "..."`
 	t := p.peek()
-	if t.Kind != lexer.Str && t.Kind != lexer.StrTriple {
+	if !isAnyStr(t.Kind) {
 		p.badBlock(t.Pos, name.Text+" must be a string", fix)
 	}
 	var sb strings.Builder
@@ -478,7 +478,7 @@ func (p *parser) field(input bool) ast.Field {
 		p.next()
 		f.Default = p.literal()
 	}
-	if t := p.peek(); t.Kind == lexer.Str || t.Kind == lexer.StrTriple {
+	if t := p.peek(); isAnyStr(t.Kind) {
 		f.Desc = p.plainStr(p.next())
 	}
 	return f
@@ -600,7 +600,7 @@ func (p *parser) mock(l *ast.TestLine) {
 	switch {
 	case pattern:
 		s := p.peek()
-		if s.Kind != lexer.Str {
+		if !isStr(s.Kind) {
 			p.fail(s.Pos, "mock "+l.Target+" needs a quoted pattern, found "+describe(s), "write mock "+l.Target+` "host/path" = value`)
 		}
 		l.Pattern = p.plainStr(p.next())
@@ -622,7 +622,7 @@ func (p *parser) mock(l *ast.TestLine) {
 
 func (p *parser) failCode() string {
 	t := p.peek()
-	if t.Kind != lexer.Str {
+	if !isStr(t.Kind) {
 		p.fail(t.Pos, "fails needs a quoted error code, found "+describe(t), `write fails "http_error"`)
 	}
 	code := p.plainStr(p.next())

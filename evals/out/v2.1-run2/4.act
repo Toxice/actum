@@ -1,0 +1,48 @@
+server "receipts" { description = "Extract structured data from shop receipt OCR text" }
+
+type LineItem = {name: str, quantity: float, price: float}
+
+type Receipt = {
+  merchant: str,
+  date: str,
+  currency: "USD" | "EUR" | "GBP" | "ILS",
+  total: float,
+  items: list<LineItem>
+}
+
+action "extract_receipt" {
+  description = "Turn raw OCR receipt text into merchant, date, currency, total and line items. Fails if the total does not match the line items."
+  input {
+    text: str "Raw OCR text of a shop receipt"
+  }
+  output = Receipt
+  do {
+    // price is the line total for each item
+    LLM("Extract from this shop receipt: merchant name, date as ISO 8601 (YYYY-MM-DD), currency (USD, EUR, GBP or ILS), total as a number, and line items with name, quantity and price (line total). Receipt text:\n{input.text}")
+      .check(Receipt).as(r)
+      .then(r.items.map(_.price).sum()).as(s)
+      .when((r.total - s) <= 0.01 and (s - r.total) <= 0.01, r, else: FAIL("total_mismatch", "Total {r.total} does not match line items sum {s}", fix: "Check the OCR text for a misread total or price"))
+  }
+}
+
+test "happy path returns the receipt" {
+  mock LLM = {
+    merchant: "Corner Cafe",
+    date: "2026-12-01",
+    currency: "USD",
+    total: 7.5,
+    items: [{name: "Coffee", quantity: 2, price: 5.0}, {name: "Muffin", quantity: 1, price: 2.5}]
+  }
+  expect extract_receipt(text: "CORNER CAFE\n2026-12-01\nCoffee x2 5.00\nMuffin 2.50\nTOTAL 7.50").total == 7.5
+}
+
+test "mismatched total fails" {
+  mock LLM = {
+    merchant: "Corner Cafe",
+    date: "2026-12-01",
+    currency: "USD",
+    total: 9.0,
+    items: [{name: "Coffee", quantity: 2, price: 5.0}, {name: "Muffin", quantity: 1, price: 2.5}]
+  }
+  expect extract_receipt(text: "CORNER CAFE\n2026-12-01\nCoffee x2 5.00\nMuffin 2.50\nTOTAL 9.00") fails "total_mismatch"
+}

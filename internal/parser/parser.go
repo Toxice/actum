@@ -121,9 +121,14 @@ func describe(t lexer.Token) string {
 	return t.Kind.String()
 }
 
+const lambdaFix = "there are no lambdas: write a chain that starts with a step, as in map(when(_.id == 1, x))"
+
 func (p *parser) expect(k lexer.Kind, fix string) lexer.Token {
 	t := p.peek()
 	if t.Kind != k {
+		if t.Kind == lexer.Arrow {
+			p.fail(t.Pos, "unexpected '=>'", lambdaFix)
+		}
 		p.fail(t.Pos, "expected "+k.String()+", found "+describe(t), fix)
 	}
 	return p.next()
@@ -131,6 +136,9 @@ func (p *parser) expect(k lexer.Kind, fix string) lexer.Token {
 
 func (p *parser) expectEOF() {
 	if t := p.peek(); t.Kind != lexer.EOF {
+		if t.Kind == lexer.Arrow {
+			p.fail(t.Pos, "unexpected '=>'", lambdaFix)
+		}
 		p.fail(t.Pos, "unexpected "+describe(t), "remove it, or join it to the chain before it with a dot")
 	}
 }
@@ -146,6 +154,14 @@ func (p *parser) word(what, fix string) lexer.Token {
 		p.fail(t.Pos, "expected "+what+", found "+describe(t), fix)
 	}
 	return p.next()
+}
+
+// isStr reports whether k is a single-line string token (regular or raw).
+func isStr(k lexer.Kind) bool { return k == lexer.Str || k == lexer.StrRaw }
+
+// isAnyStr reports whether k is any string token (single-line or triple-quoted, regular or raw).
+func isAnyStr(k lexer.Kind) bool {
+	return k == lexer.Str || k == lexer.StrTriple || k == lexer.StrRaw || k == lexer.StrRawTriple
 }
 
 // plainStr decodes a string token that may not hold {ref} parts (keys, descriptions).

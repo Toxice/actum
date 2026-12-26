@@ -39,6 +39,9 @@ func ParseChain(file string, src []byte) (*ast.Chain, *errs.Error) {
 // expectChainEnd explains a calculation where one chain was wanted.
 func (p *parser) expectChainEnd() {
 	t := p.peek()
+	if t.Kind == lexer.Arrow {
+		p.fail(t.Pos, "unexpected '=>'", lambdaFix)
+	}
 	for _, lv := range binLevels {
 		if slices.Contains(lv, t.Kind) {
 			p.fail(t.Pos, "a chain cannot continue with "+describe(t), "wrap a calculation in then(...), as in then(a + b)")
@@ -127,12 +130,22 @@ func (p *parser) chain() ast.Expr {
 			attach(c, s)
 			continue
 		}
-		ref, ok := x.(*ast.Ref)
-		if !ok || c != nil {
-			p.fail(name.Pos, "a field path can only follow a name, not a step or a value",
-				`use .get("`+name.Text+`")`)
+		if name.Kind != lexer.Int && name.Text == "when" && p.is(lexer.LBrace) {
+			s := p.whenBlock(name)
+			if c == nil {
+				c = &ast.Chain{Pos: x.P(), Head: x}
+			}
+			attach(c, s)
+			continue
 		}
-		ref.Path = append(ref.Path, name.Text)
+		if ref, ok := x.(*ast.Ref); ok && c == nil {
+			ref.Path = append(ref.Path, name.Text)
+			continue
+		}
+		if c == nil {
+			c = &ast.Chain{Pos: x.P(), Head: x}
+		}
+		c.Steps = append(c.Steps, &ast.Step{Pos: name.Pos, Name: name.Text, Field: true})
 	}
 	if p.is(lexer.Bar) {
 		p.fail(p.peek().Pos, "there is no | operator", "add the next step with a dot; for either of two conditions write or")
@@ -154,7 +167,7 @@ func attach(c *ast.Chain, s *ast.Step) {
 		if n := len(c.Steps); n > 0 {
 			target = c.Steps[n-1]
 		}
-		if target != nil {
+		if target != nil && !target.Field {
 			target.Opts = append(target.Opts, s)
 			return
 		}
@@ -188,6 +201,9 @@ func (p *parser) step(name lexer.Token) *ast.Step {
 		}
 		s.Args = append(s.Args, a)
 		p.skipNewlines()
+		if p.is(lexer.Arrow) {
+			p.fail(p.peek().Pos, "unexpected '=>'", lambdaFix)
+		}
 		if !p.accept(lexer.Comma) && !p.is(lexer.RParen) {
 			p.fail(p.peek().Pos, "expected ',' or ')' in the arguments, found "+describe(p.peek()),
 				"separate arguments with commas and close the call with )")
@@ -197,6 +213,61 @@ func (p *parser) step(name lexer.Token) *ast.Step {
 		if r, ok := s.Args[1].Value.(*ast.Ref); ok && r.Name == "safe" && len(r.Path) == 0 {
 			s.Safe, s.Args = true, s.Args[:1]
 		}
+	}
+	return s
+}
+
+// whenBlock parses when { cond => value, else => value } and desugars it to the same *ast.Step as when(...).
+func (p *parser) whenBlock(name lexer.Token) *ast.Step {
+	p.enter(name.Pos)
+	defer p.leave()
+	s := &ast.Step{Pos: name.Pos, Name: "when"}
+	p.next() // '{'
+	hasElse := false
+	arms := 0
+	for {
+		p.skipNewlines()
+		if p.accept(lexer.RBrace) {
+			break
+		}
+		if t := p.peek(); t.Kind == lexer.Ident && t.Text == "else" {
+			if hasElse {
+				p.fail(t.Pos, "when block already has an else arm", "keep one else => ... arm at the end")
+			}
+			hasElse = true
+			p.next()
+			if p.is(lexer.Colon) {
+				p.fail(p.peek().Pos, "expected '=>' after else in a when block, found ':'", "use => in a when block, as in else => value")
+			}
+			p.expect(lexer.Arrow, "use => in a when block, as in else => value")
+			p.skipNewlines()
+			val := p.expr()
+			s.Args = append(s.Args, ast.Arg{Pos: t.Pos, Name: "else", Value: val})
+		} else {
+			if hasElse {
+				p.fail(p.peek().Pos, "a condition cannot follow else in a when block", "put else => ... as the last arm of when { }")
+			}
+			cond := p.expr()
+			p.expect(lexer.Arrow, "write condition => value in a when block")
+			p.skipNewlines()
+			val := p.expr()
+			s.Args = append(s.Args, ast.Arg{Pos: cond.P(), Value: cond}, ast.Arg{Pos: val.P(), Value: val})
+			arms++
+		}
+		sawNL := p.skipNewlines()
+		if p.is(lexer.Arrow) {
+			p.fail(p.peek().Pos, "unexpected '=>'", lambdaFix)
+		}
+		if !p.accept(lexer.Comma) && !p.is(lexer.RBrace) && !sawNL {
+			p.fail(p.peek().Pos, "expected ',', a new line or '}' in the when block, found "+describe(p.peek()),
+				"put each arm on its own line, or separate arms with commas, and close with }")
+		}
+	}
+	if arms == 0 {
+		if hasElse {
+			p.fail(name.Pos, "when block has only else", "add at least one condition => value arm before else")
+		}
+		p.fail(name.Pos, "when block is empty", "add at least one condition => value arm")
 	}
 	return s
 }
@@ -219,7 +290,7 @@ func (p *parser) head() ast.Expr {
 	case lexer.Duration:
 		p.next()
 		return &ast.Lit{Pos: t.Pos, Value: p.duration(t)}
-	case lexer.Str, lexer.StrTriple:
+	case lexer.Str, lexer.StrTriple, lexer.StrRaw, lexer.StrRawTriple:
 		p.next()
 		return p.strLit(t)
 	case lexer.True, lexer.False:
@@ -233,6 +304,9 @@ func (p *parser) head() ast.Expr {
 		if p.is(lexer.LParen) {
 			return p.step(t)
 		}
+		if t.Text == "when" && p.is(lexer.LBrace) {
+			return p.whenBlock(t)
+		}
 		return &ast.Ref{Pos: t.Pos, Name: t.Text}
 	case lexer.LParen:
 		p.next()
@@ -240,9 +314,6 @@ func (p *parser) head() ast.Expr {
 		x := p.expr()
 		p.skipNewlines()
 		p.expect(lexer.RParen, "close the parenthesis with )")
-		if p.acceptAfterNewlines(lexer.Dot) {
-			p.fail(p.peek().Pos, "a ( ) group cannot be followed by a step", "wrap it in then(...), as in then(a + b).text()")
-		}
 		return x
 	case lexer.Minus:
 		return p.negative()
@@ -258,6 +329,8 @@ func (p *parser) head() ast.Expr {
 		return p.record()
 	case lexer.Not:
 		p.fail(t.Pos, "'not' cannot be used here", "wrap it in parentheses, as in a == (not b)")
+	case lexer.Arrow:
+		p.fail(t.Pos, "unexpected '=>'", lambdaFix)
 	}
 	p.fail(t.Pos, "expected a value, found "+describe(t),
 		"write a step, a name, a list [..] or a record {..}")
@@ -287,6 +360,9 @@ func (p *parser) list() ast.Expr {
 		}
 		l.Items = append(l.Items, p.expr())
 		p.skipNewlines()
+		if p.is(lexer.Arrow) {
+			p.fail(p.peek().Pos, "unexpected '=>'", lambdaFix)
+		}
 		if !p.accept(lexer.Comma) && !p.is(lexer.RBrack) {
 			p.fail(p.peek().Pos, "expected ',' or ']' in the list, found "+describe(p.peek()), "separate items with commas and close the list with ]")
 		}
@@ -308,7 +384,7 @@ func (p *parser) record() *ast.Record {
 		case isWord(kt):
 			key = kt.Text
 			p.next()
-		case kt.Kind == lexer.Str:
+		case isStr(kt.Kind):
 			p.next()
 			key = p.plainStr(kt)
 		default:
@@ -326,6 +402,9 @@ func (p *parser) record() *ast.Record {
 		r.Keys = append(r.Keys, key)
 		r.Values = append(r.Values, p.expr())
 		sawNL := p.skipNewlines()
+		if p.is(lexer.Arrow) {
+			p.fail(p.peek().Pos, "unexpected '=>'", lambdaFix)
+		}
 		if !p.accept(lexer.Comma) && !p.is(lexer.RBrace) && !sawNL {
 			p.fail(p.peek().Pos, "expected ',' or '}' in the record, found "+describe(p.peek()), "separate fields with commas and close the record with }")
 		}
@@ -336,9 +415,15 @@ func (p *parser) record() *ast.Record {
 
 const interpFix = `name the value with .as(...) first, or write \{ for a literal brace`
 
-// strLit decodes the raw body of a Str or StrTriple token: escapes, and {ref} parts.
+// strLit decodes the raw body of a Str, StrTriple, StrRaw or StrRawTriple token.
 func (p *parser) strLit(t lexer.Token) *ast.Str {
 	lit := &ast.Str{Pos: t.Pos}
+	if t.Kind == lexer.StrRaw || t.Kind == lexer.StrRawTriple {
+		if t.Text != "" {
+			lit.Parts = []ast.StrPart{{Text: t.Text}}
+		}
+		return lit
+	}
 	line, col := t.Pos.Line, t.Pos.Col+1
 	if t.Kind == lexer.StrTriple {
 		col += 2

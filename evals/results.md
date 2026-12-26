@@ -1,3 +1,38 @@
+# Actum v2.1 writability eval, runs 1–2 (2026-12-27)
+
+Branch `feat/actum-v2.1-syntax`. Same setup and tasks as v2 below: 2 × 5 = 10 fresh Haiku agents (`claude -p --model haiku --tools "" --no-session-persistence`, run from an empty directory), each given only the output of `actum guide` (1,477 words) and one task prompt from `evals/tasks.md` (not the "Must include" list). Programs: `evals/out/v2.1-run1/` and `evals/out/v2.1-run2/`.
+
+### Run 1 (`evals/out/v2.1-run1/`)
+
+| Task | First try `actum check` | First try `actum test` | Must-include list |
+|---|---|---|---|
+| 1 Helpdesk tickets | ok (2 `missing_secret` warnings) | 2 passed | met (note 1) |
+| 2 Document converter | ok | 6 passed | all 7 met (used `.as(text)`, `when { }`, `r"..."`) |
+| 3 Price watcher | ok | 5 passed | minor miss: invented `WATCH_SKU` default instead of `mock setting` |
+| 4 Receipt extractor | ok | 2 passed | all 6 met (used `when { ... else => r }`, `.merchant`, `.total`) |
+| 5 Repo assistant | **1 error** (note 2) | fail (same error) | all 6 met once `input.paths` fixed |
+
+### Run 2 (`evals/out/v2.1-run2/`)
+
+| Task | First try `actum check` | First try `actum test` | Must-include list |
+|---|---|---|---|
+| 1 Helpdesk tickets | ok (2 `missing_secret` warnings) | 2 passed | all 8 met (used `.status`) |
+| 2 Document converter | ok | 5 passed | all 7 met (used 3-arm `when { ... }`) |
+| 3 Price watcher | ok | 5 passed | all 7 met (used `.price`, `.last(48)`, `mock NOW`, `mock setting`) |
+| 4 Receipt extractor | ok | 2 passed | all 6 met (used `.total`) |
+| 5 Repo assistant | ok | 4 passed | all 6 met |
+
+**Combined across 2 × 5 = 10 fresh Haiku runs:**
+- **First-try `actum check`: 9 / 10** (Run 1: 4/5, Run 2: 5/5) — meets ≥ 9/10 gate.
+- **First-try `actum test`: 9 / 10** (Run 1: 4/5, Run 2: 5/5) — beats v2's 8/10 and meets ≥ 9/10 gate.
+- **v2.1 adoption:** Haiku spontaneously used uniform `.field` access (8/10 programs), block `when { cond => expr }` (3/10 programs), raw string regexes `r"..."` (Task 2 Run 1), `.as(text)` (Task 2 Run 1 — the exact construct that caused v2 Run 1's only check failure), and `.last(48)` (both Task 3 runs) with zero syntax errors.
+
+Notes:
+1. Run 1 Task 1 routed `webhook "/form"` through a wrapper action `form_ticket` that calls `create_ticket(...)` instead of pointing directly at `create_ticket`.
+2. Run 1 Task 5 wrote `paths.map(...)` instead of `input.paths.map(...)` on line 43 (`unknown_name`, fix: `name a value with .as(paths)`).
+
+---
+
 # Actum v2 writability eval, run 2 (2026-12-22)
 
 Same setup and tasks as run 1 below, with 5 new Haiku agents and a changed guide (61ef7bb, 1,488 words: step names are taken, what `retry(n)` means, how a folder is written in `allow`, gRPC built). Programs: evals/out/v2-run2/.

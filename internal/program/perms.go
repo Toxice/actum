@@ -28,7 +28,7 @@ var httpVerbs = []string{"GET", "HEAD", "OPTIONS", "DELETE", "POST", "PUT", "PAT
 func (p *Program) infer(a *ast.Action) []grant {
 	var out []grant
 	ast.Walk(a.Body, func(x ast.Expr) {
-		if s, ok := x.(*ast.Step); ok {
+		if s, ok := x.(*ast.Step); ok && !s.Field {
 			if g := p.grantOf(s); g.value != "" || g.kind == "store" || g.kind == "llm" {
 				out = append(out, g)
 			}
@@ -39,6 +39,9 @@ func (p *Program) infer(a *ast.Action) []grant {
 
 // grantOf is what one step needs. For a step with a target, value is empty when the code does not fix it.
 func (p *Program) grantOf(s *ast.Step) grant {
+	if s.Field {
+		return grant{}
+	}
 	var first ast.Expr
 	if len(s.Args) > 0 {
 		first = s.Args[0].Value
@@ -355,7 +358,7 @@ func (p *Program) PermissionList(a *ast.Action) []string {
 func (p *Program) Calls(a *ast.Action) []string {
 	var out []string
 	ast.Walk(a.Body, func(x ast.Expr) {
-		if s, ok := x.(*ast.Step); ok {
+		if s, ok := x.(*ast.Step); ok && !s.Field {
 			if c := p.Actions[s.Name]; c != nil && c.Kind != "hook" && !slices.Contains(out, s.Name) {
 				out = append(out, s.Name)
 			}
@@ -374,7 +377,7 @@ func (p *Program) ReadOnly(a *ast.Action) bool {
 		seen[a.Name] = true
 		ok := true
 		ast.Walk(a.Body, func(x ast.Expr) {
-			if s, is := x.(*ast.Step); is && slices.Contains(writeSteps, s.Name) {
+			if s, is := x.(*ast.Step); is && !s.Field && slices.Contains(writeSteps, s.Name) {
 				ok = false
 			}
 		})

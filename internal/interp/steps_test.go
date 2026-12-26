@@ -2,6 +2,7 @@ package interp
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/toxice/actum/internal/errs"
@@ -49,5 +50,161 @@ func TestEveryStepImplemented(t *testing.T) {
 		if _, err = rt.RunCodeMode(context.Background(), c); err != nil {
 			t.Errorf("%s: %s failed: %v", name, src, err)
 		}
+	}
+}
+
+func TestAsLowercaseNames(t *testing.T) {
+	rt := New(&program.Program{Actions: nil}, nil)
+	cases := []struct {
+		name string
+		src  string
+		want any
+	}{
+		{"head", `" hi ".as(text).then(text.trim())`, "hi"},
+		{"bare ref", `"ok".as(query).then({body: query}).get("body")`, "ok"},
+		{"interpolation", `"hi".as(text).then("{text}:{text.len()}")`, "hi:2"},
+		{"same name as step", `42.as(text).then(text.text())`, "42"},
+		{"option names", `1.as(model).then(2).as(limit).then(3).as(first).then(model + limit + first)`, int64(6)},
+		{"shadow in map", `"out".as(text).then(["a", "b"].map(_.as(text).then(text)).append(text)).join(",")`, "a,b,out"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, perr := parser.ParseChain("as", []byte(tc.src))
+			if perr != nil {
+				t.Fatalf("parse: %v", perr)
+			}
+			got, err := rt.RunCodeMode(context.Background(), c)
+			if err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRawStrings(t *testing.T) {
+	rt := New(&program.Program{Actions: nil}, nil)
+	cases := []struct {
+		name string
+		src  string
+		want any
+	}{
+		{"regex match", `"2026-12-27".matches(r"^\d{4}-\d{2}-\d{2}$")`, true},
+		{"regex nomatch", `"2026-1-7".matches(r"^\d{4}-\d{2}-\d{2}$")`, false},
+		{"windows path", `r"C:\Users\docs\"`, `C:\Users\docs\`},
+		{"raw json", `r"""{"ok": true}""".json().get("ok")`, true},
+		{"raw triple", "r\"\"\"multi\\nline \"quoted\" {raw}\"\"\"", "multi\\nline \"quoted\" {raw}"},
+		{"raw braces literal", `r"{MY_SECRET}"`, "{MY_SECRET}"},
+		{"empty raw", `r""`, ""},
+		{"empty raw triple", `r""""""`, ""},
+		{"r as ident", `{total: 5}.as(r).then(r.total)`, int64(5)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, perr := parser.ParseChain("raw", []byte(tc.src))
+			if perr != nil {
+				t.Fatalf("parse: %v", perr)
+			}
+			got, err := rt.RunCodeMode(context.Background(), c)
+			if err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWhenBlock(t *testing.T) {
+	rt := New(&program.Program{Actions: nil}, nil)
+	cases := []struct {
+		name string
+		src  string
+		want any
+	}{
+		{"first arm", "1.when {\n  _ == 1 => \"one\"\n  _ == 2 => \"two\"\n  else => \"other\"\n}", "one"},
+		{"second arm", "2.when {\n  _ == 1 => \"one\"\n  _ == 2 => \"two\"\n  else => \"other\"\n}", "two"},
+		{"else arm", "3.when {\n  _ == 1 => \"one\"\n  _ == 2 => \"two\"\n  else => \"other\"\n}", "other"},
+		{"no else passthrough", `9.when { _ == 1 => 10, _ == 2 => 20 }`, int64(9)},
+		{"chained after block", `1.when { _ == 1 => "  hi  ", else => "no" }.trim()`, "hi"},
+		{"head inside map", `[0, 1, 2].map(when { _ == 0 => "z", _ == 1 => "o", else => "m" }).join(",")`, "z,o,m"},
+		{"top-level head", `when { true => "yes", else => "no" }`, "yes"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, perr := parser.ParseChain("when", []byte(tc.src))
+			if perr != nil {
+				t.Fatalf("parse: %v", perr)
+			}
+			got, err := rt.RunCodeMode(context.Background(), c)
+			if err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+	// Effect step inside when block is still refused in Code Mode.
+	c, perr := parser.ParseChain("when", []byte(`1.when { _ == 1 => GET("https://x.com/"), else => "ok" }`))
+	if perr != nil {
+		t.Fatalf("parse codemode refuse: %v", perr)
+	}
+	if _, err := rt.RunCodeMode(context.Background(), c); err == nil || err.Code != "permission_denied" {
+		t.Fatalf("want permission_denied in Code Mode, got %v", err)
+	}
+}
+
+func TestUniformFieldAndParenStep(t *testing.T) {
+	rt := New(&program.Program{Actions: nil}, nil)
+	cases := []struct {
+		name string
+		src  string
+		want any
+	}{
+		{"record field after literal", `{a: {b: 42}}.a.b`, int64(42)},
+		{"list index after step", `{tasks: [{title: "first"}, {title: "second"}]}.tasks.0.title`, "first"},
+		{"field after json", `r"""{"items": [{"name": "ok"}]}""".json().items.0.name`, "ok"},
+		{"field named like option/step", `{query: 1, model: 2, len: 3}.as(r).then(r.merge({}).query + r.merge({}).model + r.merge({}).len)`, int64(6)},
+		{"missing field returns null", `{a: 1}.merge({}).missing`, nil},
+		{"interp field after step", `[{title: "hello"}].as(items).then("{items.first().title}")`, "hello"},
+		{"paren expr step", `(1 + 2).text()`, "3"},
+		{"paren expr when", `(6 + 7).when(_ > 10, 10)`, int64(10)},
+		{"paren record field", `({a: 9}).a`, int64(9)},
+		{"get remains null-safe", `[].first().get("id")`, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, perr := parser.ParseChain("field", []byte(tc.src))
+			if perr != nil {
+				t.Fatalf("parse: %v", perr)
+			}
+			got, err := rt.RunCodeMode(context.Background(), c)
+			if err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+	// Null receiver raises null_access suggesting .get("id").
+	c, perr := parser.ParseChain("field", []byte(`[].first().id`))
+	if perr != nil {
+		t.Fatalf("parse null_access: %v", perr)
+	}
+	if _, err := rt.RunCodeMode(context.Background(), c); err == nil || err.Code != "null_access" || !strings.Contains(err.Fix, `.get("id")`) {
+		t.Fatalf("want null_access suggesting .get(\"id\"), got %v", err)
+	}
+	// Primitive receiver raises type_error.
+	c, perr = parser.ParseChain("field", []byte(`(1 + 2).foo`))
+	if perr != nil {
+		t.Fatalf("parse prim field: %v", perr)
+	}
+	if _, err := rt.RunCodeMode(context.Background(), c); err == nil || err.Code != "type_error" {
+		t.Fatalf("want type_error on primitive field, got %v", err)
 	}
 }

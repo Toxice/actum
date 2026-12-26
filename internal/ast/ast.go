@@ -16,13 +16,14 @@ type Chain struct {
 	Steps []*Step
 }
 
-// Step is a built-in step, an option or an action call.
+// Step is a built-in step, an option, an action call, or a .field/.0 access on the preceding value.
 type Step struct {
-	Pos  errs.Pos
-	Name string
-	Args []Arg
-	Opts []*Step // options that change this step
-	Safe bool    // retry(n, safe)
+	Pos   errs.Pos
+	Name  string
+	Args  []Arg
+	Opts  []*Step // options that change this step
+	Safe  bool    // retry(n, safe)
+	Field bool    // .name or .0 field access on the preceding value, not a step call
 }
 
 type Arg struct {

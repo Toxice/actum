@@ -163,19 +163,28 @@ func (f *frame) ref(r *ast.Ref) (any, *errs.Error) {
 	default:
 		return nil, errs.New("unknown_name", "unknown name "+r.Name, "name a value with .as("+r.Name+") before you use it")
 	}
+	var err *errs.Error
 	for _, seg := range r.Path {
-		switch x := v.(type) {
-		case nil:
-			return nil, errs.New("null_access", "cannot read "+seg+" of null", "use .get("+strconv.Quote(seg)+"), which is null-safe")
-		case *value.Object:
-			v, _ = x.Get(seg)
-		case []any:
-			v = at(x, seg)
-		default:
-			return nil, errs.New("type_error", "a "+typeOf(x)+" has no field "+seg, "only records and maps have fields; use a step such as .len()")
+		if v, err = fieldAccess(v, seg); err != nil {
+			return nil, err
 		}
 	}
 	return v, nil
+}
+
+// fieldAccess reads one field or list index from v, raising null_access on nil and type_error on primitives.
+func fieldAccess(v any, seg string) (any, *errs.Error) {
+	switch x := v.(type) {
+	case nil:
+		return nil, errs.New("null_access", "cannot read "+seg+" of null", "use .get("+strconv.Quote(seg)+"), which is null-safe")
+	case *value.Object:
+		val, _ := x.Get(seg)
+		return val, nil
+	case []any:
+		return at(x, seg), nil
+	default:
+		return nil, errs.New("type_error", "a "+typeOf(x)+" has no field "+seg, "only records and maps have fields; use a step such as .len()")
+	}
 }
 
 // at is the list item numbered seg, or nil.
@@ -186,8 +195,15 @@ func at(xs []any, seg string) any {
 	return nil
 }
 
-// step runs one step or action call, then its catch.
+// step runs one step, field access, or action call, then its catch.
 func (f *frame) step(s *ast.Step) (any, *errs.Error) {
+	if s.Field {
+		v, err := fieldAccess(f.it, s.Name)
+		if err != nil {
+			return nil, place(err, s.Pos)
+		}
+		return v, nil
+	}
 	var before []string // the keys held before a step that may swallow its error
 	if _, ok := f.opt(s, "catch"); ok {
 		before = slices.Collect(maps.Keys(f.holds.m))

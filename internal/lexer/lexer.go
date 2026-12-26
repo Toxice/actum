@@ -95,6 +95,8 @@ func (l *lexer) run() *errs.Error {
 			for l.i < len(l.src) && l.src[l.i] != '\n' {
 				l.adv()
 			}
+		case c == 'r' && l.at(1) == '"':
+			err = l.rawStr()
 		case isLetter(c):
 			p, start := l.pos(), l.i
 			for l.i < len(l.src) && (isLetter(l.src[l.i]) || isDigit(l.src[l.i])) {
@@ -235,6 +237,62 @@ func (l *lexer) strBody(triple bool, start errs.Pos) *errs.Error {
 	return unterminated()
 }
 
+func (l *lexer) rawStr() *errs.Error {
+	p := l.pos()
+	triple := l.at(1) == '"' && l.at(2) == '"' && l.at(3) == '"'
+	l.adv() // 'r'
+	n := 1
+	if triple {
+		n = 3
+	}
+	for i := 0; i < n; i++ {
+		l.adv()
+	}
+	start := l.i
+	if err := l.rawStrBody(triple, p); err != nil {
+		return err
+	}
+	end := l.i - n // rawStrBody consumed the closing quotes
+	if triple {
+		l.emit(StrRawTriple, string(l.src[start:end]), p)
+	} else {
+		l.emit(StrRaw, string(l.src[start:end]), p)
+	}
+	return nil
+}
+
+// rawStrBody consumes verbatim bytes up to and including the closing quote(s), with no escapes or interpolation.
+func (l *lexer) rawStrBody(triple bool, start errs.Pos) *errs.Error {
+	unterminated := func() *errs.Error {
+		return l.errf(start, "unterminated string",
+			`close the raw string with a matching ", or use r""" for text over several lines or containing quotes`)
+	}
+	for l.i < len(l.src) {
+		switch l.src[l.i] {
+		case '"':
+			if !triple {
+				l.adv()
+				return nil
+			}
+			if l.at(1) == '"' && l.at(2) == '"' {
+				l.adv()
+				l.adv()
+				l.adv()
+				return nil
+			}
+			l.adv()
+		case '\n':
+			if !triple {
+				return unterminated()
+			}
+			l.adv()
+		default:
+			l.adv()
+		}
+	}
+	return unterminated()
+}
+
 // interp consumes a {ref} part. It ends at the next } and holds no quote or newline, so strings never nest.
 func (l *lexer) interp() *errs.Error {
 	p := l.pos()
@@ -251,13 +309,12 @@ func (l *lexer) interp() *errs.Error {
 	return l.errf(p, "unterminated string", `close every { in the string with }, or write \{ for a literal brace`)
 }
 
-var twoChar = map[string]Kind{"==": Eq, "!=": Neq, "<=": Le, ">=": Ge}
+var twoChar = map[string]Kind{"==": Eq, "!=": Neq, "<=": Le, ">=": Ge, "=>": Arrow}
 
 // gone holds v1 operators, so their error says what replaced them.
 var gone = map[string]string{
 	"??": "use .or(value) to replace a null, as in name.or(\"x\")",
 	"?.": "use .get(\"a.b\"), which is null-safe",
-	"=>": "there are no lambdas: write a chain that starts with a step, as in map(when(_.id == 1, x))",
 	"->": "write output = Type or an output { } block",
 	"|>": "there is no pipe: add the next step with a dot",
 }

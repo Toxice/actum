@@ -144,6 +144,9 @@ func TestBlockRules(t *testing.T) {
 func TestChainRules(t *testing.T) {
 	runRules(t, []rule{
 		{"when twice", act(`input.n.when(_ == 1, 1).when(_ == 2, 2)`), "parse_error", "merge"},
+		{"when block twice", act(`input.n.when { _ == 1 => 1 }.when { _ == 2 => 2 }`), "parse_error", "merge"},
+		{"when call then block", act(`input.n.when(_ == 1, 1).when { _ == 2 => 2 }`), "parse_error", "merge"},
+		{"when block not bool", act(`input.n.when { _ => 1 }`), "type_error", "!= null"},
 		{"when odd", act(`input.n.when(_ == 1, 1, _ == 2)`), "type_error", "condition"},
 		{"when one arg", act(`input.n.when(_ == 1)`), "type_error", "when("},
 		{"when not bool", act(`input.n.when(_, 1)`), "type_error", "!= null"},
@@ -157,6 +160,7 @@ func TestChainRules(t *testing.T) {
 		{"timeout after pure", act(`input.xs.len().timeout(1s)`), "bad_option", "timeout"},
 		{"option twice", act(`GET("https://x/").timeout(1s).timeout(2s)`), "bad_option", "once"},
 		{"option with no step", act(`input.xs.retry(2)`), "bad_option", "after"},
+		{"option after field", act(`GET("https://x/").items.retry(2)`), "bad_option", "after"},
 		{"option as head", act(`timeout(2s)`), "bad_option", "after"},
 		{"option in arguments", act(`then(limit(2))`), "bad_option", "after"},
 		{"limit after effect", act(`GET("https://x/").limit(2)`), "bad_option", "map"},
@@ -184,11 +188,18 @@ func TestChainRules(t *testing.T) {
 		{"GET api without path", act(`GET(gh)`), "type_error", "path"},
 		{"api as a value", act(`gh`), "unknown_name", "GET"},
 		{"action as a value", act(`input.xs.map(one)`), "unknown_name", "one("},
-		{"as a step name", act(`input.n.as(all)`), "bad_name", "another name"},
+		{"as an effect step name", act(`input.n.as(GET)`), "bad_name", "another name"},
+		{"as LLM", act(`input.n.as(LLM)`), "bad_name", "another name"},
+		{"as DENY", act(`input.n.as(DENY)`), "bad_name", "another name"},
+		{"as _", act(`input.n.as(_)`), "bad_name", "another name"},
+		{"as caller", act(`input.n.as(caller)`), "bad_name", "another name"},
+		{"as a setting name", act(`input.n.as(SKU)`), "bad_name", "another name"},
 		{"as an api name", act(`input.n.as(gh)`), "bad_name", "another name"},
 		{"as a secret name", act(`input.n.as(KEY)`), "bad_name", "another name"},
 		{"as input", act(`input.n.as(input)`), "bad_name", "another name"},
 		{"as an action name", act(`input.n.as(one)`), "bad_name", "another name"},
+		{"as duplicate lowercase step name", act(`input.n.as(text).as(text)`), "duplicate_name", "text"},
+		{"secret leak before as", act(`KEY.as(text)`), "secret_leak", "auth(KEY)"},
 		{"as a string", act(`input.n.as("x")`), "type_error", ".as("},
 		{"as twice", act(`input.n.as(x).as(x)`), "duplicate_name", "x"},
 		{"used before", act(`then(x).then(input.n.as(x))`), "unknown_name", ".as("},
@@ -198,6 +209,7 @@ func TestChainRules(t *testing.T) {
 		{"range after a dot", act(`input.n.range(3)`), "parse_error", "start"},
 		{"decision outside a hook", act(`DENY("no")`), "bad_hook", "hook"},
 		{"bad regex", act(`"x".matches("(")`), "validation_error", "regular expression"},
+		{"bad raw regex", act(`"x".matches(r"[unclosed")`), "validation_error", "regular expression"},
 		{"input in a test", block(`test "t" { expect input.n == 1 }`), "unknown_name", ".as("},
 		{"test call without argument", block(`test "t" { expect one() == 1 }`), "type_error", "path: value"},
 		{"test call fails otherwise", block(`test "t" { expect one() fails "http_error" }`), "type_error", "path: value"},
@@ -209,20 +221,31 @@ func TestChainRules(t *testing.T) {
 // Forms the design allows that must stay quiet.
 func TestNoFalsePositiveRules(t *testing.T) {
 	ok := map[string]string{
-		"names":              act(`input.n.as(x).then(x).then(input.n.as(y).then(y)).then(x)`),
-		"api step":           act(`GET(gh, "/x").then(POST(gh, "/y", {}))`),
-		"options":            act(`POST("https://x/", {}).retry(2, safe).timeout(1s).auth(basic(KEY, SKU)).header("a", "b").query({q: 1}).raw().catch("http_error", _.message)`),
-		"plain retry":        act(`LLM("x").system("s").retry(2).model("m").max_tokens(5).catch(null)`),
-		"map options":        act(`input.xs.map(one(path: _).timeout(1s).retry(1, safe)).limit(2).catch([])`),
-		"map names":          act(`input.xs.map(_.as(x).then(x)).map(_.as(x)).then(1.as(x))`),
-		"other steps":        act(`range(3).map(when(_ == 1, "a", _ == 2, "b", else: "c")).last().split().map({a: _, b: 1}.pick("a", "b"))`),
-		"run":                act(`RUN("git", []).cwd("./x").stdin("s").env({K: KEY})`),
-		"script default":     act(`helper(n: 1)`),
-		"unknown conditions": act(`input.xs.filter(_).find(_.ok).then([_]).any(_).when(_, 1)`),
-		"expect fails":       block(`test "t" { expect one() fails "validation_error" }`),
-		"hook test":          block(`test "t" { expect guard(tool: "Bash", args: {}, result: 1, session: "s", cwd: "/") == null }`),
-		"schedules":          block(`schedule "a" { cron = "TZ=Asia/Jerusalem 0 9 * * 1", action = one, with = {path: "p"} }` + "\n" + `schedule "b" { at = "09:00 UTC", action = one, with = {path: "p"} }` + "\n" + `schedule "c" { every = 1ms, action = one, with = {path: "p"} }`),
-		"api auth":           block(`api "x" { base = "https://x.com", auth = basic(SKU, KEY), headers = {a: "b", c: SKU} }`),
+		"names":                              act(`input.n.as(x).then(x).then(input.n.as(y).then(y)).then(x)`),
+		"api step":                           act(`GET(gh, "/x").then(POST(gh, "/y", {}))`),
+		"options":                            act(`POST("https://x/", {}).retry(2, safe).timeout(1s).auth(basic(KEY, SKU)).header("a", "b").query({q: 1}).raw().catch("http_error", _.message)`),
+		"plain retry":                        act(`LLM("x").system("s").retry(2).model("m").max_tokens(5).catch(null)`),
+		"map options":                        act(`input.xs.map(one(path: _).timeout(1s).retry(1, safe)).limit(2).catch([])`),
+		"map names":                          act(`input.xs.map(_.as(x).then(x)).map(_.as(x)).then(1.as(x))`),
+		"other steps":                        act(`range(3).map(when(_ == 1, "a", _ == 2, "b", else: "c")).last().split().map({a: _, b: 1}.pick("a", "b"))`),
+		"run":                                act(`RUN("git", []).cwd("./x").stdin("s").env({K: KEY})`),
+		"script default":                     act(`helper(n: 1)`),
+		"unknown conditions":                 act(`input.xs.filter(_).find(_.ok).then([_]).any(_).when(_, 1)`),
+		"expect fails":                       block(`test "t" { expect one() fails "validation_error" }`),
+		"hook test":                          block(`test "t" { expect guard(tool: "Bash", args: {}, result: 1, session: "s", cwd: "/") == null }`),
+		"schedules":                          block(`schedule "a" { cron = "TZ=Asia/Jerusalem 0 9 * * 1", action = one, with = {path: "p"} }` + "\n" + `schedule "b" { at = "09:00 UTC", action = one, with = {path: "p"} }` + "\n" + `schedule "c" { every = 1ms, action = one, with = {path: "p"} }`),
+		"as lowercase step and option names": act(`" hi ".as(text).then(text.trim()).as(query).then({body: text, q: query, s: "{text}", n: "{text.len()}"}).then(1).as(model).then(2).as(limit).then(3).as(first).then(model + limit + first).then(1.as(text).then(text.text()))`),
+		"as shadow lowercase in map":         act(`"outer".as(text).then(["a", "b"].map(_.as(text).then("{text}!"))).then("{text}")`),
+		"raw strings":                        act(`"2026-12-27".matches(r"^\d{4}-\d{2}-\d{2}$").then(r"{KEY}").then(r"C:\Users\docs\").then(r"""{"ok": true}""").then(1.as(r).then(r == 1))`),
+		"raw hook match":                     block(`hook "h" { on = before_tool, match = r"Bash|Edit", do { input.args.command.or("").when(_.matches(r"\.\."), DENY("no")) } }`),
+		"when block":                         act(`input.n.when { _ == 1 => "one", _ == 2 => "two", else => "many" }.trim()`),
+		"when block head":                    act(`range(3).map(when { _ == 0 => "z", else => "n" })`),
+		"uniform field access":               act(`GET(gh, "/search").retry(2).items.or([]).first().title.then(GET(gh, "/x").query).then(GET(gh, "/x").model).then(GET(gh, "/x").len).then({a: {b: 1}}.a.b)`),
+		"field resets when chain":            act(`{a: 1}.when(_ != null, {x: 2}).x.when(_ == 2, 3)`),
+		"paren expr step":                    act(`(input.n + 1).text().then((input.n + 2).when(_ > 10, 10))`),
+		"interp field after step":            act(`[{a: "hi"}].as(items).then("{items.first().a}")`),
+		"field named like effect":            act(`GET(gh, "/x").KV.SAVE.LLM.POST.one`),
+		"api auth":                           block(`api "x" { base = "https://x.com", auth = basic(SKU, KEY), headers = {a: "b", c: SKU} }`),
 	}
 	for name, src := range ok {
 		t.Run(name, func(t *testing.T) {
@@ -274,7 +297,7 @@ func TestEveryErrorHasFixAndWhere(t *testing.T) {
 }
 
 func TestSortedByPosition(t *testing.T) {
-	es := hard(checkSrc(t, act("[nope, input.n.as(all)]")+"webhook \"/p\" { action = one }\n"))
+	es := hard(checkSrc(t, act("[nope, input.n.as(GET)]")+"webhook \"/p\" { action = one }\n"))
 	var got []string
 	for _, e := range es {
 		got = append(got, e.Code)

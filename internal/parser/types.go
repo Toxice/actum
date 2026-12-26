@@ -12,10 +12,14 @@ func (p *parser) typeExpr() ast.TypeExpr {
 	p.enter(p.peek().Pos)
 	defer p.leave()
 	var t ast.TypeExpr
-	if first := p.peek(); first.Kind == lexer.Str {
+	if first := p.peek(); isStr(first.Kind) {
 		e := &ast.EnumType{Pos: first.Pos}
 		for {
-			e.Values = append(e.Values, p.plainStr(p.expect(lexer.Str, `write a quoted value, as in "draft" | "done"`)))
+			tk := p.peek()
+			if !isStr(tk.Kind) {
+				p.fail(tk.Pos, "expected string, found "+describe(tk), `write a quoted value, as in "draft" | "done"`)
+			}
+			e.Values = append(e.Values, p.plainStr(p.next()))
 			if !p.accept(lexer.Bar) {
 				break
 			}
@@ -74,7 +78,7 @@ func (p *parser) recordType() ast.TypeExpr {
 		p.skipNewlines()
 		f := ast.FieldType{Pos: name.Pos, Name: name.Text, Type: p.typeExpr()}
 		_, f.Optional = f.Type.(*ast.OptionalType)
-		if s := p.peek(); s.Kind == lexer.Str {
+		if s := p.peek(); isAnyStr(s.Kind) {
 			p.next()
 			f.Desc = p.plainStr(s)
 		}

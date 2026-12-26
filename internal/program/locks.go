@@ -43,6 +43,10 @@ func spelled(x ast.Expr) string {
 	case *ast.Chain:
 		out := spelled(x.Head)
 		for _, s := range x.Steps {
+			if s.Field {
+				out += "." + s.Name
+				continue
+			}
 			if len(s.Args) > 0 {
 				return x.Pos.String()
 			}
@@ -63,7 +67,7 @@ func (p *Program) keys(a *ast.Action, step string, seen map[string]bool) []Key {
 	seen[a.Name] = true
 	var out []Key
 	ast.Walk(a.Body, func(x ast.Expr) {
-		if s, ok := x.(*ast.Step); ok && s.Name == step {
+		if s, ok := x.(*ast.Step); ok && !s.Field && s.Name == step {
 			out = append(out, KeyOf(s))
 		}
 	})
@@ -80,7 +84,7 @@ func (p *Program) Locks(a *ast.Action) map[*ast.Step]bool {
 	var open []*ast.Step // the KV steps no SAVE has matched yet
 	ast.WalkAfter(a.Body, func(x ast.Expr) {
 		s, ok := x.(*ast.Step)
-		if !ok {
+		if !ok || s.Field {
 			return
 		}
 		var saved []Key

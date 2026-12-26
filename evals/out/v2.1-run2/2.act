@@ -1,0 +1,69 @@
+server "docconv" {
+  description = "Convert Markdown in ./docs to HTML and count words"
+}
+
+action "md_to_html" {
+  description = "Convert a Markdown file in ./docs to HTML with pandoc. Returns the HTML and its length in characters."
+  input {
+    path: str "Path to a Markdown file under docs, like docs/notes.md"
+  }
+  output {
+    html: str "HTML text"
+    length: int "Length of the HTML in characters"
+  }
+  do {
+    input.path.when {
+      _.starts_with("docs/") == false => FAIL("bad_path", "Path must start with docs/", fix: "Use a path like docs/notes.md")
+      _.contains("..") => FAIL("bad_path", "Path must not contain ..", fix: "Use a path inside docs/ without ..")
+      _.ends_with(".md") == false => FAIL("bad_path", "Path must end with .md", fix: "Use a Markdown file like docs/notes.md")
+    }
+    .then(RUN("pandoc", [input.path, "-t", "html"]).catch(FAIL("pandoc_failed", "pandoc is missing or failed. Install pandoc to convert Markdown.", fix: "Install pandoc from https://pandoc.org/installing.html, then run again")))
+    .as(body)
+    .then({html: body, length: body.len()})
+  }
+}
+
+action "word_count" {
+  description = "Count the words in a Markdown file in ./docs. Reads the file directly, without pandoc."
+  input {
+    path: str "Path to a Markdown file under docs, like docs/notes.md"
+  }
+  output = int
+  allow { read = ["./docs"] }
+  do {
+    input.path.when {
+      _.starts_with("docs/") == false => FAIL("bad_path", "Path must start with docs/", fix: "Use a path like docs/notes.md")
+      _.contains("..") => FAIL("bad_path", "Path must not contain ..", fix: "Use a path inside docs/ without ..")
+      _.ends_with(".md") == false => FAIL("bad_path", "Path must end with .md", fix: "Use a Markdown file like docs/notes.md")
+    }
+    .then(READ(input.path))
+    .trim()
+    .split()
+    .filter(_ != "")
+    .len()
+  }
+}
+
+test "md_to_html returns html and length" {
+  mock RUN "pandoc" = "<h1>Hi</h1>\n"
+  expect md_to_html(path: "docs/a.md") == {html: "<h1>Hi</h1>\n", length: 12}
+}
+
+test "md_to_html tells user to install pandoc when it fails" {
+  mock RUN "pandoc" fails "run_failed"
+  expect md_to_html(path: "docs/a.md") fails "pandoc_failed"
+}
+
+test "md_to_html rejects paths outside docs" {
+  expect md_to_html(path: "../secret.md") fails "bad_path"
+  expect md_to_html(path: "docs/a.txt") fails "bad_path"
+}
+
+test "word_count counts words without pandoc" {
+  mock READ "docs/notes.md" = "one two  three\nfour"
+  expect word_count(path: "docs/notes.md") == 4
+}
+
+test "word_count rejects paths outside docs" {
+  expect word_count(path: "../secret.md") fails "bad_path"
+}

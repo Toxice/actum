@@ -24,7 +24,7 @@ func (p *Program) LLMType(a *ast.Action, s *ast.Step) (types.Type, bool) {
 	}
 	following(a, s, func(c *ast.Chain, rest []*ast.Step) {
 		switch {
-		case len(rest) > 0 && rest[0].Name == "check" && len(rest[0].Args) == 1:
+		case len(rest) > 0 && !rest[0].Field && rest[0].Name == "check" && len(rest[0].Args) == 1:
 			want = rest[0].Args[0].Type
 		case len(rest) == 0 && a.Body == ast.Expr(c):
 			want = a.Output
@@ -51,7 +51,9 @@ func (p *Program) LLMType(a *ast.Action, s *ast.Step) (types.Type, bool) {
 func (p *Program) Checked(a *ast.Action, s *ast.Step) bool {
 	found := false
 	if a != nil {
-		following(a, s, func(_ *ast.Chain, rest []*ast.Step) { found = len(rest) > 0 && rest[0].Name == "check" })
+		following(a, s, func(_ *ast.Chain, rest []*ast.Step) {
+			found = len(rest) > 0 && !rest[0].Field && rest[0].Name == "check"
+		})
 	}
 	return found
 }
@@ -72,7 +74,7 @@ func following(a *ast.Action, s *ast.Step, f func(c *ast.Chain, rest []*ast.Step
 		if !found {
 			return
 		}
-		for len(rest) > 0 && (rest[0].Name == "as" || rest[0].Name == "tap") {
+		for len(rest) > 0 && !rest[0].Field && (rest[0].Name == "as" || rest[0].Name == "tap") {
 			rest = rest[1:]
 		}
 		f(c, rest)

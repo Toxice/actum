@@ -43,12 +43,12 @@ func TestLexBasic(t *testing.T) {
 }
 
 func TestLexPunct(t *testing.T) {
-	wantKinds(t, "( ) [ ] { } , . : = == != < <= > >= + - * / % ? |",
+	wantKinds(t, "( ) [ ] { } , . : = == != < <= > >= + - * / % ? | =>",
 		LParen, RParen, LBrack, RBrack, LBrace, RBrace, Comma, Dot, Colon, Assign,
-		Eq, Neq, Lt, Le, Gt, Ge, Plus, Minus, Star, Slash, Percent, Question, Bar, Newline, EOF)
+		Eq, Neq, Lt, Le, Gt, Ge, Plus, Minus, Star, Slash, Percent, Question, Bar, Arrow, Newline, EOF)
 	wantKinds(t, "and or not true false null", And, Or, Not, True, False, Null, Newline, EOF)
 	// v1 operators are gone, and the error says what to write instead
-	for _, bad := range []string{"a ?? b", "(x) => x", "a |> f()", "a -> b", "a?.b"} {
+	for _, bad := range []string{"a ?? b", "a |> f()", "a -> b", "a?.b"} {
 		if _, err := Lex("t.act", []byte(bad)); err == nil || err.Code != "parse_error" || err.Fix == "" {
 			t.Fatalf("%q: want parse_error with fix, got %v", bad, err)
 		}
@@ -116,6 +116,40 @@ func TestLexStrings(t *testing.T) {
 	for _, bad := range []string{`"a {f("x")} b"`, `"{\"a\":1}"`, "\"\"\"{a\n}\"\"\""} {
 		if _, err := Lex("t.act", []byte(bad)); err == nil || err.Code != "parse_error" || !strings.Contains(err.Fix, `\{`) {
 			t.Fatalf("%q: want parse_error naming \\{, got %v", bad, err)
+		}
+	}
+}
+
+func TestLexRawStrings(t *testing.T) {
+	toks := wantKinds(t, `r"^\d{4}-\d{2}-\d{2}$" r"C:\Users\docs\" r""`, StrRaw, StrRaw, StrRaw, Newline, EOF)
+	if want := `^\d{4}-\d{2}-\d{2}$`; toks[0].Text != want {
+		t.Fatalf("got %q want %q", toks[0].Text, want)
+	}
+	if want := `C:\Users\docs\`; toks[1].Text != want {
+		t.Fatalf("got %q want %q", toks[1].Text, want)
+	}
+	if toks[2].Text != "" {
+		t.Fatalf("empty raw string: %q", toks[2].Text)
+	}
+
+	toks = wantKinds(t, "r\"\"\"multi\\nline \"quoted\" {raw}\nline 2\"\"\" r\"\"\"\"\"\" r", StrRawTriple, StrRawTriple, Ident, Newline, EOF)
+	if want := "multi\\nline \"quoted\" {raw}\nline 2"; toks[0].Text != want {
+		t.Fatalf("got %q want %q", toks[0].Text, want)
+	}
+	if toks[1].Text != "" {
+		t.Fatalf("empty triple raw string: %q", toks[1].Text)
+	}
+	if toks[2].Text != "r" || toks[2].Pos.Line != 2 {
+		t.Fatalf("after raw triple: %+v", toks[2])
+	}
+
+	// r not immediately followed by " stays an Ident
+	wantKinds(t, `r.total r == 1 r "x" raw"x"`, Ident, Dot, Ident, Ident, Eq, Int, Ident, Str, Ident, Str, Newline, EOF)
+
+	// unterminated raw strings and raw newline in single-line r"..."
+	for _, bad := range []string{"r\"abc\ndef\"", `r"abc`, `r"""abc`} {
+		if _, err := Lex("t.act", []byte(bad)); err == nil || err.Code != "parse_error" || err.Fix == "" {
+			t.Fatalf("%q: want parse_error with fix, got %v", bad, err)
 		}
 	}
 }
