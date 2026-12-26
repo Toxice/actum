@@ -28,13 +28,25 @@ import (
 	"github.com/toxice/actum/internal/seal"
 )
 
-// The test program is also the fake agy: it writes down the text it was given.
+// The test program is also the fake agy or fake tmux: it writes down the text it was given.
 func init() {
 	if out := os.Getenv("ACTUM_FAKE_AGY"); out != "" && len(os.Args) > 1 && os.Args[1] == "agentapi" {
 		if os.WriteFile(out, []byte(os.Args[len(os.Args)-1]), 0o600) != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)
+	}
+	if out := os.Getenv("ACTUM_FAKE_TMUX"); out != "" && len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "list-panes", "paste-buffer", "send-keys", "delete-buffer":
+			os.Exit(0)
+		case "load-buffer":
+			data, _ := io.ReadAll(os.Stdin)
+			if os.WriteFile(out, data, 0o600) != nil {
+				os.Exit(1)
+			}
+			os.Exit(0)
+		}
 	}
 }
 
@@ -486,5 +498,85 @@ func TestSendToAFriend(t *testing.T) {
 	}
 	if _, errOut, code := session(t, dir, claude, "", "send", "dana/landing_page", "it is sk-123456789"); code != 1 || !strings.Contains(errOut, "secret_in_message") {
 		t.Error(code, errOut)
+	}
+}
+
+func fakeTmuxCmd(t *testing.T) (got string) {
+	t.Helper()
+	dir := t.TempDir()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "tmux"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	data, err := os.ReadFile(self)
+	if err == nil {
+		err = os.WriteFile(filepath.Join(dir, name), data, 0o700)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = filepath.Join(dir, "tmux_got")
+	t.Setenv("PATH", dir)
+	t.Setenv("ACTUM_FAKE_TMUX", got)
+	return got
+}
+
+func TestShareTmux(t *testing.T) {
+	got := fakeTmuxCmd(t)
+	c := testHub(t)
+	dir := t.TempDir()
+	claude := sessionEnv("c-1", "")
+	tmuxEnv := append(sessionEnv("", ""), "TMUX_PANE=%7")
+
+	out, errOut, code := session(t, dir, tmuxEnv, "", "share", "--tmux", "aider_bot")
+	if code != 0 || !strings.Contains(out, `Shared as "aider_bot"`) {
+		t.Fatalf("share --tmux: exit %d out %q err %q", code, out, errOut)
+	}
+	out, errOut, code = session(t, dir, claude, "", "share", "api_work")
+	if code != 0 || !strings.Contains(out, `Shared as "api_work"`) {
+		t.Fatalf("share claude: exit %d out %q err %q", code, out, errOut)
+	}
+	if e := c.Mark("claude:c-1", "idle", false); e != nil {
+		t.Fatal(e)
+	}
+	out, errOut, code = session(t, dir, claude, "", "people")
+	if code != 0 || !strings.Contains(out, "aider_bot  tmux  idle") {
+		t.Fatalf("people: exit %d out %q err %q", code, out, errOut)
+	}
+	out, errOut, code = session(t, dir, claude, "", "send", "aider_bot", "check tests")
+	if code != 0 || !strings.Contains(out, "waits until your user allows") {
+		t.Fatalf("send: exit %d out %q err %q", code, out, errOut)
+	}
+	s, e := c.State()
+	if e != nil || len(s.Talks) != 1 {
+		t.Fatal(s.Talks, e)
+	}
+	if e := c.Answer(s.Talks[0].ID, "allow", []string{s.Talks[0].Messages[0].ID}); e != nil {
+		t.Fatal(e)
+	}
+	pushed := ""
+	for end := time.Now().Add(5 * time.Second); !strings.Contains(pushed, "check tests"); time.Sleep(20 * time.Millisecond) {
+		data, _ := os.ReadFile(got)
+		if pushed = string(data); time.Now().After(end) {
+			t.Fatalf("tmux got %q", pushed)
+		}
+	}
+	// Reply back from the tmux pane and unshare
+	if out, errOut, code := session(t, dir, tmuxEnv, "", "send", "api_work", "all green"); code != 0 || !strings.Contains(out, "Sent to api_work.") {
+		t.Fatalf("tmux reply: exit %d out %q err %q", code, out, errOut)
+	}
+	if out, errOut, code := session(t, dir, tmuxEnv, "", "read"); code != 0 || !strings.Contains(out, "Messages arrive here by themselves.") {
+		t.Fatalf("tmux read: exit %d out %q err %q", code, out, errOut)
+	}
+	if out, errOut, code := session(t, dir, tmuxEnv, "", "unshare"); code != 0 || !strings.Contains(out, "not shared") {
+		t.Fatalf("tmux unshare: exit %d out %q err %q", code, out, errOut)
+	}
+	// Missing TMUX_PANE and --target fails cleanly
+	if _, errOut, code := session(t, dir, sessionEnv("", ""), "", "share", "--tmux", "orphan"); code != 1 || !strings.Contains(errOut, "TMUX_PANE") {
+		t.Fatalf("share --tmux without target: exit %d err %q", code, errOut)
 	}
 }

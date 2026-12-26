@@ -100,21 +100,57 @@ func own(s hub.State, id string) (hub.Session, bool) {
 }
 
 func cmdShare(args []string, stdout, stderr io.Writer) int {
-	pos, a, id, code := sessionArgs("share", "actum share <name>", 1, args, stderr)
+	fs := flag.NewFlagSet("share", flag.ContinueOnError)
+	useTmux := fs.Bool("tmux", false, "share a tmux pane as a universal terminal agent")
+	tmuxTarget := fs.String("target", "", "with --tmux: tmux pane or target (defaults to $TMUX_PANE)")
+	pos, code := parseArgs(fs, args, stderr)
 	if code >= 0 {
 		return code
+	}
+	if len(pos) != 1 || (*tmuxTarget != "" && !*useTmux) {
+		return usageErr(stderr, "use: actum share [--tmux [--target <pane>]] <name>")
 	}
 	folder, err := os.Getwd()
 	if err != nil {
 		return sessionFailed(asErr(err), stderr)
 	}
-	s := hub.Session{ID: id, Agent: a.DisplayName(), Name: pos[0], Folder: folder, Blind: a.DefaultBlind()}
-	if a.Delivery() == bridge.DeliveryPush {
-		p, e := a.BuildPush(os.Getenv)
+	var s hub.Session
+	var shareNote string
+	if *useTmux {
+		target := *tmuxTarget
+		if target == "" {
+			target = os.Getenv("TMUX_PANE")
+		}
+		if target == "" {
+			return sessionFailed(errs.New("validation_error",
+				"no tmux target was given and TMUX_PANE is not set",
+				"run inside tmux, or pass: actum share --tmux --target <pane> <name>"), stderr)
+		}
+		s = hub.Session{
+			ID:     "tmux:" + target,
+			Agent:  "tmux",
+			Name:   pos[0],
+			Folder: folder,
+			Blind:  true,
+			Push:   &hub.Push{Driver: "tmux", Target: target},
+		}
+		if a := bridge.AdapterByID("tmux"); a != nil {
+			shareNote = a.ShareNote()
+		}
+	} else {
+		a, id, e := bridge.Detect(os.Getenv)
 		if e != nil {
 			return sessionFailed(e, stderr)
 		}
-		s.Push = p
+		s = hub.Session{ID: id, Agent: a.DisplayName(), Name: pos[0], Folder: folder, Blind: a.DefaultBlind()}
+		if a.Delivery() == bridge.DeliveryPush {
+			p, e := a.BuildPush(os.Getenv)
+			if e != nil {
+				return sessionFailed(e, stderr)
+			}
+			s.Push = p
+		}
+		shareNote = a.ShareNote()
 	}
 	c, _, e := reach()
 	if e == nil {
@@ -124,8 +160,8 @@ func cmdShare(args []string, stdout, stderr io.Writer) int {
 		return sessionFailed(e, stderr)
 	}
 	fmt.Fprintf(stdout, "Shared as %q. Your user sees it in ActumHub. Nobody can write to it until your user allows the conversation.\n", s.Name)
-	if note := a.ShareNote(); note != "" {
-		fmt.Fprintln(stdout, note)
+	if shareNote != "" {
+		fmt.Fprintln(stdout, shareNote)
 	}
 	return 0
 }

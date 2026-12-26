@@ -54,3 +54,33 @@ func TestAdapterRegistryAndInSession(t *testing.T) {
 		t.Error("InSession should be false when no env vars are set")
 	}
 }
+
+func TestTmuxFallbackDoesNotConflictWithNative(t *testing.T) {
+	t.Parallel()
+	// Claude Code inside tmux must resolve to Claude Code, not two_sessions.
+	both := func(k string) string {
+		return map[string]string{"CLAUDE_CODE_SESSION_ID": "c-1", "TMUX_PANE": "%3"}[k]
+	}
+	a, id, e := Detect(both)
+	if e != nil || a == nil || a.ID() != "claude" || id != "claude:c-1" {
+		t.Fatalf("native inside tmux: %v %q %v", a, id, e)
+	}
+	if !InSession(both) {
+		t.Error("native inside tmux should be InSession")
+	}
+
+	// Plain tmux pane falls back to tmux adapter, but InSession stays false so `actum hub --terminal` works.
+	tmuxOnly := func(k string) string {
+		if k == "TMUX_PANE" {
+			return "%3"
+		}
+		return ""
+	}
+	a, id, e = Detect(tmuxOnly)
+	if e != nil || a == nil || a.ID() != "tmux" || id != "tmux:%3" || a.Delivery() != DeliveryPush || !a.DefaultBlind() {
+		t.Fatalf("tmux fallback: %v %q %v", a, id, e)
+	}
+	if InSession(tmuxOnly) {
+		t.Error("plain tmux pane must NOT trigger InSession")
+	}
+}
