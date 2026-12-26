@@ -22,48 +22,33 @@ const (
 	listenFor  = 23 * time.Hour         // under the timeout of the hook in Claude Code, which is 24
 )
 
-// Hook runs one hook of agent (claude or antigravity) and gives its exit code. It is silent about every failure, as
-// it runs in sessions that are not shared too. Exit 2 wakes a Claude Code session.
+// Hook runs one hook of a registered agent adapter and gives its exit code. It is silent about every failure, as
+// it runs in sessions that are not shared too. Exit 2 wakes a pull-based session (e.g. Claude Code).
 func Hook(ctx context.Context, agent, event string, in io.Reader, out, errOut io.Writer, dial func() (*hub.Client, *errs.Error)) (exit int) {
-	var f struct {
-		Session      string `json:"session_id"`
-		Mode         string `json:"permission_mode"`
-		Conversation string `json:"conversationId"`
-	}
-	err := json.NewDecoder(io.LimitReader(in, 16<<20)).Decode(&f)
-	id, asks := f.Session, false
-	switch agent {
-	case "claude": // only these two ask before they act; a mode that is new or not said may not
-		asks = f.Mode != "default" && f.Mode != "plan"
-	case "antigravity":
-		defer fmt.Fprintln(out, "{}")
-		id = f.Conversation
-	default:
+	a := AdapterByID(agent)
+	if a == nil {
 		return 0
 	}
-	status := ""
-	switch agent + " " + event {
-	case "claude UserPromptSubmit", "antigravity PreInvocation":
-		status = "working"
-	case "claude Stop", "claude Interrupt", "antigravity Stop": // Stop does not run when the user presses Esc
-		status = "idle"
-	case "claude StopFailure": // an API error ends a turn without a Stop; its input says no permission mode
-		status = "failed"
-	case "claude SessionEnd":
-		status = "away"
+	raw, err := io.ReadAll(io.LimitReader(in, 16<<20))
+	res := HookResult{}
+	if err == nil {
+		res = a.ParseHook(event, raw)
 	}
-	if err != nil || id == "" || status == "" {
+	if res.Stdout != "" {
+		defer fmt.Fprint(out, res.Stdout)
+	}
+	if err != nil || res.SessionID == "" || res.Status == "" {
 		return 0
 	}
-	id = agent + ":" + id
-	if agent == "claude" && event == "Stop" {
-		return listen(ctx, id, asks, errOut, dial)
+	id := a.ID() + ":" + res.SessionID
+	if res.WaitWake {
+		return listen(ctx, id, res.Asks, errOut, dial)
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		if c, e := dial(); e == nil {
-			_ = c.Mark(id, status, asks)
+			_ = c.Mark(id, res.Status, res.Asks)
 		}
 	}()
 	select {

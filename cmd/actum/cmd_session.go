@@ -29,6 +29,12 @@ const (
 	askForHub  = "ask your user to start it in a terminal of their own: actum hub"
 )
 
+// needsSandboxFix reports whether the active harness runs commands in a sandbox that can block localhost.
+func needsSandboxFix() bool {
+	a, _, e := bridge.Detect(os.Getenv)
+	return e == nil && a != nil && a.SandboxFix()
+}
+
 // reach gives the running hub and what it holds, or fails within reachWait.
 func reach() (*hub.Client, hub.State, *errs.Error) {
 	type answer struct {
@@ -52,32 +58,32 @@ func reach() (*hub.Client, hub.State, *errs.Error) {
 	case <-time.After(reachWait):
 		a.e = errs.New("hub_not_running", "the hub does not answer", "start it again: actum hub")
 	}
-	if a.e != nil && os.Getenv("ANTIGRAVITY_CONVERSATION_ID") != "" {
+	if a.e != nil && needsSandboxFix() {
 		a.e.Fix = sandboxFix
 	}
 	return a.c, a.s, a.e
 }
 
 // sessionArgs parses a command that has want arguments and finds its session. code is -1 to go on.
-func sessionArgs(name, use string, want int, args []string, stderr io.Writer) (pos []string, id, agent string, code int) {
+func sessionArgs(name, use string, want int, args []string, stderr io.Writer) (pos []string, a bridge.Adapter, id string, code int) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	if pos, code = parseArgs(fs, args, stderr); code >= 0 {
-		return nil, "", "", code
+		return nil, nil, "", code
 	}
 	if len(pos) != want {
-		return nil, "", "", usageErr(stderr, "use: "+use)
+		return nil, nil, "", usageErr(stderr, "use: "+use)
 	}
-	id, agent, e := bridge.Me(os.Getenv)
+	a, id, e := bridge.Detect(os.Getenv)
 	if e != nil {
-		return nil, "", "", sessionFailed(e, stderr)
+		return nil, nil, "", sessionFailed(e, stderr)
 	}
-	return pos, id, agent, -1
+	return pos, a, id, -1
 }
 
 func sessionFailed(e *errs.Error, stderr io.Writer) int {
 	if e.Code == "hub_not_running" { // a hub that an agent starts shows no sign-in link
 		e.Fix = askForHub
-		if os.Getenv("ANTIGRAVITY_CONVERSATION_ID") != "" {
+		if needsSandboxFix() {
 			e.Fix = sandboxFix + "; if that does not help, " + askForHub
 		}
 	}
@@ -94,7 +100,7 @@ func own(s hub.State, id string) (hub.Session, bool) {
 }
 
 func cmdShare(args []string, stdout, stderr io.Writer) int {
-	pos, id, agent, code := sessionArgs("share", "actum share <name>", 1, args, stderr)
+	pos, a, id, code := sessionArgs("share", "actum share <name>", 1, args, stderr)
 	if code >= 0 {
 		return code
 	}
@@ -102,13 +108,13 @@ func cmdShare(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return sessionFailed(asErr(err), stderr)
 	}
-	s := hub.Session{ID: id, Agent: agent, Name: pos[0], Folder: folder}
-	if agent == "Antigravity" {
-		p := hub.Push{Address: os.Getenv("ANTIGRAVITY_LS_ADDRESS"), Token: os.Getenv("ANTIGRAVITY_CSRF_TOKEN"), Conversation: os.Getenv("ANTIGRAVITY_CONVERSATION_ID")}
-		if p.Address == "" || p.Token == "" {
-			return sessionFailed(errs.New("validation_error", "Antigravity did not give this command what the hub needs to write to the session", sandboxFix), stderr)
+	s := hub.Session{ID: id, Agent: a.DisplayName(), Name: pos[0], Folder: folder, Blind: a.DefaultBlind()}
+	if a.Delivery() == bridge.DeliveryPush {
+		p, e := a.BuildPush(os.Getenv)
+		if e != nil {
+			return sessionFailed(e, stderr)
 		}
-		s.Push, s.Blind = &p, true
+		s.Push = p
 	}
 	c, _, e := reach()
 	if e == nil {
@@ -118,14 +124,14 @@ func cmdShare(args []string, stdout, stderr io.Writer) int {
 		return sessionFailed(e, stderr)
 	}
 	fmt.Fprintf(stdout, "Shared as %q. Your user sees it in ActumHub. Nobody can write to it until your user allows the conversation.\n", s.Name)
-	if agent == "Claude Code" {
-		fmt.Fprintln(stdout, "Messages wake this session by themselves once the ActumHub plugin is installed: actum setup")
+	if note := a.ShareNote(); note != "" {
+		fmt.Fprintln(stdout, note)
 	}
 	return 0
 }
 
 func cmdUnshare(args []string, stdout, stderr io.Writer) int {
-	_, id, _, code := sessionArgs("unshare", "actum unshare", 0, args, stderr)
+	_, _, id, code := sessionArgs("unshare", "actum unshare", 0, args, stderr)
 	if code >= 0 {
 		return code
 	}
@@ -141,7 +147,7 @@ func cmdUnshare(args []string, stdout, stderr io.Writer) int {
 }
 
 func cmdPeople(args []string, stdout, stderr io.Writer) int {
-	_, id, _, code := sessionArgs("people", "actum people", 0, args, stderr)
+	_, _, id, code := sessionArgs("people", "actum people", 0, args, stderr)
 	if code >= 0 {
 		return code
 	}
@@ -247,11 +253,11 @@ func noSecret(text, shared string) *errs.Error {
 }
 
 func cmdRead(args []string, stdout, stderr io.Writer) int {
-	_, id, agent, code := sessionArgs("read", "actum read", 0, args, stderr)
+	_, a, id, code := sessionArgs("read", "actum read", 0, args, stderr)
 	if code >= 0 {
 		return code
 	}
-	if agent == "Antigravity" { // the hub writes to it; taking here too would hand a message out twice
+	if a.Delivery() == bridge.DeliveryPush { // the hub writes to it; taking here too would hand a message out twice
 		fmt.Fprintln(stdout, "Messages arrive here by themselves.")
 		return 0
 	}

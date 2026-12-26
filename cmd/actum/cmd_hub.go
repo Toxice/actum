@@ -15,6 +15,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/toxice/actum/internal/bridge"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/hub"
 	"github.com/toxice/actum/internal/hub/desk"
@@ -69,9 +70,9 @@ func cmdHub(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// inAgent says whether an agent's session runs this command.
+// inAgent says whether a primary coding-agent session runs this command.
 func inAgent() bool {
-	return os.Getenv("CLAUDE_CODE_SESSION_ID") != "" || os.Getenv("ANTIGRAVITY_CONVERSATION_ID") != ""
+	return bridge.InSession(os.Getenv)
 }
 
 // hubInstall makes the icons. It starts no hub.

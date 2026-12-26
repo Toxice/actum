@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/toxice/actum/internal/bridge"
 	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/hub"
 	"github.com/toxice/actum/internal/seal"
@@ -44,7 +45,11 @@ var window, _ = net.Listen("tcp", "127.0.0.1:0")
 
 // The tests may run inside a real session, so every variable is set, also to nothing.
 func sessionEnv(claude, antigravity string) []string {
-	env := []string{"CLAUDE_CODE_SESSION_ID=" + claude, "ANTIGRAVITY_CONVERSATION_ID=" + antigravity, "ANTIGRAVITY_LS_ADDRESS=", "ANTIGRAVITY_CSRF_TOKEN="}
+	var env []string
+	for _, k := range bridge.AllEnvVars() {
+		env = append(env, k+"=")
+	}
+	env = append(env, "TMUX_PANE=", "CLAUDE_CODE_SESSION_ID="+claude, "ANTIGRAVITY_CONVERSATION_ID="+antigravity, "ANTIGRAVITY_LS_ADDRESS=", "ANTIGRAVITY_CSRF_TOKEN=")
 	if antigravity != "" {
 		env = append(env, "ANTIGRAVITY_LS_ADDRESS="+window.Addr().String(), "ANTIGRAVITY_CSRF_TOKEN="+pushToken)
 	}
@@ -255,7 +260,7 @@ func TestCommandsOutsideASession(t *testing.T) {
 	t.Parallel()
 	for _, args := range [][]string{{"share", "a"}, {"unshare"}, {"people"}, {"send", "a", "x"}, {"read"}} {
 		_, errOut, code := session(t, t.TempDir(), sessionEnv("", ""), "", args...)
-		if code != 1 || !strings.Contains(errOut, "inside Claude Code or Antigravity") {
+		if code != 1 || !strings.Contains(errOut, "no_session") || !strings.Contains(errOut, "supported coding agent") {
 			t.Error(args, code, errOut)
 		}
 	}

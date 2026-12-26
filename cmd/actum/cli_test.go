@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/toxice/actum/internal/bridge"
 	"github.com/toxice/actum/internal/errs"
 )
 
@@ -32,8 +33,10 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("ACTUM_HUB_DIR", filepath.Join(dir, "hub")) // never the real one
 	// the tests may run inside an agent's session, where the hub shows no link
-	os.Unsetenv("CLAUDE_CODE_SESSION_ID")
-	os.Unsetenv("ANTIGRAVITY_CONVERSATION_ID")
+	for _, k := range bridge.AllEnvVars() {
+		os.Unsetenv(k)
+	}
+	os.Unsetenv("TMUX_PANE")
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
