@@ -52,7 +52,7 @@ func cmdHub(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// a sign-in link that an agent reads would let it answer for the user
-	agent := os.Getenv("CLAUDE_CODE_SESSION_ID") != "" || os.Getenv("ANTIGRAVITY_CONVERSATION_ID") != ""
+	agent := inAgent()
 	if agent && *terminal {
 		printErrs(stderr, []*errs.Error{errs.New("agent_session", "the screen is not opened inside an agent's session", "open it from a terminal of your own: actum hub --terminal")}, nil, false)
 		return 1
@@ -67,6 +67,11 @@ func cmdHub(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// inAgent says whether an agent's session runs this command.
+func inAgent() bool {
+	return os.Getenv("CLAUDE_CODE_SESSION_ID") != "" || os.Getenv("ANTIGRAVITY_CONVERSATION_ID") != ""
 }
 
 // hubInstall makes the icons. It starts no hub.
@@ -173,7 +178,7 @@ func hostHub(ctx context.Context, o hub.Options) (c *hub.Client, stop func() *er
 
 	ctx, cancel := context.WithCancel(ctx)
 	first := &firstWrite{w: file, text: make(chan string, 1)}
-	o.Out, o.Open = first, false
+	o.Out, o.Open, o.NoLink = first, false, true // an agent could read the sign-in link in the log
 	ran := make(chan *errs.Error, 1)
 	go func() { ran <- hub.Run(ctx, o) }()
 	stop = func() *errs.Error {
@@ -232,6 +237,10 @@ func cmdConnect(args []string, stdout, stderr io.Writer) int {
 	fail := func(e *errs.Error) int {
 		printErrs(stderr, []*errs.Error{e}, nil, false)
 		return 1
+	}
+	// whom to connect to is the user's own decision
+	if inAgent() {
+		return fail(errs.New("agent_session", "the hub is not connected inside an agent's session", "connect from a terminal of your own: actum connect"))
 	}
 	dir, err := peers.Dir()
 	if err != nil {

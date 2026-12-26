@@ -292,7 +292,10 @@ function agentCard(a) {
 }
 
 function eventRow(e) {
-  const at = new Date(e.at);
+  const at = new Date(e.at), who = pretty(e.conn);
+  const noted = { asked: `${who} asked to connect`, confirmed: `You confirmed ${who}`, refused: `You refused ${who}`, removed: `You removed ${who}`,
+    moved: `${who} has a new address`, bad_key: "A wrong key was used" }[e.kind];
+  if (noted) return h("li", { "data-key": [e.at, e.kind, e.conn].join() }, h("time", { class: "soft", datetime: e.at }, when(at)), h("span", {}, noted));
   const end = { COMPLETED: e.took_ns < 1e8 ? "Answered at once" : "Answered in " + (e.took_ns / 1e9).toFixed(1) + " s", FAILED: "Failed", CANCELED: "Stopped" }[e.state] || e.state;
   return h("li", { "data-key": [e.at, e.conn, e.agent, e.action].join() },
     h("time", { class: "soft", datetime: e.at }, when(at)),

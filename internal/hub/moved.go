@@ -139,5 +139,6 @@ func (h *Hub) newAddress(link string, old peers.Reach) *errs.Error {
 	if err := peers.Put(h.dir, old); err != nil {
 		return asError(err)
 	}
+	h.note("moved", old.Name)
 	return nil
 }

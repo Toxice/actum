@@ -650,6 +650,12 @@ func cleanText(text string) (string, *errs.Error) {
 	return text, nil
 }
 
+// CleanText is text as the hub would store it, "" when it would not.
+func CleanText(text string) string {
+	clean, _ := cleanText(text)
+	return clean
+}
+
 // Send puts a message from the session fromID into its conversation with the session named to.
 func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
 	text, e := cleanText(text)

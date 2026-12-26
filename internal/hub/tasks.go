@@ -50,6 +50,7 @@ type Event struct {
 	State  string        `json:"state"`
 	Text   string        `json:"text"`
 	Took   time.Duration `json:"took_ns"`
+	Kind   string        `json:"kind,omitempty"` // empty for a call, else what note was told
 }
 
 type owner struct{ conn, agent, action string }

@@ -224,6 +224,7 @@ func cmdSessionHook(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 
 // noSecret refuses a text that holds a value from the .env of the current folder or of the shared one.
 func noSecret(text, shared string) *errs.Error {
+	clean := hub.CleanText(text) // the hub removes what cannot be seen, and would deliver a value whole
 	cwd, err := os.Getwd()
 	if err != nil {
 		return asErr(err)
@@ -237,7 +238,7 @@ func noSecret(text, shared string) *errs.Error {
 			return asErr(err)
 		}
 		for _, key := range slices.Sorted(maps.Keys(values)) {
-			if v := values[key]; utf8.RuneCountInString(v) >= 8 && strings.Contains(text, v) {
+			if v := values[key]; utf8.RuneCountInString(v) >= 8 && (strings.Contains(text, v) || strings.Contains(clean, v)) {
 				return errs.New("secret_in_message", "the message holds the value of "+key+" from .env, so it was not sent", "send the message without the value")
 			}
 		}

@@ -325,7 +325,7 @@ func TestControlConnections(t *testing.T) {
 	}
 	s = c.state()
 	if len(s.Connections) != 2 || s.Connections[0].Name != "dana" || s.Connections[0].PerHour != 5 || !s.Connections[0].Paused ||
-		s.Connections[1].Used != 1 || len(s.Events) != 1 || s.Events[0].Conn != "bot" {
+		s.Connections[1].Used != 1 || len(s.Events) != 2 || s.Events[0].Conn != "bot" || s.Events[0].Kind != "" || s.Events[1].Kind != "confirmed" {
 		t.Fatalf("%+v %+v", s.Connections, s.Events)
 	}
 	c.want(200, "DELETE", "/api/connections/bot", "")

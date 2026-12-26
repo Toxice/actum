@@ -226,6 +226,12 @@ func TestSendRefusesASecret(t *testing.T) {
 			t.Error(key, code, errOut)
 		}
 	}
+	// the hub removes what cannot be seen, and would deliver the value whole
+	for _, hidden := range []string{"sk-1234\u200b5678", "sk-1234\x1b[1m5678", "sk-12\x0034\u20605678"} {
+		if _, errOut, code := session(t, cwd, env, hidden, "send", "other"); code != 1 || !strings.Contains(errOut, "secret_in_message") {
+			t.Errorf("%q: %d %s", hidden, code, errOut)
+		}
+	}
 	if s, _ := c.State(); len(s.Talks) != 0 {
 		t.Error("something was sent:", s.Talks)
 	}

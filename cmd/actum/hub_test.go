@@ -97,6 +97,9 @@ func TestHostHub(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"Agents: ", "a line of the hub"} {
+		if strings.Contains(string(text), "login=") {
+			t.Error("hub.log holds a sign-in link, which an agent could read")
+		}
 		if !strings.Contains(string(text), want) || strings.Contains(string(text), "of last time") {
 			t.Errorf("hub.log: %q", text)
 		}

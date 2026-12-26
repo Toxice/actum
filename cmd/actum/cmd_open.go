@@ -55,7 +55,7 @@ func openUntil(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return 1
 	}
 	// opening is the user's own decision
-	if os.Getenv("CLAUDE_CODE_SESSION_ID") != "" || os.Getenv("ANTIGRAVITY_CONVERSATION_ID") != "" {
+	if inAgent() {
 		return fail(errs.New("agent_session", "the hub is not opened inside an agent's session", "open it from a terminal of your own: actum open"))
 	}
 	dir, err := peers.Dir()

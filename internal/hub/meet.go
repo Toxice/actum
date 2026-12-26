@@ -95,6 +95,7 @@ func (d *door) sessions(w http.ResponseWriter, r *http.Request) {
 	key := serve.Bearer(r)
 	c, ok := d.book.Who(key)
 	if !ok {
+		d.badKeyGiven(key)
 		unauthorized(w)
 		return
 	}

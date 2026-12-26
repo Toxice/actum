@@ -45,6 +45,9 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	os.Setenv("ACTUM_HUB_DIR", filepath.Join(dir, "hub")) // never the real one
+	// the tests may run inside an agent's session, where some commands are refused
+	os.Unsetenv("CLAUDE_CODE_SESSION_ID")
+	os.Unsetenv("ANTIGRAVITY_CONVERSATION_ID")
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)

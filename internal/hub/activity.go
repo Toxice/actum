@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/toxice/actum/internal/disk"
 )
@@ -119,6 +120,21 @@ func (l *Activity) write(e Event) error {
 	}
 	half := all[len(all)/2:]
 	return disk.Replace(l.path, half[bytes.IndexByte(half, '\n')+1:], 0o600)
+}
+
+// note records what happened with a person: asked, confirmed, refused, removed, moved (their address), or bad_key,
+// where nobody is known and one line a minute is enough.
+func (h *Hub) note(kind, person string) {
+	now := h.now()
+	if kind == "bad_key" {
+		h.badKeyMu.Lock()
+		defer h.badKeyMu.Unlock()
+		if !h.badKey.IsZero() && now.Sub(h.badKey) < time.Minute {
+			return
+		}
+		h.badKey = now
+	}
+	h.activity.Add(Event{At: now, Conn: person, Kind: kind})
 }
 
 // Last is the newest n events, newest first.

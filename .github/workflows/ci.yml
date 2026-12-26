@@ -23,5 +23,8 @@ jobs:
       - name: go test -race
         if: runner.os == 'Linux'
         run: go test -race ./...
+      - name: known holes in Go and the dependencies
+        if: runner.os == 'Linux'
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - name: build all targets (windows/amd64, linux/amd64, darwin/arm64)
         run: bash scripts/build.sh

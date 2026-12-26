@@ -63,3 +63,16 @@ func TestReportStyled(t *testing.T) {
 		t.Errorf("%d %q %q", code, got, errOut)
 	}
 }
+
+func TestConnectInAnAgent(t *testing.T) {
+	c := testHub(t)
+	for _, env := range [][]string{sessionEnv("c-1", ""), sessionEnv("", "ab-1")} {
+		_, errOut, code := session(t, t.TempDir(), env, "", "connect", "http://127.0.0.1:1/connect#"+strings.Repeat("a", 43), "--as", "dana")
+		if code != 1 || !strings.Contains(errOut, "agent_session") {
+			t.Error(code, errOut)
+		}
+	}
+	if s, e := c.State(); e != nil || len(s.Pending) != 0 {
+		t.Error(s.Pending, e)
+	}
+}

@@ -73,7 +73,8 @@ func sample() hub.State {
 			{ID: "r1", Name: "dana", SaidName: "Dana C", Address: "https://dana.example", BackInvite: true, Asked: at},
 			{ID: "r2", Name: "eli", SaidName: "אלי", Asked: at},
 		},
-		Events: []hub.Event{{At: at, Conn: "avi", Agent: "notes", Action: "read_note", State: "COMPLETED", Text: "the shopping list\nplease", Took: 1200 * time.Millisecond}},
+		Events: []hub.Event{{At: at, Conn: "avi", Agent: "notes", Action: "read_note", State: "COMPLETED", Text: "the shopping list\nplease", Took: 1200 * time.Millisecond},
+			{At: at, Conn: "dana", Kind: "asked"}, {At: at, Kind: "bad_key"}},
 	}
 }
 
@@ -219,7 +220,7 @@ func TestConnectionsAndActivity(t *testing.T) {
 	send(t, m, "p")
 	called(t, f, "pause avi", "resume avi")
 	send(t, m, "tab", "tab")
-	has(t, m, "14:03", "Avi used Read note", "the shopping list please", "1.2 s")
+	has(t, m, "14:03", "Avi used Read note", "the shopping list please", "1.2 s", "14:03 Dana asked to connect", "14:03 A wrong key was used")
 }
 
 func TestForeignTextInState(t *testing.T) {

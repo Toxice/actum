@@ -479,6 +479,11 @@ func (m *model) rowsOf(tab int) (out []row) {
 		return append(out, m.people()...)
 	case activityTab:
 		for _, e := range s.Events {
+			if said := noted(e); said != "" {
+				out = append(out, row{key: e.At.Format(time.RFC3339Nano) + e.Kind + e.Conn, name: said,
+					label: e.At.Local().Format("15:04") + " " + said, detail: []string{said, e.At.Local().Format("2 Jan 15:04:05")}})
+				continue
+			}
 			end := map[string]string{"COMPLETED": "Answered", "FAILED": "Failed", "CANCELED": "Stopped"}[e.State]
 			if end == "" {
 				end = look.Clean(e.State)
@@ -498,4 +503,24 @@ func (m *model) rowsOf(tab int) (out []row) {
 		}
 	}
 	return out
+}
+
+// noted says what an event tells about a person; "" for a call.
+func noted(e hub.Event) string {
+	who := show(e.Conn)
+	switch e.Kind {
+	case "asked":
+		return who + " asked to connect"
+	case "confirmed":
+		return "You confirmed " + who
+	case "refused":
+		return "You refused " + who
+	case "removed":
+		return "You removed " + who
+	case "moved":
+		return who + " has a new address"
+	case "bad_key":
+		return "A wrong key was used"
+	}
+	return ""
 }

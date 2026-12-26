@@ -150,6 +150,7 @@ func (d *door) withKey(next keyed) http.HandlerFunc {
 		key := serve.Bearer(r)
 		c, ok := d.book.Who(key)
 		if !ok {
+			d.badKeyGiven(key)
 			unauthorized(w)
 			return
 		}
@@ -159,6 +160,13 @@ func (d *door) withKey(next keyed) http.HandlerFunc {
 		}
 		defer d.leave(c.Name)
 		next(w, r, c, key)
+	}
+}
+
+// badKeyGiven notes a wrong key; a request with none is only a visitor.
+func (d *door) badKeyGiven(key string) {
+	if key != "" {
+		d.note("bad_key", "")
 	}
 }
 
@@ -320,6 +328,12 @@ func (d *door) connect(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	id, code, retry, e := d.join(form)
+	if e == nil {
+		_, requests, _ := d.book.Snapshot()
+		if i := slices.IndexFunc(requests, func(q Request) bool { return q.ID == id }); i >= 0 {
+			d.note("asked", requests[i].Name)
+		}
+	}
 	switch {
 	case retry > 0:
 		tooMany(w, retry, "too many requests to connect have failed")

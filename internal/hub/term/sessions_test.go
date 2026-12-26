@@ -307,6 +307,12 @@ func TestCleanSessions(t *testing.T) {
 	}
 	send(t, m, "up", "up", "up", "up")
 	has(t, m, "badname", "(not in English, open the session to read it)", "You have not seen this text here.")
+	// a text that was not shown takes a second y
+	wait(m)
+	send(t, m, "y")
+	if slices.Contains(f.calls, "answer w1 allow h1,h2") {
+		t.Error("one key allowed a text that nobody saw")
+	}
 	wait(m)
 	send(t, m, "y")
 	if !slices.Contains(f.calls, "answer w1 allow h1,h2") {

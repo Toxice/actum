@@ -291,7 +291,13 @@ func (h *Hub) control() http.Handler {
 		respond(w, done, h.confirm(r.PathValue("id"), f.Allowed, f.Sessions, f.PerHour, f.Back))
 	})
 	keyed("POST /api/requests/{id}/refuse", func(w http.ResponseWriter, r *http.Request) {
-		respond(w, done, h.book.Refuse(r.PathValue("id")))
+		id := r.PathValue("id")
+		_, requests, _ := h.book.Snapshot()
+		e := h.book.Refuse(id)
+		if i := slices.IndexFunc(requests, func(q Request) bool { return q.ID == id }); e == nil && i >= 0 {
+			h.note("refused", requests[i].Name)
+		}
+		respond(w, done, e)
 	})
 	keyed("PATCH /api/connections/{name}", func(w http.ResponseWriter, r *http.Request) {
 		var f Change
@@ -304,6 +310,7 @@ func (h *Hub) control() http.Handler {
 		name := r.PathValue("name")
 		e := h.book.Remove(name)
 		if e == nil {
+			h.note("removed", name)
 			h.tasks.Forget(func(conn string) bool { return conn == name })
 			e = h.talks.DropPerson(name)
 		}

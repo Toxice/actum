@@ -1,12 +1,15 @@
 package hub
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/toxice/actum/internal/peers"
 )
 
 func openActivity(t *testing.T, dir string) *Activity {
@@ -78,4 +81,76 @@ func TestActivityFailedWriteKeepsGoing(t *testing.T) {
 	if got := l.Last(1); len(got) != 1 {
 		t.Fatal(got)
 	}
+}
+
+func TestActivityNotes(t *testing.T) {
+	t.Parallel()
+	a, b := newSide(t, "Alice", "api_work", "bob"), newSide(t, "Bob", "web_page", "alice")
+	kinds := func(s *side) string {
+		var out []string
+		for _, e := range s.hub.activity.Last(100) {
+			out = append([]string{e.Kind + " " + e.Conn}, out...)
+		}
+		return strings.Join(out, ", ")
+	}
+	link := func() string { return a.front.URL + "/connect#" + invited(t, a.hub.book, "bob") }
+	first := link()
+	if e := b.hub.Connect(first, "alice", false); e != nil {
+		t.Fatal(e)
+	}
+	a.control("POST", "/api/requests/"+a.request().ID+"/refuse")
+	b.hub.askAll(context.Background())
+	if e := b.hub.forgetPending("alice"); e != nil {
+		t.Fatal(e)
+	}
+	join(t, a, b)
+	key := reachKey(t, b, "alice")
+	b.move()
+	a.move()
+	moved, _ := again(t, a)
+	if e := b.hub.Connect(moved, "alice", false); e != nil {
+		t.Fatal(e)
+	}
+	a.control("DELETE", "/api/connections/bob")
+	if got, want := kinds(a), "asked bob, refused bob, asked bob, confirmed bob, removed bob"; !strings.HasPrefix(got, want) {
+		t.Errorf("%s, want %s", got, want)
+	}
+	if got := kinds(b); !strings.Contains(got, "moved alice") {
+		t.Error(got)
+	}
+
+	c := newDoorRig(t)
+	for range 50 {
+		c.do("GET", "/offers", token(), "")
+	}
+	c.do("GET", "/offers", "", "") // no key at all is no attempt
+	got := c.hub.activity.Last(100)
+	if len(got) != 1 || got[0].Kind != "bad_key" || got[0].Conn != "" {
+		t.Errorf("%+v", got)
+	}
+	c.clock.add(time.Minute + time.Second)
+	c.do("GET", "/offers", token(), "")
+	if got := c.hub.activity.Last(100); len(got) != 2 {
+		t.Errorf("%+v", got)
+	}
+
+	text, err := os.ReadFile(filepath.Join(a.dir, "activity.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, secret, _ := strings.Cut(first, "#")
+	for _, s := range []string{key, hash(key), secret} {
+		if strings.Contains(string(text), s) {
+			t.Error("a key or a code is in the activity")
+		}
+	}
+}
+
+func reachKey(t *testing.T, s *side, name string) string {
+	t.Helper()
+	r, e := peers.Find(s.dir, name)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return r.Key
 }

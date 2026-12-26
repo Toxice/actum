@@ -60,6 +60,9 @@ type Hub struct {
 	seenMu sync.Mutex
 	seen   time.Time // when a signed-in page last asked for the state
 
+	badKeyMu sync.Mutex
+	badKey   time.Time // when a wrong key was last noted
+
 	stopping atomic.Bool // the control page takes no more changes
 
 	outside sync.Mutex

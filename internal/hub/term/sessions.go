@@ -774,7 +774,7 @@ type drawnBox struct {
 	seen      []string // the held messages that the box holds
 	end, last bool     // every line of it has been shown; the last page is on the screen
 	view      int      // lines of it that fit
-	unsure    bool     // a text may be wider on this terminal than it was measured
+	unsure    bool     // a text of it was not shown
 }
 
 // narrowed breaks the lines that are wider than w by either measure: a terminal may count every character of an
@@ -874,6 +874,7 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 		}
 		text, ok := textLines(x.Text)
 		if !ok {
+			unsure = true // or one key would allow what nobody saw
 			content = append(content, wrap(append(text, "You have not seen this text here."), tw)...)
 			continue
 		}

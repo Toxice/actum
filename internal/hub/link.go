@@ -355,6 +355,7 @@ func (h *Hub) confirm(id string, allowed, sessions []string, perHour int, back b
 	if e != nil {
 		return e
 	}
+	h.note("confirmed", c.Name)
 	var ticked *errs.Error
 	if len(sessions) > 0 { // none: what is ticked from the other way round stays
 		if te := h.talks.Tick(c.Name, sessions); te != nil {
