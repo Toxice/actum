@@ -84,3 +84,41 @@ func TestTmuxFallbackDoesNotConflictWithNative(t *testing.T) {
 		t.Error("plain tmux pane must NOT trigger InSession")
 	}
 }
+
+func TestExtraAdaptersDetectAndConflict(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		envVar, val, wantID, wantName string
+	}{
+		{"CODEX_THREAD_ID", "t-1", "codex:t-1", "Codex CLI"},
+		{"CODEX_SESSION_ID", "s-2", "codex:s-2", "Codex CLI"},
+		{"GEMINI_CLI_SESSION_ID", "g-1", "gemini:g-1", "Gemini CLI"},
+		{"GEMINI_SESSION_ID", "g-2", "gemini:g-2", "Gemini CLI"},
+		{"OPENCODE_SESSION_ID", "oc-1", "opencode:oc-1", "OpenCode"},
+		{"CURSOR_SESSION_ID", "cu-1", "cursor:cu-1", "Cursor"},
+		{"WINDSURF_SESSION_ID", "ws-1", "windsurf:ws-1", "Windsurf"},
+		{"ACP_SESSION_ID", "acp-1", "acp:acp-1", "ACP"},
+	}
+	for _, c := range cases {
+		env := func(k string) string {
+			if k == c.envVar {
+				return c.val
+			}
+			return ""
+		}
+		id, name, e := Me(env)
+		if e != nil || id != c.wantID || name != c.wantName {
+			t.Errorf("%s: got %q %q %v, want %q %q", c.envVar, id, name, e, c.wantID, c.wantName)
+		}
+		if !InSession(env) {
+			t.Errorf("%s: InSession should be true", c.envVar)
+		}
+	}
+	// Two primary harnesses set simultaneously must return two_sessions.
+	_, _, e := Me(func(k string) string {
+		return map[string]string{"CODEX_THREAD_ID": "t-1", "GEMINI_CLI_SESSION_ID": "g-1"}[k]
+	})
+	if e == nil || e.Code != "two_sessions" {
+		t.Fatalf("expected two_sessions, got %v", e)
+	}
+}

@@ -201,8 +201,11 @@ func TestHookSilent(t *testing.T) {
 			check(label+" damaged "+in, dir, "claude", "Stop", in)
 			check(label+" damaged "+in, dir, "antigravity", "Stop", in)
 		}
-		if got := hook(dir, "codex", "Stop", "{}"); got.exit != 0 || got.out+got.errOut != "" {
+		if got := hook(dir, "unknown-agent", "Stop", "{}"); got.exit != 0 || got.out+got.errOut != "" {
 			t.Errorf("unknown agent: %+v", got)
+		}
+		if got := hook(dir, "codex", "Stop", "{}"); got.exit != 0 || got.out+got.errOut != "" {
+			t.Errorf("codex empty input: %+v", got)
 		}
 	}
 	all("no hub", dir)
@@ -471,8 +474,15 @@ func TestPluginsAreValid(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	want := []string{"antigravity/hooks.json", "antigravity/plugin.json", "antigravity/skills/share/SKILL.md", "claude/.claude-plugin/marketplace.json",
-		"claude/actum/.claude-plugin/plugin.json", "claude/actum/hooks/hooks.json", "claude/actum/skills/share/SKILL.md"}
+	want := []string{
+		"antigravity/hooks.json", "antigravity/plugin.json", "antigravity/skills/share/SKILL.md",
+		"claude/.claude-plugin/marketplace.json", "claude/actum/.claude-plugin/plugin.json",
+		"claude/actum/hooks/hooks.json", "claude/actum/skills/share/SKILL.md",
+		"codex/hooks.json", "codex/skills/share/SKILL.md",
+		"cursor/hooks.json", "cursor/skills/share/SKILL.md",
+		"gemini/hooks.json", "gemini/skills/share/SKILL.md",
+		"opencode/skills/share/SKILL.md",
+	}
 	if !slices.Equal(names, want) {
 		t.Fatal(names)
 	}
@@ -502,6 +512,46 @@ func TestPluginsAreValid(t *testing.T) {
 	for event, list := range agy["actum"] {
 		if !slices.Contains(known["antigravity"], event) || list[0].Command != `"`+program+`" session-hook antigravity `+event {
 			t.Errorf("%s: %+v", event, list)
+		}
+	}
+}
+
+func TestExtraAdapterHooks(t *testing.T) {
+	dir := newDir(t)
+	c, _ := startHub(t)
+	cases := []struct {
+		agent, display, id, workEvent, idleEvent, awayEvent, payload, wantOut string
+	}{
+		{"codex", "Codex CLI", "cx-1", "UserPromptSubmit", "Stop", "SessionEnd", `{"thread_id":"cx-1"}`, ""},
+		{"gemini", "Gemini CLI", "gm-1", "BeforeAgent", "AfterAgent", "SessionEnd", `{"session_id":"gm-1"}`, "{}\n"},
+		{"opencode", "OpenCode", "oc-1", "session.busy", "session.idle", "session.deleted", `{"session_id":"oc-1"}`, ""},
+		{"cursor", "Cursor", "cu-1", "beforeSubmitPrompt", "stop", "", `{"conversation_id":"cu-1"}`, "{}\n"},
+		{"acp", "ACP", "ac-1", "prompt", "idle", "end", `{"sessionId":"ac-1"}`, ""},
+	}
+	for _, tc := range cases {
+		fullID := tc.agent + ":" + tc.id
+		if e := c.Share(hub.Session{ID: fullID, Name: tc.agent + "_s", Agent: tc.display, Blind: true}); e != nil {
+			t.Fatalf("%s share: %v", tc.agent, e)
+		}
+		if r := hook(dir, tc.agent, tc.workEvent, tc.payload); r.exit != 0 || r.out != tc.wantOut || r.errOut != "" {
+			t.Fatalf("%s work: %+v", tc.agent, r)
+		}
+		if s := session(t, c, fullID); s.Status != "working" {
+			t.Fatalf("%s work status: %+v", tc.agent, s)
+		}
+		if r := hook(dir, tc.agent, tc.idleEvent, tc.payload); r.exit != 0 || r.out != tc.wantOut || r.errOut != "" {
+			t.Fatalf("%s idle: %+v", tc.agent, r)
+		}
+		if s := session(t, c, fullID); s.Status != "idle" {
+			t.Fatalf("%s idle status: %+v", tc.agent, s)
+		}
+		if tc.awayEvent != "" {
+			if r := hook(dir, tc.agent, tc.awayEvent, tc.payload); r.exit != 0 || r.out != tc.wantOut || r.errOut != "" {
+				t.Fatalf("%s away: %+v", tc.agent, r)
+			}
+			if s := session(t, c, fullID); s.Status != "away" {
+				t.Fatalf("%s away status: %+v", tc.agent, s)
+			}
 		}
 	}
 }

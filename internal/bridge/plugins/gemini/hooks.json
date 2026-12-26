@@ -1,0 +1,13 @@
+{
+  "hooks": {
+    "BeforeAgent": [
+      { "hooks": [ { "type": "command", "command": "\"{{ACTUM}}\" session-hook gemini BeforeAgent", "timeout": 10000 } ] }
+    ],
+    "AfterAgent": [
+      { "hooks": [ { "type": "command", "command": "\"{{ACTUM}}\" session-hook gemini AfterAgent", "timeout": 10000 } ] }
+    ],
+    "SessionEnd": [
+      { "hooks": [ { "type": "command", "command": "\"{{ACTUM}}\" session-hook gemini SessionEnd", "timeout": 5000 } ] }
+    ]
+  }
+}

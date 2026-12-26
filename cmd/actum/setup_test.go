@@ -254,3 +254,29 @@ func TestSetupRefusesAnAgyBatchFile(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupMultiHarness(t *testing.T) {
+	w := newSetup(t, "codex", "gemini")
+	out, code := w.run("", false, "--yes")
+	if code != 0 || !strings.Contains(out, "codex") || !strings.Contains(out, "gemini") {
+		t.Fatalf("install: %d\n%s", code, out)
+	}
+	files := w.files()
+	if len(files) != 4 {
+		t.Fatalf("expected 4 files (codex + gemini hooks & skills), got %v", files)
+	}
+	// --remove removes them cleanly
+	out, code = w.run("", false, "--remove", "--yes")
+	if code != 0 || len(w.files()) != 0 {
+		t.Fatalf("remove: %d left %v\n%s", code, w.files(), out)
+	}
+	// --agent filters to a single harness
+	out, code = w.run("", false, "--agent", "codex", "--yes")
+	if code != 0 || len(w.files()) != 2 {
+		t.Fatalf("--agent codex: %d files %v\n%s", code, w.files(), out)
+	}
+	// unknown --agent fails with usage code 2
+	if _, code := w.run("", false, "--agent", "nope", "--yes"); code != 2 {
+		t.Fatalf("unknown --agent: code %d, want 2", code)
+	}
+}

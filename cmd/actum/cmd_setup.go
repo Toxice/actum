@@ -16,20 +16,21 @@ import (
 
 	"github.com/toxice/actum/internal/bridge"
 	"github.com/toxice/actum/internal/disk"
-	"github.com/toxice/actum/internal/hub"
 )
 
 type agentSetup struct {
-	name, program   string
-	dir             string     // of its plugin, under ~/.actum/plugins
-	install, remove [][]string // the program's arguments
-	after           string
-	path            string // of the program
+	id, name, program string
+	dir               string     // of its plugin, under ~/.actum/plugins
+	install, remove   [][]string // the program's arguments
+	check             func() error
+	after             string
+	path              string // of the program
 }
 
 // cmdSetup is given this program's path and whether stdin is a terminal.
 func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
+	agentFilter := fs.String("agent", "", "only set up or remove one harness (e.g. claude, antigravity, codex, gemini, opencode, cursor)")
 	remove := fs.Bool("remove", false, "remove the plugins")
 	yes := fs.Bool("yes", false, "do not ask")
 	pos, code := parseArgs(fs, args, stderr)
@@ -37,7 +38,7 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 		return code
 	}
 	if len(pos) != 0 {
-		return usageErr(stderr, "use: actum setup [--remove] [--yes]")
+		return usageErr(stderr, "use: actum setup [--agent <id>] [--remove] [--yes]")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -50,24 +51,48 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 		}
 	}
 	root := filepath.Join(home, ".actum", "plugins")
-	claude, antigravity := filepath.Join(root, "claude"), filepath.Join(root, "antigravity")
+	var candidates []agentSetup
+	var validIDs []string
+	for _, ad := range bridge.Adapters() {
+		spec := ad.Setup()
+		if spec == nil {
+			continue
+		}
+		validIDs = append(validIDs, ad.ID())
+		if *agentFilter != "" && ad.ID() != *agentFilter {
+			continue
+		}
+		dir := filepath.Join(root, spec.Dir)
+		var installCmds, removeCmds [][]string
+		if spec.Install != nil {
+			installCmds = spec.Install(dir)
+		}
+		if spec.Remove != nil {
+			removeCmds = spec.Remove(dir)
+		}
+		candidates = append(candidates, agentSetup{
+			id:      ad.ID(),
+			name:    ad.DisplayName(),
+			program: spec.Program,
+			dir:     dir,
+			install: installCmds,
+			remove:  removeCmds,
+			check:   spec.Check,
+			after:   spec.After,
+		})
+	}
+	if *agentFilter != "" && len(candidates) == 0 {
+		return usageErr(stderr, "unknown --agent "+*agentFilter+"; choose one of: "+strings.Join(validIDs, ", "))
+	}
+
 	var agents []agentSetup
-	for _, a := range []agentSetup{
-		{name: "Claude Code", program: "claude", dir: claude,
-			install: [][]string{{"plugin", "marketplace", "add", claude}, {"plugin", "install", "actum@actum"}},
-			remove:  [][]string{{"plugin", "uninstall", "actum@actum"}, {"plugin", "marketplace", "remove", "actum"}},
-			after:   "Restart the Claude Code sessions that are open."},
-		{name: "Antigravity", program: "agy", dir: antigravity,
-			install: [][]string{{"plugin", "install", antigravity}},
-			remove:  [][]string{{"plugin", "uninstall", "actum"}},
-			after:   "Restart the Antigravity sessions that are open, and open /plugin there once to review the hooks."},
-	} {
+	for _, a := range candidates {
 		if a.path, err = exec.LookPath(a.program); err != nil {
 			fmt.Fprintf(stdout, "%s is not installed (no %s on the PATH): skipped.\n", a.name, a.program)
 			continue
 		}
-		if a.program == "agy" {
-			if _, err := hub.Agy(); err != nil {
+		if a.check != nil {
+			if err := a.check(); err != nil {
 				fmt.Fprintf(stderr, "%s is skipped: %v.\n", a.name, err)
 				code = 1
 				continue
@@ -97,10 +122,19 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 			}
 		}
 	}
-	fmt.Fprintln(stdout, "and runs these commands:")
+	hasCmds := false
 	for _, a := range agents {
-		for _, c := range a.commands(*remove) {
-			fmt.Fprintln(stdout, "  "+commandLine(a.program, c))
+		if len(a.commands(*remove)) > 0 {
+			hasCmds = true
+			break
+		}
+	}
+	if hasCmds {
+		fmt.Fprintln(stdout, "and runs these commands:")
+		for _, a := range agents {
+			for _, c := range a.commands(*remove) {
+				fmt.Fprintln(stdout, "  "+commandLine(a.program, c))
+			}
 		}
 	}
 	if !*yes {
