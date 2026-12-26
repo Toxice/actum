@@ -428,7 +428,8 @@ func TestSendToAFriend(t *testing.T) {
 	hash := func(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
 	sealed := func(path, key, body string) string {
 		t.Helper()
-		data, answerKey, err := seal.Request(hubKey, path, seal.Head{Key: key, Time: time.Now().Unix()}, []byte(body))
+		data, answerKey, err := seal.Request(hubKey, path, seal.Head{Key: key, Time: time.Now().Unix(), Version: "1.0",
+			Extensions: "https://github.com/Toxice/actum/blob/main/docs/a2a-sessions.md#sessions/v1"}, []byte(body))
 		if err != nil {
 			t.Fatal(err)
 		}

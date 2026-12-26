@@ -45,27 +45,6 @@ func final(code string) bool {
 	return code == "talk_refused" || code == "not_found" || code == "validation_error"
 }
 
-type wireMessage struct {
-	ID    string     `json:"messageId"`
-	Role  string     `json:"role"`
-	Parts []wirePart `json:"parts"`
-	Meta  *wireMeta  `json:"metadata,omitempty"`
-}
-
-type wirePart struct {
-	Text string `json:"text"`
-}
-
-type wireMeta struct {
-	From   string `json:"from"`
-	To     string `json:"to"`
-	Person bool   `json:"person"`
-}
-
-type messageForm struct {
-	Message wireMessage `json:"message"`
-}
-
 type fetchForm struct {
 	Got      []receipt       `json:"got"`
 	Known    string          `json:"known"`
@@ -73,42 +52,41 @@ type fetchForm struct {
 }
 
 type fetched struct {
-	Messages []Parcel        `json:"messages"`
+	Messages []wireMessage   `json:"messages"`
 	Sessions []RemoteSession `json:"sessions"`
 	Digest   string          `json:"digest"`
-}
-
-func rpcAnswer(status int, id json.RawMessage, key string, v any) sealedReply {
-	return say(status, map[string]any{"jsonrpc": "2.0", "id": id, key: v})
-}
-
-// rpcRefuse sends one of our codes and nothing else.
-func rpcRefuse(status int, id json.RawMessage, code string) sealedReply {
-	return rpcAnswer(status, id, "error", map[string]any{"code": -32000, "message": code})
 }
 
 // sessions is POST /sessions, sealed. Reading the body takes a place among the requests in progress; a held fetch
 // takes none.
 func (d *door) sessions(r *http.Request, c *sealedCall) sealedReply {
 	var f struct {
+		Version string `json:"jsonrpc"`
+
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
 		Params json.RawMessage `json:"params"`
 	}
-	if !json.Valid(c.body) || !a2a.OneReading(c.body) || json.Unmarshal(c.body, &f) != nil {
-		return rpcRefuse(http.StatusBadRequest, nil, "validation_error")
+	if !json.Valid(c.body) {
+		return a2aRefuse(nil, -32700, "PARSE_ERROR", "the body is too large or not JSON")
+	}
+	if !a2a.OneReading(c.body) || json.Unmarshal(c.body, &f) != nil || f.Version != "2.0" || f.Method == "" {
+		return a2aRefuse(nil, -32600, "INVALID_REQUEST", "not a JSON-RPC 2.0 request, or one that can be read in two ways")
 	}
 	// the body may take long to arrive, so the key is looked at again
 	if !d.stillHolds(c) {
 		return sayError(http.StatusUnauthorized, "unauthorized")
 	}
+	if no, bad := notAsked(c.head, f.ID); bad {
+		return no
+	}
 	switch f.Method {
 	case "SendMessage":
-		return d.message(c.conn.Name, f.ID, f.Params)
-	case "actum/fetch":
+		return d.message(c.conn, f.ID, f.Params)
+	case fetchMethod:
 		return d.fetch(r, c, f.ID, f.Params)
 	default:
-		return rpcRefuse(http.StatusOK, f.ID, "validation_error")
+		return otherMethod(f.Method, f.ID)
 	}
 }
 
@@ -118,9 +96,15 @@ func (d *door) stillHolds(c *sealedCall) bool {
 }
 
 // message takes one message, and one call of the hour.
-func (d *door) message(conn string, id, params json.RawMessage) sealedReply {
+func (d *door) message(c Connection, id, params json.RawMessage) sealedReply {
 	var f messageForm
-	if json.Unmarshal(params, &f) != nil || len(f.Message.Parts) != 1 || f.Message.Meta == nil {
+	conn, ours := c.Name, d.seal.Public()
+	err := json.Unmarshal(params, &f)
+	if f.Message.TaskID != "" {
+		return otherMethod("GetTask", id)
+	}
+	p, ok := f.Message.parcel(ours, c.HubKey)
+	if err != nil || !ok {
 		return rpcRefuse(http.StatusOK, id, "validation_error")
 	}
 	busy := func(retry time.Duration) sealedReply {
@@ -134,11 +118,11 @@ func (d *door) message(conn string, id, params json.RawMessage) sealedReply {
 		}
 		return busy(retry)
 	}
-	m := f.Message
-	e := d.talks.Receive(conn, Parcel{ID: m.ID, From: m.Meta.From, To: m.Meta.To, Text: m.Parts[0].Text, Person: m.Meta.Person})
+	e := d.talks.Receive(conn, p)
 	switch {
 	case e == nil:
-		return rpcAnswer(http.StatusOK, id, "result", messageForm{wireMessage{ID: m.ID, Role: "ROLE_AGENT", Parts: []wirePart{{"received"}}}})
+		return rpcAnswer(http.StatusOK, id, "result", messageForm{wireMessage{ID: token()[:16], ContextID: f.Message.ContextID,
+			Role: "ROLE_AGENT", Parts: []wirePart{{"received"}}}})
 	case final(e.Code):
 		return rpcRefuse(http.StatusOK, id, e.Code)
 	case e.Code == "too_many_requests": // of the conversation: its retries must not use up the hour
@@ -172,10 +156,11 @@ func (d *door) fetch(r *http.Request, c *sealedCall, id, params json.RawMessage)
 	if !d.stillHolds(c) { // paused or removed while it was held
 		return sayError(http.StatusUnauthorized, "unauthorized")
 	}
-	if out == nil {
-		out = []Parcel{}
+	messages, ours := []wireMessage{}, d.seal.Public()
+	for _, p := range out {
+		messages = append(messages, messageOf(p, "ROLE_AGENT", contextID(ours, p.From, c.conn.HubKey, p.To)))
 	}
-	return rpcAnswer(http.StatusOK, id, "result", fetched{out, offered, sum})
+	return rpcAnswer(http.StatusOK, id, "result", fetched{messages, offered, sum})
 }
 
 // meet keeps one loop for each entry of reach.json, until ctx ends.
@@ -243,7 +228,7 @@ func (h *Hub) ask(ctx context.Context, r peers.Reach, method string, params any,
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	reply, sealed, err := h.toSealed(ctx, a2a.NoRedirect, r.URL, "/sessions", r.HubKey, seal.Head{Key: r.SessionKey}, body, meetAnswer)
+	reply, sealed, err := h.toSealed(ctx, a2a.NoRedirect, r.URL, "/sessions", r.HubKey, seal.Head{Key: r.SessionKey, Version: a2aVersion, Extensions: sessionsURI}, body, meetAnswer)
 	if err != nil {
 		return s
 	}
@@ -262,15 +247,15 @@ func (h *Hub) ask(ctx context.Context, r peers.Reach, method string, params any,
 	h.setClock(r.Name, minutes)
 	var got struct {
 		Result json.RawMessage
-		Error  *struct{ Message string }
+		Error  *rpcError
 	}
 	if s.status != http.StatusOK || json.Unmarshal(reply.Body, &got) != nil {
 		return s
 	}
 	switch {
 	case got.Error != nil:
-		if final(got.Error.Message) {
-			s.code = got.Error.Message
+		if d := got.Error.Data; len(d) == 1 && d[0].Domain == ourDomain && final(d[0].Reason) {
+			s.code = d[0].Reason
 		}
 	case len(got.Result) > 0 && string(got.Result) != "null":
 		s.ok = json.Unmarshal(got.Result, out) == nil
@@ -338,7 +323,7 @@ func (h *Hub) fetching(ctx context.Context, r peers.Reach) {
 			cancel()
 		}()
 		var f fetched
-		s := h.ask(held, r, "actum/fetch", fetchForm{got, known, offer}, fetchWait+linkWait, &f)
+		s := h.ask(held, r, fetchMethod, fetchForm{got, known, offer}, fetchWait+linkWait, &f)
 		ours := !s.ok && held.Err() != nil
 		cancel()
 		done()
@@ -354,7 +339,7 @@ func (h *Hub) fetching(ctx context.Context, r peers.Reach) {
 			pause(ctx, meetGap)
 		default:
 			var left bool
-			got, left = h.take(ctx, r.Name, f)
+			got, left = h.take(ctx, r, f)
 			known = ""
 			if len(f.Digest) <= 64 {
 				known = f.Digest
@@ -370,14 +355,18 @@ func (h *Hub) fetching(ctx context.Context, r peers.Reach) {
 }
 
 // take stores a fetch's answer. left says that a message could not be stored now.
-func (h *Hub) take(ctx context.Context, person string, f fetched) (got []receipt, left bool) {
+func (h *Hub) take(ctx context.Context, r peers.Reach, f fetched) (got []receipt, left bool) {
+	person, ours := r.Name, h.seal.Public()
 	h.talks.SetRemote(person, f.Sessions)
-	for _, p := range f.Messages[:min(len(f.Messages), maxParcels)] {
+	for _, m := range f.Messages[:min(len(f.Messages), maxParcels)] {
 		if ctx.Err() != nil { // the hub stops: what is not reported is given out again
 			return got, true
 		}
 		var code string
-		if e := h.talks.Receive(person, p); e != nil {
+		p, ok := m.parcel(ours, r.HubKey)
+		if !ok {
+			code = "validation_error"
+		} else if e := h.talks.Receive(person, p); e != nil {
 			if !final(e.Code) {
 				left = true
 				continue
@@ -417,7 +406,7 @@ func (h *Hub) posting(ctx context.Context, r peers.Reach) {
 		}
 		p := list[0]
 		var result json.RawMessage
-		s := h.ask(ctx, r, "SendMessage", messageForm{wireMessage{p.ID, "ROLE_USER", []wirePart{{p.Text}}, &wireMeta{p.From, p.To, p.Person}}}, linkWait, &result)
+		s := h.ask(ctx, r, "SendMessage", messageForm{messageOf(p, "ROLE_USER", contextID(h.seal.Public(), p.From, r.HubKey, p.To))}, linkWait, &result)
 		var e *errs.Error
 		if s.ok || s.code != "" {
 			e = h.talks.Delivered(r.Name, []receipt{{p.ID, s.code}})

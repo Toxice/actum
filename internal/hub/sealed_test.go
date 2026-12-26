@@ -53,7 +53,7 @@ func joinBody(code, key string) string {
 // status and text.
 func (d *doorRig) sealedDo(route, key, body string) reply {
 	d.t.Helper()
-	got, sealed, err := d.hub.toSealed(context.Background(), http.DefaultClient, d.s.URL, route, d.hub.seal.Public(), seal.Head{Key: key, Version: "1.0", Extensions: "x"}, []byte(body), 8<<20)
+	got, sealed, err := d.hub.toSealed(context.Background(), http.DefaultClient, d.s.URL, route, d.hub.seal.Public(), seal.Head{Key: key, Version: a2aVersion, Extensions: sessionsURI}, []byte(body), 8<<20)
 	if err != nil {
 		d.t.Fatal(err)
 	}
@@ -438,8 +438,8 @@ func TestRepeatedRequest(t *testing.T) {
 	d := newSide(t, "Alice", "api_work", "bob")
 	key := d.connected("bob", 0)
 	d.tick(d.session)
-	data, answerKey, err := seal.Request(d.hub.seal.Public(), "/sessions", seal.Head{Key: sessionOf(key), Time: d.hub.now().Unix(), Version: "1.0", Extensions: "x"},
-		[]byte(messageBody("abcdefgh12", "web_page", "api_work", "once")))
+	data, answerKey, err := seal.Request(d.hub.seal.Public(), "/sessions", seal.Head{Key: sessionOf(key), Time: d.hub.now().Unix(), Version: a2aVersion, Extensions: sessionsURI},
+		[]byte(d.messageBody(someHubKey, "abcdefgh12", "web_page", "api_work", "once")))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -50,6 +50,8 @@ type sealedReply struct {
 	Status int             `json:"status"`
 	Retry  int             `json:"retry,omitempty"` // seconds
 	Body   json.RawMessage `json:"body,omitempty"`
+
+	Extensions string `json:"a2a_extensions,omitempty"` // those that were used
 }
 
 // seenRequests is the requests that could still be repeated, by person. It is in memory only: after a restart the id of

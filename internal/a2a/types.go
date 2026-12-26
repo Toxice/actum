@@ -44,7 +44,14 @@ type Interface struct {
 }
 
 type Capabilities struct {
-	Streaming bool `json:"streaming"`
+	Streaming  bool        `json:"streaming"`
+	Extensions []Extension `json:"extensions,omitempty"`
+}
+
+type Extension struct {
+	URI         string `json:"uri"`
+	Description string `json:"description,omitempty"`
+	Required    bool   `json:"required,omitempty"`
 }
 
 type Scheme struct {

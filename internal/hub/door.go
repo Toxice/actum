@@ -62,6 +62,7 @@ func (h *Hub) door() http.Handler {
 	mux.HandleFunc("GET /offers", d.withKey(d.offers))
 	mux.HandleFunc("POST /sessions", d.sealed("/sessions", sealedRoute{most: callBody, once: true, serve: d.sessions,
 		who: func(head seal.Head) (Connection, bool) { return d.book.WhoSession(head.Key) }}))
+	mux.HandleFunc("GET /.well-known/agent-card.json", d.sessionCard)
 	mux.HandleFunc("GET "+actionRoute+"/.well-known/agent-card.json", address(d.card))
 	mux.HandleFunc(actionRoute, address(d.withKey(d.call)))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { notFound(w) })

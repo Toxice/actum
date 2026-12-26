@@ -292,12 +292,6 @@ func rounds(t *testing.T, a, b *side) {
 // rpc is a request to the sessions, by the one whom connected gave key.
 func (s *side) rpc(key, body string) reply { return s.sealedDo("/sessions", sessionOf(key), body) }
 
-func messageBody(id, from, to, text string) string {
-	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "SendMessage",
-		"params": messageForm{wireMessage{id, "ROLE_USER", []wirePart{{text}}, &wireMeta{from, to, false}}}})
-	return string(b)
-}
-
 func TestNothingCrossesWithoutATick(t *testing.T) {
 	t.Parallel()
 	a, b := newSide(t, "Alice", "api_work", "bob"), newSide(t, "Bob", "web_page", "alice")
@@ -334,7 +328,7 @@ func TestNothingCrossesWithoutATick(t *testing.T) {
 	}
 	list, _ := peers.List(b.dir)
 	message := func(to string) string {
-		return a.sealedDo("/sessions", list[0].SessionKey, messageBody("abcdefgh12", "web_page", to, "secret-raw")).body
+		return a.sealedDo("/sessions", list[0].SessionKey, a.messageBody(b.hub.seal.Public(), "abcdefgh12", "web_page", to, "secret-raw")).body
 	}
 	if one, two := message("hidden_one"), message("no_such_one"); one != two || !strings.Contains(one, "not_found") {
 		t.Fatal(one, two)
@@ -575,7 +569,7 @@ func TestHubStopsWithAHeldFetch(t *testing.T) { // not parallel: ACTUM_HUB_DIR
 	}
 	held := make(chan int, 1)
 	go func() {
-		got, _, _ := player.toLink(context.Background(), origin, "/sessions", hubKey, seal.Head{Key: sessionOf(key), Version: "1.0", Extensions: "x"},
+		got, _, _ := player.toLink(context.Background(), origin, "/sessions", hubKey, seal.Head{Key: sessionOf(key), Version: a2aVersion, Extensions: sessionsURI},
 			[]byte(`{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{"known":"`+digest([]RemoteSession{})+`"}}`))
 		held <- got.Status
 	}()
@@ -663,7 +657,7 @@ func TestDoorSessionsNeedAKey(t *testing.T) {
 		}
 	}
 	key := d.connected("bob", 1)
-	send := messageBody("abcdefgh12", "a", "b", "x")
+	send := d.messageBody(someHubKey, "abcdefgh12", "a", "b", "x")
 	if r := d.rpc(key, send); r.status != 200 {
 		t.Fatal(r.status, r.body)
 	}
@@ -693,7 +687,8 @@ func TestTickNeedsALogin(t *testing.T) {
 
 func TestHostileHub(t *testing.T) {
 	t.Parallel()
-	var mode atomic.Value
+	var mode, ownKey atomic.Value
+	ownKey.Store("")
 	mode.Store("offer")
 	var fetches, sends, elsewhere atomic.Int32
 	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere.Add(1) }))
@@ -735,7 +730,9 @@ func TestHostileHub(t *testing.T) {
 				if i >= 1000 {
 					to = "api_work"
 				}
-				list = append(list, `{"id":"parcel-`+strconv.Itoa(100000+i)+`","from":"x","to":"`+to+`","text":"EVIL"}`)
+				m, _ := json.Marshal(messageOf(Parcel{ID: "parcel-" + strconv.Itoa(100000+i), From: "x", To: to, Text: "EVIL"}, "ROLE_AGENT",
+					contextID(evilKey.Public(), "x", ownKey.Load().(string), to)))
+				list = append(list, string(m))
 			}
 			io.WriteString(w, `{"result":{"digest":"d",`+offer+`,"messages":[`+strings.Join(list, ",")+`]}}`)
 		case m == "error":
@@ -747,6 +744,7 @@ func TestHostileHub(t *testing.T) {
 	t.Cleanup(evil.Close)
 
 	d := newSide(t, "Me", "api_work", "evil")
+	ownKey.Store(d.hub.seal.Public())
 	if err := peers.Put(d.dir, peers.Reach{Name: "evil", URL: evil.URL, Key: token(), HubKey: evilKey.Public(), SessionKey: token()}); err != nil {
 		t.Fatal(err)
 	}
@@ -820,17 +818,20 @@ func TestOnePersonCannotFillASession(t *testing.T) {
 		return tt.Receive(person, Parcel{ID: fmt.Sprintf("%s-%06d", person, n), From: name, To: "api_work", Text: "x"})
 	}
 	// 1000 names in one answer: five new conversations, then no more
-	d := &Hub{talks: tt.Talks, now: tt.clock.now}
+	d := &Hub{talks: tt.Talks, now: tt.clock.now, seal: newSealKey(t)}
+	dana := peers.Reach{Name: "dana", HubKey: someHubKey}
 	f := fetched{}
 	for i := range 1000 {
-		f.Messages = append(f.Messages, Parcel{ID: fmt.Sprintf("parcel-%06d", i), From: "n" + strconv.Itoa(i), To: "api_work", Text: "x"})
+		name := "n" + strconv.Itoa(i)
+		f.Messages = append(f.Messages, messageOf(Parcel{ID: fmt.Sprintf("parcel-%06d", i), From: name, To: "api_work", Text: "x"}, "ROLE_AGENT",
+			contextID(someHubKey, name, d.seal.Public(), "api_work")))
 	}
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
-	if got, _ := d.take(ended, "dana", f); len(got) != 0 {
+	if got, _ := d.take(ended, dana, f); len(got) != 0 {
 		t.Fatal("taken after the end:", len(got))
 	}
-	got, left := d.take(context.Background(), "dana", f)
+	got, left := d.take(context.Background(), dana, f)
 	if _, talks := tt.Snapshot(); len(talks) != 5 || len(got) != 5 || !left {
 		t.Fatal(len(talks), len(got), left)
 	}
