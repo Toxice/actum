@@ -536,7 +536,13 @@ func TestPush(t *testing.T) {
 	a := tt.claude("api_work")
 	push := &Push{Address: "127.0.0.1:5555", Token: "very-secret-token", Conversation: "ab-12"}
 	b := Session{ID: "antigravity:ab-12", Agent: "Antigravity", Name: "web_page", Blind: true, Push: push}
-	for _, bad := range []Push{{"example.com:80", "t", "c"}, {"http://127.0.0.1:1@example.com", "t", "c"}, {"127.0.0.1:1", "t", "--as-user"}, {"127.0.0.1:1", "t", "a b"}, {"127.0.0.1:1", "", "c"}} {
+	for _, bad := range []Push{
+		{Address: "example.com:80", Token: "t", Conversation: "c"},
+		{Address: "http://127.0.0.1:1@example.com", Token: "t", Conversation: "c"},
+		{Address: "127.0.0.1:1", Token: "t", Conversation: "--as-user"},
+		{Address: "127.0.0.1:1", Token: "t", Conversation: "a b"},
+		{Address: "127.0.0.1:1", Token: "", Conversation: "c"},
+	} {
 		s := b
 		s.Push = &bad
 		if e := tt.Share(s); code(e) != "validation_error" {
@@ -635,7 +641,7 @@ func TestTooLongForAntigravity(t *testing.T) {
 	got := make(chan string, 10)
 	tt := newTalks(t, func(_ context.Context, _ Push, text string) error { got <- text; return nil })
 	a := tt.claude("a")
-	b := Session{ID: "antigravity:ab", Agent: "Antigravity", Name: "web", Push: &Push{"127.0.0.1:1", "t", "ab"}}
+	b := Session{ID: "antigravity:ab", Agent: "Antigravity", Name: "web", Push: &Push{Address: "127.0.0.1:1", Token: "t", Conversation: "ab"}}
 	if e := tt.Share(b); e != nil {
 		t.Fatal(e)
 	}

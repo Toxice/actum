@@ -180,7 +180,7 @@ func (t *Talks) SetRemote(person string, list []RemoteSession) {
 		}
 		seen[x.Name] = true
 		// the agent's name goes into a frame's own lines: only our words, or it could speak as the user
-		if x.Agent != "Claude Code" && x.Agent != "Antigravity" {
+		if !KnownAgentName(x.Agent) {
 			x.Agent = "another agent"
 		}
 		kept = append(kept, x)

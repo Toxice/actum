@@ -12,22 +12,89 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/toxice/actum/internal/errs"
 )
 
-// Push is what the hub needs to write to an Antigravity session. Address and Token are secrets.
-type Push struct{ Address, Token, Conversation string }
+// Push describes how the hub writes directly to a push-delivered session.
+// Driver defaults to "antigravity" when empty for compatibility with existing talks.json files.
+// Address and Token are secrets for the Antigravity driver; Target is used by drivers such as tmux.
+type Push struct {
+	Driver       string `json:"driver,omitempty"`
+	Address      string `json:"Address,omitempty"`
+	Token        string `json:"Token,omitempty"`
+	Conversation string `json:"Conversation,omitempty"`
+	Target       string `json:"target,omitempty"`
+}
+
+// PushDriver implements validation, liveness checks, and message delivery for one push transport.
+type PushDriver interface {
+	Name() string
+	Valid(p Push) bool
+	Alive(p Push) bool
+	Push(ctx context.Context, p Push, text string) error
+	// MaxLine is the maximum Windows command-line length for a pushed frame, or 0 when unrestricted.
+	MaxLine() int
+}
+
+var (
+	pushDriversMu sync.RWMutex
+	pushDrivers   = map[string]PushDriver{}
+)
+
+// RegisterPushDriver adds or replaces a push driver by its Name().
+func RegisterPushDriver(d PushDriver) {
+	if d == nil || d.Name() == "" {
+		return
+	}
+	pushDriversMu.Lock()
+	pushDrivers[d.Name()] = d
+	pushDriversMu.Unlock()
+}
+
+// PushDriverFor returns the registered push driver for name (empty defaults to "antigravity").
+func PushDriverFor(name string) PushDriver {
+	if name == "" {
+		name = "antigravity"
+	}
+	pushDriversMu.RLock()
+	d := pushDrivers[name]
+	pushDriversMu.RUnlock()
+	return d
+}
+
+// PushDefault dispatches text to p using its registered PushDriver.
+func PushDefault(ctx context.Context, p Push, text string) error {
+	d := PushDriverFor(p.Driver)
+	if d == nil {
+		return errors.New("unknown push driver: " + p.driver())
+	}
+	return d.Push(ctx, p, text)
+}
+
+func (p Push) driver() string {
+	if p.Driver == "" {
+		return "antigravity"
+	}
+	return p.Driver
+}
+
+func (p Push) maxLine() int {
+	if d := PushDriverFor(p.Driver); d != nil {
+		return d.MaxLine()
+	}
+	return maxPushLine
+}
 
 // not starting with "-", or agy would read it as a flag
 var conversationID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
 
-// good says whether the hub may use p: only toward this computer, or a session could send the hub's program elsewhere.
+// good says whether the hub may use p via its registered driver.
 func (p Push) good() bool {
-	u, err := p.url()
-	return err == nil && u.User == nil && loopback(u.Hostname()) && conversationID.MatchString(p.Conversation) &&
-		p.Token != "" && !strings.ContainsRune(p.Token, 0)
+	d := PushDriverFor(p.Driver)
+	return d != nil && d.Valid(p)
 }
 
 func (p Push) url() (*url.URL, error) {
@@ -37,8 +104,24 @@ func (p Push) url() (*url.URL, error) {
 	return url.Parse(p.Address)
 }
 
-// there says whether something still takes connections at the session's address. Without a port it cannot be told.
+// there says whether the session's push target is still alive.
 func (p Push) there() bool {
+	d := PushDriverFor(p.Driver)
+	return d != nil && d.Alive(p)
+}
+
+type antigravityPushDriver struct{}
+
+func (antigravityPushDriver) Name() string { return "antigravity" }
+func (antigravityPushDriver) MaxLine() int { return maxPushLine }
+
+func (antigravityPushDriver) Valid(p Push) bool {
+	u, err := p.url()
+	return err == nil && u.User == nil && loopback(u.Hostname()) && conversationID.MatchString(p.Conversation) &&
+		p.Token != "" && !strings.ContainsRune(p.Token, 0)
+}
+
+func (antigravityPushDriver) Alive(p Push) bool {
 	u, err := p.url()
 	if err != nil || u.Port() == "" {
 		return true
@@ -51,6 +134,14 @@ func (p Push) there() bool {
 		}
 	}
 	return false
+}
+
+func (antigravityPushDriver) Push(ctx context.Context, p Push, text string) error {
+	return pushAntigravity(ctx, p, text)
+}
+
+func init() {
+	RegisterPushDriver(antigravityPushDriver{})
 }
 
 // lookEvery is how often watch looks whether the Antigravity sessions are still open.

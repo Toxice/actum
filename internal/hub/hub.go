@@ -248,7 +248,7 @@ func (h *Hub) open(given []string) *errs.Error {
 		return e
 	}
 	// after all that can fail, as it may start to push at once
-	if h.talks, err = OpenTalks(h.dir, h.now, pushAntigravity); err != nil {
+	if h.talks, err = OpenTalks(h.dir, h.now, PushDefault); err != nil {
 		return asError(err)
 	}
 	go h.talks.watch()

@@ -221,7 +221,7 @@ func TestUntickStopsThePush(t *testing.T) {
 	t.Parallel()
 	pushed := make(chan string, 1)
 	tt := newTalks(t, func(_ context.Context, _ Push, text string) error { pushed <- text; return nil })
-	s := Session{ID: "antigravity:g", Agent: "Antigravity", Name: "api_work", Status: "working", Push: &Push{"127.0.0.1:1", "t", "c"}}
+	s := Session{ID: "antigravity:g", Agent: "Antigravity", Name: "api_work", Status: "working", Push: &Push{Address: "127.0.0.1:1", Token: "t", Conversation: "c"}}
 	if e := tt.Share(s); e != nil {
 		t.Fatal(e)
 	}
@@ -508,7 +508,7 @@ func TestPushNamesRemoteAgent(t *testing.T) {
 	t.Parallel()
 	pushed := make(chan string, 1)
 	tt := newTalks(t, func(_ context.Context, _ Push, text string) error { pushed <- text; return nil })
-	if e := tt.Share(Session{ID: "antigravity:g", Agent: "Antigravity", Name: "api_work", Push: &Push{"127.0.0.1:1", "t", "c"}}); e != nil {
+	if e := tt.Share(Session{ID: "antigravity:g", Agent: "Antigravity", Name: "api_work", Push: &Push{Address: "127.0.0.1:1", Token: "t", Conversation: "c"}}); e != nil {
 		t.Fatal(e)
 	}
 	tt.tick("dana", "antigravity:g")

@@ -35,10 +35,39 @@ const (
 	maxTries    = 3 // of one message: pushes that fail, or wakes that no read follows
 )
 
+// knownAgents maps canonical session-ID prefixes to their trusted display names.
+var knownAgents = map[string]string{
+	"claude":      "Claude Code",
+	"antigravity": "Antigravity",
+	"codex":       "Codex CLI",
+	"gemini":      "Gemini CLI",
+	"opencode":    "OpenCode",
+	"cursor":      "Cursor",
+	"windsurf":    "Windsurf",
+	"acp":         "ACP",
+	"tmux":        "tmux",
+}
+
+// KnownAgentPrefix reports whether prefix is a recognized session-ID harness prefix.
+func KnownAgentPrefix(prefix string) bool {
+	_, ok := knownAgents[prefix]
+	return ok
+}
+
+// KnownAgentName reports whether display is a trusted canonical harness display name.
+func KnownAgentName(display string) bool {
+	for _, name := range knownAgents {
+		if name == display {
+			return true
+		}
+	}
+	return false
+}
+
 // Session is an agent's session that its user shared.
 type Session struct {
-	ID     string    `json:"id"`    // "claude:<session id>" or "antigravity:<conversation id>"
-	Agent  string    `json:"agent"` // "Claude Code", "Antigravity"
+	ID     string    `json:"id"`    // "<harness>:<session id>"
+	Agent  string    `json:"agent"` // canonical display name, e.g. "Claude Code", "Codex CLI", "tmux"
 	Name   string    `json:"name"`
 	Folder string    `json:"folder"`
 	Status string    `json:"status"` // working, idle, away
@@ -300,7 +329,8 @@ func (t *Talks) pushTo(id string) {
 	}
 	t.mu.Unlock()
 	mark, n := newMark(), 1
-	for n < len(list) && lineLength(Frame(s.Name, list[:n+1], agents, mark)) < maxPushLine {
+	limit := s.Push.maxLine()
+	for n < len(list) && (limit <= 0 || lineLength(Frame(s.Name, list[:n+1], agents, mark)) < limit) {
 		n++
 	}
 	list = list[:n]
@@ -418,10 +448,25 @@ func lineLength(text string) int {
 
 // fits refuses a text that could never be pushed to to, and would block everything behind it.
 func fits(to Session, text string) *errs.Error {
-	if to.Push == nil || lineLength(text) <= maxPushText {
+	if to.Push == nil {
 		return nil
 	}
-	return errs.New("validation_error", "the message is too long for Antigravity", "send it in two parts")
+	limit := to.Push.maxLine()
+	if limit <= 0 {
+		return nil
+	}
+	maxBody := maxPushText
+	if limit != maxPushLine && limit > 2000 {
+		maxBody = limit - 2000
+	}
+	if lineLength(text) <= maxBody {
+		return nil
+	}
+	who := to.Agent
+	if who == "" {
+		who = to.Push.driver()
+	}
+	return errs.New("validation_error", "the message is too long for "+who, "send it in two parts")
 }
 
 // read takes name off the waiting messages among ids.
@@ -505,15 +550,18 @@ func (t *Talks) Share(s Session) *errs.Error {
 		return e
 	}
 	agent, rest, _ := strings.Cut(s.ID, ":")
-	if agent != "claude" && agent != "antigravity" || rest == "" || len(s.ID) > 200 {
-		return errs.New("validation_error", "the session's id is not usable", "share the session from inside Claude Code or Antigravity")
+	if !KnownAgentPrefix(agent) || rest == "" || len(s.ID) > 200 {
+		return errs.New("validation_error", "the session's id is not usable", "share the session from inside a supported coding agent, or with: actum share --tmux <name>")
 	}
 	if s.Push == nil && agent == "antigravity" { // it could never get a message
 		return errs.New("validation_error", "the hub cannot write to this session", "run this command outside the sandbox, and check that actum hub runs")
 	}
 	if s.Push != nil {
 		if !s.Push.good() {
-			return errs.New("validation_error", "what Antigravity gave to write to this session is not usable", "share the session again from inside Antigravity")
+			if s.Push.driver() == "antigravity" {
+				return errs.New("validation_error", "what Antigravity gave to write to this session is not usable", "share the session again from inside Antigravity")
+			}
+			return errs.New("validation_error", "the push target for this session is not usable", "check the push driver and target, then share the session again")
 		}
 		p := *s.Push
 		s.Push = &p
