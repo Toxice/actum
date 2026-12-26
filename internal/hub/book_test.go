@@ -48,7 +48,7 @@ func invited(t *testing.T, b *Book, name string) string {
 // connect runs invite, ask and confirm; the other side's key is "key-"+name.
 func connect(t *testing.T, b *Book, name string, perHour int) {
 	t.Helper()
-	id, _, e := b.Ask(invited(t, b, name), "Dana", "", fingerprint("key-"+name), "")
+	id, _, e := filed(b, invited(t, b, name), "Dana", "", fingerprint("key-"+name), "")
 	if e == nil {
 		_, e = b.Confirm(id, []string{"cook/plan"}, perHour)
 	}
@@ -61,7 +61,7 @@ func TestFullPath(t *testing.T) {
 	t.Parallel()
 	b, _, _ := newBook(t)
 	back := strings.Repeat("b", 43)
-	id, wait, e := b.Ask(invited(t, b, "dana"), "Dana C.", "https://Dana.example.com:8443/", fingerprint("k"), back)
+	id, wait, e := filed(b, invited(t, b, "dana"), "Dana C.", "https://Dana.example.com:8443/", fingerprint("k"), back)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -116,7 +116,7 @@ func TestBadInvite(t *testing.T) {
 	t.Parallel()
 	b, c, _ := newBook(t)
 	ask := func(code, key string) *errs.Error {
-		_, _, e := b.Ask(code, "x", "", fingerprint(key), "")
+		_, _, e := filed(b, code, "x", "", fingerprint(key), "")
 		return e
 	}
 	used, old := invited(t, b, "used"), invited(t, b, "old")
@@ -175,19 +175,19 @@ func TestAskForm(t *testing.T) {
 		{"a", "", fingerprint("key-first"), ""},
 	}
 	for _, x := range bad {
-		if _, _, e := b.Ask(c, x.said, x.address, x.hash, x.back); code(e) != "validation_error" {
+		if _, _, e := filed(b, c, x.said, x.address, x.hash, x.back); code(e) != "validation_error" {
 			t.Fatalf("%q %q %q %q: %v", x.said, x.address, x.hash, x.back, e)
 		}
 	}
 	// none of those used the invite up
-	if _, _, e := b.Ask(c, strings.Repeat("ד", 100), "http://127.0.0.1:7718/", good, ""); e != nil {
+	if _, _, e := filed(b, c, strings.Repeat("ד", 100), "http://127.0.0.1:7718/", good, ""); e != nil {
 		t.Fatal(e)
 	}
-	if _, _, e := b.Ask(invited(t, b, "eli"), "", "", good, ""); code(e) != "validation_error" {
+	if _, _, e := filed(b, invited(t, b, "eli"), "", "", good, ""); code(e) != "validation_error" {
 		t.Fatal("the key of a waiting request was taken again", e)
 	}
 	for i, a := range []string{"http://localhost", "http://[::1]:80", "https://a-b.example.com"} {
-		if _, _, e := b.Ask(invited(t, b, "n"+string(rune('a'+i))), "", a, fingerprint(a), ""); e != nil {
+		if _, _, e := filed(b, invited(t, b, "n"+string(rune('a'+i))), "", a, fingerprint(a), ""); e != nil {
 			t.Fatal(a, e)
 		}
 	}
@@ -208,7 +208,7 @@ func TestNames(t *testing.T) {
 		t.Fatal(e)
 	}
 	connect(t, b, "dana", 0)
-	if _, _, e := b.Ask(invited(t, b, "eli"), "", "", fingerprint("e"), ""); e != nil {
+	if _, _, e := filed(b, invited(t, b, "eli"), "", "", fingerprint("e"), ""); e != nil {
 		t.Fatal(e)
 	}
 	for _, n := range []string{"dana", "eli"} {
@@ -227,7 +227,7 @@ func TestNames(t *testing.T) {
 	if w, ok := b.Who(key); !ok || !w.Other || w.PerHour != 60 || len(w.Allowed) != 0 {
 		t.Fatalf("%+v %v", w, ok)
 	}
-	if _, _, e := b.Ask(c, "", "", fingerprint("b"), ""); code(e) != "bad_invite" {
+	if _, _, e := filed(b, c, "", "", fingerprint("b"), ""); code(e) != "bad_invite" {
 		t.Fatal(e)
 	}
 }
@@ -235,7 +235,7 @@ func TestNames(t *testing.T) {
 func TestConfirmRefuseUpdateRemove(t *testing.T) {
 	t.Parallel()
 	b, _, _ := newBook(t)
-	id, wait, e := b.Ask(invited(t, b, "dana"), "", "", fingerprint("k"), strings.Repeat("b", 43))
+	id, wait, e := filed(b, invited(t, b, "dana"), "", "", fingerprint("k"), strings.Repeat("b", 43))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -357,7 +357,7 @@ func TestForgetAndSevenDays(t *testing.T) {
 	if w, _ := b.Who("key-dana"); !slices.Equal(w.Allowed, []string{"cook/buy", "cooker/plan", "shop/plan"}) {
 		t.Fatal(w.Allowed)
 	}
-	id, wait, e := b.Ask(invited(t, b, "eli"), "", "", fingerprint("e"), "")
+	id, wait, e := filed(b, invited(t, b, "eli"), "", "", fingerprint("e"), "")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -383,7 +383,7 @@ func TestStored(t *testing.T) {
 	}
 	unused := invited(t, b, "later")
 	spent, back := invited(t, b, "dana"), strings.Repeat("b", 43)
-	id, wait, e := b.Ask(spent, "Dana", "https://d.example.com", fingerprint("k"), back)
+	id, wait, e := filed(b, spent, "Dana", "https://d.example.com", fingerprint("k"), back)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -416,7 +416,7 @@ func TestStored(t *testing.T) {
 	if len(conns) != 1 || !conns[0].Since.Equal(c.t) || len(reqs) != 1 || reqs[0].BackInvite != back {
 		t.Fatalf("%+v %+v", conns, reqs)
 	}
-	if _, _, e := b.Ask(unused, "", "", fingerprint("l"), ""); e != nil {
+	if _, _, e := filed(b, unused, "", "", fingerprint("l"), ""); e != nil {
 		t.Fatal(e)
 	}
 

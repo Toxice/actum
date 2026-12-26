@@ -14,8 +14,8 @@ func TestReach(t *testing.T) {
 	if l, err := List(dir); err != nil || len(l) != 0 {
 		t.Fatal(l, err)
 	}
-	dana := Reach{"dana", "https://dana.example", "k1"}
-	for _, r := range []Reach{{"yoav", "http://127.0.0.1:7718", "k2"}, {"dana", "https://old.example", "k0"}, dana} {
+	dana := Reach{Name: "dana", URL: "https://dana.example", Key: "k1", HubKey: "h1", SessionKey: "s1"}
+	for _, r := range []Reach{{Name: "yoav", URL: "http://127.0.0.1:7718", Key: "k2"}, {Name: "dana", URL: "https://old.example", Key: "k0"}, dana} {
 		if err := Put(dir, r); err != nil {
 			t.Fatal(err)
 		}
@@ -44,7 +44,7 @@ func TestDamagedFileIsAnError(t *testing.T) {
 	if _, err := List(dir); err == nil {
 		t.Error("List took it for empty")
 	}
-	if err := Put(dir, Reach{"dana", "u", "k"}); err == nil {
+	if err := Put(dir, Reach{Name: "dana", URL: "u", Key: "k"}); err == nil {
 		t.Error("Put overwrote it")
 	}
 	if _, err := Find(dir, "dana"); err == nil || err.Code == "unknown_peer" || err.Fix == "" {
@@ -60,7 +60,7 @@ func TestPutAtTheSameTime(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Go(func() {
-			if err := Put(dir, Reach{"p" + strconv.Itoa(i), "u", "k"}); err != nil {
+			if err := Put(dir, Reach{Name: "p" + strconv.Itoa(i), URL: "u", Key: "k"}); err != nil {
 				t.Error(err)
 			}
 		})

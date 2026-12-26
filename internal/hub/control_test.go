@@ -290,12 +290,12 @@ func TestControlConnections(t *testing.T) {
 	c.want(400, "POST", "/api/invites", `{"name":"dana","actions":["cook/echo"]}`) // chosen when confirming
 	var link struct{ Link string }
 	json.Unmarshal([]byte(c.want(200, "POST", "/api/invites", `{"name":"dana"}`)), &link)
-	origin, code, e := parseLink(link.Link)
+	origin, code, _, e := parseLink(link.Link)
 	if e != nil || origin != c.hub.address {
 		t.Fatal(link, e)
 	}
 	key := token()
-	if _, _, e := c.hub.book.Ask(code, "Dana", "http://127.0.0.1:9", hash(key), token()); e != nil {
+	if _, _, e := filed(c.hub.book, code, "Dana", "http://127.0.0.1:9", hash(key), token()); e != nil {
 		t.Fatal(e)
 	}
 	s := c.state()

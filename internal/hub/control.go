@@ -109,6 +109,7 @@ type PendingLink struct {
 	Address string    `json:"address"`
 	State   string    `json:"state"` // waiting, refused, failed
 	Asked   time.Time `json:"asked"`
+	Check   string    `json:"check,omitempty"` // the code that both people see
 }
 
 type Reachable struct {
@@ -507,7 +508,7 @@ func (h *Hub) state() State {
 		problem(e)
 	}
 	for _, p := range asked {
-		s.Pending = append(s.Pending, PendingLink{p.Name, p.URL, p.State, p.Asked})
+		s.Pending = append(s.Pending, PendingLink{p.Name, p.URL, p.State, p.Asked, p.Check})
 	}
 	reach, err := peers.List(h.dir)
 	if err != nil {
@@ -577,7 +578,7 @@ func (h *Hub) invite(f inviteForm) (Invitation, *errs.Error) {
 		if e != nil {
 			return Invitation{}, e
 		}
-		return Invitation{Link: h.doorAddress() + "/connect#" + code, Moved: true}, nil
+		return Invitation{Link: h.link(code), Moved: true}, nil
 	}
 	// a new person under a name that we reach would share what the old one can do
 	_, unreached := peers.Find(h.dir, f.Name)
@@ -595,7 +596,7 @@ func (h *Hub) invite(f inviteForm) (Invitation, *errs.Error) {
 		if e != nil {
 			return Invitation{}, e
 		}
-		return Invitation{Link: h.doorAddress() + "/connect#" + code}, nil
+		return Invitation{Link: h.link(code)}, nil
 	}
 	key, e := h.book.AddOther(f.Name)
 	if e != nil {

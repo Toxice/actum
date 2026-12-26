@@ -19,6 +19,7 @@ import (
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/peers"
+	"github.com/toxice/actum/internal/seal"
 )
 
 // Set before any server starts, once for every test of the package.
@@ -43,6 +44,8 @@ type side struct {
 	down    atomic.Bool
 	lose    atomic.Pointer[func(asked, answered string) bool]
 	asked   atomic.Int32 // fetches that came in
+	rawMu   sync.Mutex
+	raw     bytes.Buffer // all that the tunnel sees
 	stop    func()       // ends meet
 	session string       // the id of the one session it shares
 	name    string       // of that session
@@ -61,7 +64,8 @@ func newSide(t *testing.T, account, session, other string) *side {
 		if s.down.Load() {
 			panic(http.ErrAbortHandler)
 		}
-		if strings.Contains(string(body), "actum/fetch") {
+		plain, answerKey := s.inside(r.URL.Path, body)
+		if strings.Contains(plain, "actum/fetch") {
 			s.asked.Add(1)
 		}
 		q, err := http.NewRequestWithContext(r.Context(), r.Method, s.s.URL+r.URL.RequestURI(), bytes.NewReader(body))
@@ -75,9 +79,16 @@ func newSide(t *testing.T, account, session, other string) *side {
 		}
 		defer resp.Body.Close()
 		got, err := io.ReadAll(resp.Body)
-		if lose := s.lose.Load(); err != nil || s.down.Load() || lose != nil && (*lose)(string(body), string(got)) {
+		if lose := s.lose.Load(); err != nil || s.down.Load() || lose != nil && (*lose)(plain, s.insideAnswer(answerKey, got)) {
 			panic(http.ErrAbortHandler)
 		}
+		s.rawMu.Lock()
+		s.raw.WriteString(r.URL.String())
+		_ = r.Header.Write(&s.raw)
+		s.raw.Write(body)
+		_ = resp.Header.Write(&s.raw)
+		s.raw.Write(got)
+		s.rawMu.Unlock()
 		for k, v := range resp.Header {
 			w.Header()[k] = v
 		}
@@ -94,6 +105,31 @@ func newSide(t *testing.T, account, session, other string) *side {
 	return s
 }
 
+// inside is what a request to s holds, when it is sealed for s; else the request as it is.
+func (s *side) inside(route string, data []byte) (plain string, answerKey []byte) {
+	r := bytes.NewReader(data)
+	o, err := s.hub.seal.Open(route, r)
+	if err != nil {
+		return string(data), nil
+	}
+	body, _ := o.Body(r, 8<<20)
+	return string(body), o.AnswerKey
+}
+
+func (s *side) insideAnswer(answerKey, data []byte) string {
+	if plain, err := seal.OpenAnswer(answerKey, data); err == nil {
+		return string(plain)
+	}
+	return string(data)
+}
+
+// wire is all that went to and from s, as the tunnel sees it.
+func (s *side) wire() string {
+	s.rawMu.Lock()
+	defer s.rawMu.Unlock()
+	return s.raw.String()
+}
+
 func (s *side) run(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	gone := make(chan struct{})
@@ -106,7 +142,7 @@ func (s *side) run(t *testing.T) {
 // join has b connect to a, and a confirm it.
 func join(t *testing.T, a, b *side) {
 	t.Helper()
-	if e := b.hub.Connect(a.front.URL+"/connect#"+invited(t, a.hub.book, "bob"), "alice", false); e != nil {
+	if e := b.hub.Connect(a.linkFor("bob"), "alice", false); e != nil {
 		t.Fatal(e)
 	}
 	if e := a.hub.confirm(a.request().ID, nil, nil, 0, false); e != nil {
@@ -254,7 +290,7 @@ func (s *side) rpc(key, body string) reply { return s.do("POST", "/sessions", ke
 func TestNothingCrossesWithoutATick(t *testing.T) {
 	t.Parallel()
 	a, b := newSide(t, "Alice", "api_work", "bob"), newSide(t, "Bob", "web_page", "alice")
-	if e := b.hub.Connect(a.front.URL+"/connect#"+invited(t, a.hub.book, "bob"), "alice", false); e != nil {
+	if e := b.hub.Connect(a.linkFor("bob"), "alice", false); e != nil {
 		t.Fatal(e)
 	}
 	waiting, _ := b.hub.loadPending()
@@ -345,7 +381,7 @@ func TestNewPersonStartsClean(t *testing.T) {
 func TestConfirmTicks(t *testing.T) {
 	t.Parallel()
 	a, b := newSide(t, "Alice", "api_work", "bob"), newSide(t, "Bob", "web_page", "alice")
-	if e := b.hub.Connect(a.front.URL+"/connect#"+invited(t, a.hub.book, "bob"), "alice", false); e != nil {
+	if e := b.hub.Connect(a.linkFor("bob"), "alice", false); e != nil {
 		t.Fatal(e)
 	}
 	if e := a.hub.confirm(a.request().ID, nil, []string{a.session}, 0, false); e != nil {
@@ -512,15 +548,16 @@ func TestHubStopsWithAHeldFetch(t *testing.T) { // not parallel: ACTUM_HUB_DIR
 	if e != nil {
 		t.Fatal(e)
 	}
-	origin, invite, e := parseLink(got.Link)
+	origin, invite, hubKey, e := parseLink(got.Link)
 	if e != nil {
 		t.Fatal(e)
 	}
 	key := token()
 	var asked struct{ ID string }
-	body, _ := json.Marshal(joinForm{Invite: invite, KeyHash: hash(key)})
-	if _, err := toHub(ctx, "POST", origin+"/connect", "", body, 202, linkAnswer, &asked); err != nil {
-		t.Fatal(err)
+	player := &Hub{now: time.Now}
+	joined, _, err := player.toLink(ctx, origin, "/connect", hubKey, seal.Head{}, []byte(joinBody(invite, key)))
+	if err != nil || json.Unmarshal(joined.Body, &asked) != nil {
+		t.Fatal(joined.Status, err)
 	}
 	if e := c.Confirm(asked.ID, nil, nil, 0, false); e != nil {
 		t.Fatal(e)
@@ -967,7 +1004,7 @@ func TestPostingLooksAtReach(t *testing.T) {
 func TestSettleTwiceKeepsTicks(t *testing.T) {
 	t.Parallel()
 	a, b := newSide(t, "Alice", "api_work", "bob"), newSide(t, "Bob", "web_page", "alice")
-	if e := b.hub.Connect(a.front.URL+"/connect#"+invited(t, a.hub.book, "bob"), "alice", false); e != nil {
+	if e := b.hub.Connect(a.linkFor("bob"), "alice", false); e != nil {
 		t.Fatal(e)
 	}
 	before, err := os.ReadFile(b.hub.pendingPath())

@@ -24,6 +24,7 @@ import (
 
 	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/hub"
+	"github.com/toxice/actum/internal/seal"
 )
 
 // The test program is also the fake agy: it writes down the text it was given.
@@ -418,8 +419,38 @@ func TestSendToAFriend(t *testing.T) {
 		t.Fatal(e)
 	}
 	origin, code, _ := strings.Cut(got.Link, "/connect#")
+	code, hubKey, _ := strings.Cut(code, ".")
+	ours, err := seal.LoadKey(filepath.Join(t.TempDir(), "hub_key.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	key := strings.Repeat("k", 43)
-	hash := sha256.Sum256([]byte(key))
+	hash := func(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
+	sealed := func(path, key, body string) string {
+		t.Helper()
+		data, answerKey, err := seal.Request(hubKey, path, seal.Head{Key: key, Time: time.Now().Unix()}, []byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.Post(origin+path, seal.ContentType, bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var inside struct {
+			Status int
+			Body   json.RawMessage
+		}
+		plain, err := seal.OpenAnswer(answerKey, raw)
+		if err != nil || json.Unmarshal(plain, &inside) != nil || inside.Status/100 != 2 {
+			t.Fatal(resp.StatusCode, string(raw), string(plain), err)
+		}
+		return string(inside.Body)
+	}
 	post := func(path, body string) string {
 		t.Helper()
 		q, err := http.NewRequest("POST", origin+path, strings.NewReader(body))
@@ -440,7 +471,7 @@ func TestSendToAFriend(t *testing.T) {
 		return string(data)
 	}
 	var asked struct{ ID string }
-	if err := json.Unmarshal([]byte(post("/connect", `{"invite":"`+code+`","key_hash":"`+hex.EncodeToString(hash[:])+`"}`)), &asked); err != nil {
+	if err := json.Unmarshal([]byte(sealed("/connect", "", `{"invite":"`+code+`","key_hash":"`+hash(key)+`","session_hash":"`+hash("s"+key)+`","hub_key":"`+ours.Public()+`"}`)), &asked); err != nil {
 		t.Fatal(err)
 	}
 	if e := c.Confirm(asked.ID, nil, nil, 0, false); e != nil {

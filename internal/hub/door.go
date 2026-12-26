@@ -6,9 +6,7 @@ package hub
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
-	"mime"
 	"net/http"
 	"path"
 	"slices"
@@ -53,9 +51,11 @@ type keyed func(w http.ResponseWriter, r *http.Request, c Connection, key string
 func (h *Hub) door() http.Handler {
 	d := &door{Hub: h, held: map[string]int{}}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /connect", d.connect)
-	mux.HandleFunc("GET /connect/status", d.status)
-	mux.HandleFunc("POST /connect/moved", d.moved)
+	for path, serve := range map[string]func(*http.Request, *sealedCall) sealedReply{
+		"/connect": d.connect, "/connect/status": d.status, "/connect/moved": d.moved,
+	} {
+		mux.HandleFunc("POST "+path, d.sealed(path, sealedRoute{most: connectBody, serve: serve}))
+	}
 	mux.HandleFunc("GET /hello", d.hello)
 	mux.HandleFunc("GET /offers", d.withKey(d.offers))
 	mux.HandleFunc("POST /sessions", d.sessions)
@@ -288,6 +288,9 @@ type joinForm struct {
 	Address    string `json:"address"`
 	KeyHash    string `json:"key_hash"`
 	BackInvite string `json:"back_invite"`
+
+	SessionHash string `json:"session_hash"`
+	HubKey      string `json:"hub_key"` // of the hub that asks
 }
 
 // wait is how long /connect stays closed after too many failures. The caller holds joins.
@@ -309,7 +312,7 @@ func (d *door) join(form *joinForm) (id, code string, retry time.Duration, e *er
 	if form == nil {
 		e = errs.New("validation_error", "the request is not usable", "send a JSON object of at most 16 KB as application/json")
 	} else {
-		id, code, e = d.book.Ask(form.Invite, form.Name, form.Address, form.KeyHash, form.BackInvite)
+		id, code, e = d.book.Ask(*form, d.seal.Public())
 	}
 	if e != nil {
 		if retry = d.wait(); retry == 0 {
@@ -319,13 +322,10 @@ func (d *door) join(form *joinForm) (id, code string, retry time.Duration, e *er
 	return
 }
 
-func (d *door) connect(w http.ResponseWriter, r *http.Request) {
-	var form *joinForm // the body is read outside the lock: it may come slowly
-	if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct == "application/json" {
-		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, connectBody))
-		if err != nil || json.Unmarshal(raw, &form) != nil {
-			form = nil
-		}
+func (d *door) connect(_ *http.Request, c *sealedCall) sealedReply {
+	var form *joinForm
+	if json.Unmarshal(c.body, &form) != nil {
+		form = nil
 	}
 	id, code, retry, e := d.join(form)
 	if e == nil {
@@ -333,27 +333,35 @@ func (d *door) connect(w http.ResponseWriter, r *http.Request) {
 		if i := slices.IndexFunc(requests, func(q Request) bool { return q.ID == id }); i >= 0 {
 			d.note("asked", requests[i].Name)
 		}
+		return say(http.StatusAccepted, map[string]string{"id": id, "wait": code})
 	}
+	return joinRefused(e, retry, "a request to connect cannot be filed")
+}
+
+// joinRefused is the answer to a failure at /connect or /connect/moved. what is for the log only.
+func joinRefused(e *errs.Error, retry time.Duration, what string) sealedReply {
 	switch {
 	case retry > 0:
-		tooMany(w, retry, "too many requests to connect have failed")
-	case e == nil:
-		answer(w, http.StatusAccepted, map[string]string{"id": id, "wait": code})
+		r := sayError(http.StatusTooManyRequests, "too_many_requests")
+		r.Retry = serve.Seconds(retry)
+		return r
 	case e.Code == "validation_error":
-		refuse(w, http.StatusBadRequest, e.Code, e.Message, e.Fix)
+		return sayError(http.StatusBadRequest, e.Code)
 	case e.Code == "bad_invite":
-		refuse(w, http.StatusForbidden, e.Code, e.Message, e.Fix)
+		return sayError(http.StatusForbidden, e.Code)
 	default: // its text names files of this computer
-		log.Printf("a request to connect cannot be filed: %v", e)
-		refuse(w, http.StatusInternalServerError, "internal_error", "the request cannot be filed", "tell the owner of this hub")
+		log.Printf("%s: %v", what, e)
+		return sayError(http.StatusInternalServerError, "internal_error")
 	}
 }
 
-func (d *door) status(w http.ResponseWriter, r *http.Request) {
-	state, ok := d.book.Status(r.URL.Query().Get("id"), serve.Bearer(r))
+// status tells whoever holds the waiting code of a request what became of it.
+func (d *door) status(_ *http.Request, c *sealedCall) sealedReply {
+	var f struct{ ID string }
+	_ = json.Unmarshal(c.body, &f) // without an id there is no such request
+	state, ok := d.book.Status(f.ID, c.head.Key)
 	if !ok {
-		unauthorized(w)
-		return
+		return sayError(http.StatusUnauthorized, "unauthorized")
 	}
-	answer(w, http.StatusOK, map[string]string{"state": state})
+	return say(http.StatusOK, map[string]string{"state": state})
 }

@@ -93,7 +93,7 @@ func TestActivityNotes(t *testing.T) {
 		}
 		return strings.Join(out, ", ")
 	}
-	link := func() string { return a.front.URL + "/connect#" + invited(t, a.hub.book, "bob") }
+	link := func() string { return a.linkFor("bob") }
 	first := link()
 	if e := b.hub.Connect(first, "alice", false); e != nil {
 		t.Fatal(e)

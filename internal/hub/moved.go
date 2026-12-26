@@ -9,9 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"io"
-	"log"
-	"mime"
 	"net/http"
 	"slices"
 	"strconv"
@@ -19,6 +16,7 @@ import (
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/peers"
+	"github.com/toxice/actum/internal/seal"
 )
 
 // InviteMoved is a code for someone who is connected already. It works once, for 24 hours, and Ask refuses it.
@@ -67,18 +65,14 @@ type movedForm struct {
 }
 
 // moved is POST /connect/moved. Failures count with those of /connect.
-func (d *door) moved(w http.ResponseWriter, r *http.Request) {
+func (d *door) moved(_ *http.Request, c *sealedCall) sealedReply {
 	var f movedForm
-	usable := false
-	if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct == "application/json" {
-		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, connectBody))
-		usable = err == nil && json.Unmarshal(raw, &f) == nil && ourCode.MatchString(f.Nonce)
-	}
+	usable := json.Unmarshal(c.body, &f) == nil && ourCode.MatchString(f.Nonce)
 	address := d.doorAddress() // ours, never one the caller says: so a hub in between proves nothing
 	d.joins.Lock()
 	var keyHash string
 	var retry time.Duration
-	e := errs.New("validation_error", "the request is not usable", "send a JSON object of at most 16 KB as application/json")
+	e := errs.New("validation_error", "the request is not usable", "send a JSON object of at most 16 KB")
 	if usable {
 		keyHash, e = d.book.useMoved(f.Invite)
 	}
@@ -88,26 +82,24 @@ func (d *door) moved(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	d.joins.Unlock()
-	switch {
-	case retry > 0:
-		tooMany(w, retry, "too many requests to connect have failed")
-	case e == nil:
-		answer(w, http.StatusOK, map[string]string{"proof": proof(keyHash, f.Nonce, address)})
-	case e.Code == "validation_error":
-		refuse(w, http.StatusBadRequest, e.Code, e.Message, e.Fix)
-	case e.Code == "bad_invite":
-		refuse(w, http.StatusForbidden, e.Code, e.Message, e.Fix)
-	default: // its text names files of this computer
-		log.Printf("a changed address cannot be confirmed: %v", e)
-		refuse(w, http.StatusInternalServerError, "internal_error", "the request cannot be answered", "tell the owner of this hub")
+	if e != nil {
+		return joinRefused(e, retry, "a changed address cannot be confirmed")
 	}
+	return say(http.StatusOK, map[string]string{"proof": proof(keyHash, f.Nonce, address)})
 }
 
 // newAddress follows a new link of someone we reach already: only the address changes.
 func (h *Hub) newAddress(link string, old peers.Reach) *errs.Error {
-	origin, code, e := parseLink(link)
+	origin, code, hubKey, e := parseLink(link)
 	if e != nil {
 		return e
+	}
+	if old.HubKey == "" {
+		return errs.New("duplicate_name", "the connection to "+strconv.Quote(old.Name)+" is from an older ActumHub",
+			"connect again: forget "+old.Name+" first, then use the link again")
+	}
+	if hubKey != old.HubKey { // nothing is asked there, as only the hub with the old key can be theirs
+		return errs.New("a2a_error", "this link is not from the hub of "+old.Name, "nothing was changed and nothing was sent; for someone new choose another name, else ask "+old.Name+" for a new link, over a way you trust")
 	}
 	nonce := token()
 	body, err := json.Marshal(movedForm{code, nonce})
@@ -115,16 +107,24 @@ func (h *Hub) newAddress(link string, old peers.Reach) *errs.Error {
 		return errs.New("internal_error", "the request cannot be written", "try again")
 	}
 	var got struct{ Proof string }
-	status, err := toHub(context.Background(), "POST", origin+"/connect/moved", "", body, http.StatusOK, linkAnswer, &got)
-	switch {
-	case status == 0:
+	reply, sealed, err := h.toLink(context.Background(), origin, "/connect/moved", hubKey, seal.Head{}, body)
+	status := reply.Status
+	if sealed && status == http.StatusOK && json.Unmarshal(reply.Body, &got) != nil {
+		sealed = false
+	}
+	switch minutes, off := h.clockOff(reply); {
+	case err != nil:
 		return unreachable()
+	case sealed && off:
+		return wrongClock(minutes)
+	case !sealed:
+		return notTheirHub(status)
 	case status == http.StatusForbidden:
 		return errs.New("duplicate_name", "you are connected as "+strconv.Quote(old.Name)+" already",
 			"ask them for a new link for a changed address, or choose another name for someone new; for the same name, forget them on the page first (o opens it), then connect again")
 	case status == http.StatusTooManyRequests:
 		return errs.New("too_many_requests", "the other hub takes no requests right now", "wait a minute and try again")
-	case status != http.StatusOK || err != nil:
+	case status != http.StatusOK:
 		return errs.New("a2a_error", "the address does not answer as a hub (status "+strconv.Itoa(status)+")", "check that both hubs are up to date")
 	case !hmac.Equal([]byte(got.Proof), []byte(proof(hash(old.Key), nonce, origin))):
 		return errs.New("a2a_error", "the hub at this link did not prove that it is "+old.Name+"'s",

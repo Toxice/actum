@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/hub"
 	"github.com/toxice/actum/internal/peers"
+	"github.com/toxice/actum/internal/seal"
 )
 
 func TestOpenCommand(t *testing.T) {
@@ -80,20 +82,30 @@ func TestOpenCommandSeesItClosed(t *testing.T) {
 
 func TestConnectSavesANewAddress(t *testing.T) {
 	testHub(t)
+	theirKey, err := seal.LoadKey(filepath.Join(t.TempDir(), "hub_key.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	their := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		o, err := theirKey.Open(r.URL.Path, r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		body, _ := o.Body(r.Body, 16<<10)
 		var f struct{ Nonce string }
-		json.NewDecoder(r.Body).Decode(&f)
+		json.Unmarshal(body, &f)
 		m := hmac.New(sha256.New, []byte(fmt.Sprintf("%x", sha256.Sum256([]byte("our-key")))))
 		m.Write([]byte(f.Nonce + "\n" + "http://" + r.Host))
-		fmt.Fprintf(w, `{"proof":"%x"}`, m.Sum(nil))
+		w.Write(seal.Answer(o.AnswerKey, fmt.Appendf(nil, `{"status":200,"body":{"proof":"%x"}}`, m.Sum(nil))))
 	}))
 	defer their.Close()
 	dir := os.Getenv("ACTUM_HUB_DIR")
-	if err := peers.Put(dir, peers.Reach{Name: "dana", URL: "http://127.0.0.1:1", Key: "our-key"}); err != nil {
+	if err := peers.Put(dir, peers.Reach{Name: "dana", URL: "http://127.0.0.1:1", Key: "our-key", HubKey: theirKey.Public()}); err != nil {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
-	code := cmdConnect([]string{their.URL + "/connect#" + strings.Repeat("a", 43), "--as", "dana"}, &out, &errOut)
+	code := cmdConnect([]string{their.URL + "/connect#" + strings.Repeat("a", 43) + "." + theirKey.Public(), "--as", "dana"}, &out, &errOut)
 	if code != 0 || out.String() != "Saved the new address of dana.\n" {
 		t.Fatal(code, out.String(), errOut.String())
 	}

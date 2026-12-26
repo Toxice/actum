@@ -23,6 +23,10 @@ type Reach struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
 	Key  string `json:"key"`
+	// HubKey is the public key of that hub, and SessionKey what we say to be let in to its sessions. Both are empty for
+	// a connection made with an ActumHub before 0.4, which has no sessions.
+	HubKey     string `json:"hub_key,omitempty"`
+	SessionKey string `json:"session_key,omitempty"`
 }
 
 // Dir is the hub folder: ACTUM_HUB_DIR, else ~/.actum/hub. It is absolute and need not exist.

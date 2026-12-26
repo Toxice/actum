@@ -72,7 +72,7 @@ func newDoorRig(t *testing.T) *doorRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &Hub{book: book, tasks: tasks, agents: g.agents(g.write("cook.act", doorProg)), activity: activity, now: clock.now}
+	h := &Hub{seal: newSealKey(t), book: book, tasks: tasks, agents: g.agents(g.write("cook.act", doorProg)), activity: activity, now: clock.now}
 	if h.talks, err = OpenTalks(dir, clock.now, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func newDoorRig(t *testing.T) *doorRig {
 func (d *doorRig) connected(name string, perHour int, actions ...string) string {
 	d.t.Helper()
 	key := token()
-	id, _, e := d.hub.book.Ask(invited(d.t, d.hub.book, name), "", "", fingerprint(key), "")
+	id, _, e := filed(d.hub.book, invited(d.t, d.hub.book, name), "", "", fingerprint(key), "")
 	if e != nil {
 		d.t.Fatal(e)
 	}
@@ -425,20 +425,20 @@ func TestDoorConnect(t *testing.T) {
 	t.Parallel()
 	d := newDoorRig(t)
 	body := func(code, key string) string {
-		return `{"invite":"` + code + `","name":"Dana","address":"","key_hash":"` + fingerprint(key) + `","back_invite":"","later":1}`
+		return strings.Replace(joinBody(code, key), "{", `{"later":1,`, 1)
 	}
 	code := invited(t, d.hub.book, "dana")
-	r := d.do("POST", "/connect", "", body(code, "k"))
+	r := d.sealedDo("/connect", "", body(code, "k"))
 	var asked struct{ ID, Wait string }
 	if r.status != 202 || json.Unmarshal([]byte(r.body), &asked) != nil || asked.ID == "" || asked.Wait == "" {
 		t.Fatal(r)
 	}
-	status := func(wait string) reply { return d.do("GET", "/connect/status?id="+asked.ID, wait, "") }
-	if r := status(asked.Wait); r.status != 200 || r.body != `{"state":"waiting"}`+"\n" {
+	status := func(wait string) reply { return d.sealedDo("/connect/status", wait, `{"id":"`+asked.ID+`"}`) }
+	if r := status(asked.Wait); r.status != 200 || r.body != `{"state":"waiting"}` {
 		t.Error(r)
 	}
 	for _, w := range []string{"", "wrong"} {
-		if r := status(w); r.status != 401 || r.header.Get("WWW-Authenticate") != "Bearer" {
+		if r := status(w); r.status != 401 {
 			t.Error(r)
 		}
 	}
@@ -451,30 +451,30 @@ func TestDoorConnect(t *testing.T) {
 
 	good := invited(t, d.hub.book, "yoav")
 	for i, bad := range []string{"", "null", "[]", `{"invite":1}`, body(good, "k2") + strings.Repeat(" ", 16<<10), `{"invite":"` + good + `"}`} {
-		if r := d.do("POST", "/connect", "", bad); r.status != 400 || !strings.HasPrefix(r.body, `{"error":{"code":"validation_error"`) || strings.Contains(r.body, good) {
+		if r := d.sealedDo("/connect", "", bad); r.status != 400 || !strings.HasPrefix(r.body, `{"error":{"code":"validation_error"`) || strings.Contains(r.body, good) {
 			t.Error(i, r)
 		}
 	}
-	if r := d.do("POST", "/connect", "", body(good, "k2"), "Content-Type", "text/plain"); r.status != 400 {
+	if r := d.do("POST", "/connect", "", body(good, "k2"), "Content-Type", "text/plain"); r.status != 415 {
 		t.Error(r)
 	}
-	for i := 7; i < 30; i++ {
-		if r := d.do("POST", "/connect", "", body(code, "k3")); r.status != 403 || !strings.Contains(r.body, `"bad_invite"`) {
+	for i := 6; i < 30; i++ {
+		if r := d.sealedDo("/connect", "", body(code, "k3")); r.status != 403 || !strings.Contains(r.body, `"bad_invite"`) {
 			t.Fatal(i, r)
 		}
 	}
 	d.clock.add(500 * time.Millisecond)
 	for _, b := range []string{body(code, "k3"), body(good, "k2") + strings.Repeat(" ", 16<<10), `{"invite":"` + good + `"}`, ""} {
-		if r := d.do("POST", "/connect", "", b); r.status != 429 || r.header.Get("Retry-After") != "60" {
+		if r := d.sealedDo("/connect", "", b); r.status != 429 || r.header.Get("Retry-After") != "60" {
 			t.Fatal(r)
 		}
 	}
 	// a stranger's failures must not keep a friend out
-	if r := d.do("POST", "/connect", "", body(good, "k2")); r.status != 202 {
+	if r := d.sealedDo("/connect", "", body(good, "k2")); r.status != 202 {
 		t.Fatal(r)
 	}
 	d.clock.add(time.Minute)
-	if r := d.do("POST", "/connect", "", body(code, "k3")); r.status != 403 {
+	if r := d.sealedDo("/connect", "", body(code, "k3")); r.status != 403 {
 		t.Error(r)
 	}
 }
@@ -485,7 +485,7 @@ func TestDoorConnectAtOnce(t *testing.T) {
 	d := newDoorRig(t)
 	var all []func() reply
 	for range 40 {
-		all = append(all, d.held("/connect", "", `{"invite":"no","key_hash":"`+fingerprint("k")+`"}`))
+		all = append(all, func() reply { return d.sealedDo("/connect", "", joinBody("no", "k")) })
 	}
 	got := make(chan int, len(all))
 	for _, finish := range all {
@@ -505,8 +505,8 @@ func TestDoorConnectCannotSave(t *testing.T) {
 	d := newDoorRig(t)
 	code := invited(t, d.hub.book, "dana")
 	d.hub.book.path = filepath.Join(d.dir, "no", "such", "hub.json")
-	r := d.do("POST", "/connect", "", `{"invite":"`+code+`","key_hash":"`+fingerprint("k")+`"}`)
-	if r.status != 500 || r.body != `{"error":{"code":"internal_error","message":"the request cannot be filed","fix":"tell the owner of this hub"}}`+"\n" {
+	r := d.sealedDo("/connect", "", joinBody(code, "k"))
+	if r.status != 500 || r.body != `{"error":{"code":"internal_error"}}` {
 		t.Error(r)
 	}
 }
@@ -539,7 +539,7 @@ func TestDoorAsk(t *testing.T) {
 func TestDoorShortKeyIsNotHidden(t *testing.T) {
 	t.Parallel()
 	d := newDoorRig(t)
-	id, _, e := d.hub.book.Ask(invited(t, d.hub.book, "dana"), "", "", fingerprint("e"), "")
+	id, _, e := filed(d.hub.book, invited(t, d.hub.book, "dana"), "", "", fingerprint("e"), "")
 	if e != nil {
 		t.Fatal(e)
 	}

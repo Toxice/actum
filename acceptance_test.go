@@ -27,6 +27,7 @@ import (
 	"github.com/toxice/actum/internal/guide"
 	"github.com/toxice/actum/internal/hub"
 	"github.com/toxice/actum/internal/parser"
+	"github.com/toxice/actum/internal/seal"
 	"github.com/toxice/actum/internal/steps"
 )
 
@@ -749,6 +750,30 @@ func askDay(t *testing.T, h *hubProc, key, day string) string {
 	return answerText(got)
 }
 
+// joinSealed uses link as another hub would, with new keys, and gives the status inside the envelope.
+func joinSealed(t *testing.T, link string) int {
+	t.Helper()
+	origin, rest, _ := strings.Cut(link, "/connect#")
+	code, hubKey, _ := strings.Cut(rest, ".")
+	ours, err := seal.LoadKey(filepath.Join(t.TempDir(), "hub_key.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := func(s string) string { h := sha256.Sum256([]byte(ours.Public() + s)); return hex.EncodeToString(h[:]) }
+	form := fmt.Sprintf(`{"invite":%q,"name":"x","address":"http://127.0.0.1:9","key_hash":%q,"session_hash":%q,"hub_key":%q}`, code, hash("k"), hash("s"), ours.Public())
+	data, answerKey, err := seal.Request(hubKey, "/connect", seal.Head{Time: time.Now().Unix()}, []byte(form))
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, got := httpDo(t, http.MethodPost, origin+"/connect", map[string]string{"Content-Type": seal.ContentType}, string(data))
+	var inside struct{ Status int }
+	plain, err := seal.OpenAnswer(answerKey, got)
+	if err != nil || json.Unmarshal(plain, &inside) != nil {
+		t.Fatalf("status %d, and the answer is not sealed: %v", status, err)
+	}
+	return inside.Status
+}
+
 // TestTwoHubs: hub A offers its calendar, hub B connects to it with the invite, A confirms with a tick, and the
 // program of B asks the calendar through its hub and prints the answer.
 func TestTwoHubs(t *testing.T) {
@@ -915,14 +940,10 @@ func TestHubAttacks(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		sum := sha256.Sum256([]byte(strings.Repeat("k", 32)))
-		form := fmt.Sprintf(`{"invite":%q,"name":"frank","address":"http://127.0.0.1:9","key_hash":%q,"back_invite":""}`,
-			inv.Link[strings.LastIndex(inv.Link, "#")+1:], hex.EncodeToString(sum[:]))
-		join := map[string]string{"Content-Type": "application/json"}
-		if status, _ := httpDo(t, http.MethodPost, door+"/connect", join, form); status != http.StatusAccepted {
+		if status := joinSealed(t, inv.Link); status != http.StatusAccepted {
 			t.Fatalf("first use: status %d, want 202", status)
 		}
-		if status, _ := httpDo(t, http.MethodPost, door+"/connect", join, form); status != http.StatusForbidden {
+		if status := joinSealed(t, inv.Link); status != http.StatusForbidden {
 			t.Errorf("second use: status %d, want 403", status)
 		}
 		st, e := dial(t, h.dir).State()
@@ -992,10 +1013,7 @@ func TestHubAttacks(t *testing.T) {
 		if !ok {
 			t.Fatalf("the hub did not start again\n%s", out)
 		}
-		sum := sha256.Sum256([]byte(strings.Repeat("g", 32)))
-		form := fmt.Sprintf(`{"invite":%q,"name":"gina","address":"http://127.0.0.1:9","key_hash":%q,"back_invite":""}`,
-			inv.Link[strings.LastIndex(inv.Link, "#")+1:], hex.EncodeToString(sum[:]))
-		if status, _ := httpDo(t, http.MethodPost, h.door()+"/connect", map[string]string{"Content-Type": "application/json"}, form); status != http.StatusForbidden {
+		if status := joinSealed(t, inv.Link); status != http.StatusForbidden {
 			t.Errorf("an expired invite: status %d, want 403", status)
 		}
 		st, e := dial(t, h.dir).State()

@@ -26,6 +26,7 @@ import (
 
 	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/seal"
 )
 
 const (
@@ -44,6 +45,10 @@ type Connection struct {
 	PerHour int       `json:"per_hour"`
 	Paused  bool      `json:"paused,omitempty"`
 	Since   time.Time `json:"since"`
+
+	// both are empty for a connection of before 0.4 and for one that is not an Actum hub: it has no sessions
+	SessionHash string `json:"session_hash,omitempty"` // of the key for sessions
+	HubKey      string `json:"hub_key,omitempty"`      // the public key of their hub
 }
 
 // Request is an invite that was used and waits for the user. State: waiting, confirmed, refused.
@@ -57,6 +62,11 @@ type Request struct {
 	BackInvite string    `json:"back_invite,omitempty"` // a code for their hub, so readable until answered
 	State      string    `json:"state"`
 	Asked      time.Time `json:"asked"`
+
+	SessionHash string `json:"session_hash,omitempty"`
+	HubKey      string `json:"hub_key,omitempty"`
+	Check       string `json:"check,omitempty"` // the code that both people see
+	Back        bool   `json:"back,omitempty"`  // made with an invite that our own request took along
 }
 
 type invite struct {
@@ -262,7 +272,9 @@ func checkAddress(address string) (string, *errs.Error) {
 }
 
 // Ask uses an invite up and files a request. The form is checked first, so a bad form says nothing about the code.
-func (b *Book) Ask(code, saidName, address, keyHash, backInvite string) (id, wait string, err *errs.Error) {
+// ourHubKey is a part of the code that both people see.
+func (b *Book) Ask(f joinForm, ourHubKey string) (id, wait string, err *errs.Error) {
+	code, saidName, address, keyHash, backInvite := f.Invite, f.Name, f.Address, f.KeyHash, f.BackInvite
 	// the name is shown on the page and in the terminal: no control or direction characters
 	if !utf8.ValidString(saidName) || utf8.RuneCountInString(saidName) > 100 ||
 		strings.ContainsFunc(saidName, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) }) {
@@ -274,6 +286,9 @@ func (b *Book) Ask(code, saidName, address, keyHash, backInvite string) (id, wai
 	}
 	if !hexHash.MatchString(keyHash) {
 		return "", "", errs.New("validation_error", "the key fingerprint is not usable", "send the SHA-256 of the key as 64 lower-case hex characters")
+	}
+	if !hexHash.MatchString(f.SessionHash) || f.SessionHash == keyHash || !seal.ValidPublic(f.HubKey) {
+		return "", "", errs.New("validation_error", "the keys for sessions are not usable", "send session_hash, of a key of its own, and hub_key")
 	}
 	if backInvite != "" && !ourCode.MatchString(backInvite) {
 		return "", "", errs.New("validation_error", "the invite sent back is not usable", "send the code of an Actum invite, or nothing")
@@ -289,12 +304,15 @@ func (b *Book) Ask(code, saidName, address, keyHash, backInvite string) (id, wai
 		if found < 0 {
 			return errs.New("bad_invite", "this invite cannot be used", "ask for a new invite")
 		}
-		if slices.ContainsFunc(s.Connections, func(c Connection) bool { return c.KeyHash == keyHash }) ||
-			slices.ContainsFunc(s.Requests, func(r Request) bool { return r.KeyHash == keyHash && r.State == "waiting" }) {
+		if slices.ContainsFunc(s.Connections, func(c Connection) bool { return c.KeyHash == keyHash || c.SessionHash == f.SessionHash }) ||
+			slices.ContainsFunc(s.Requests, func(r Request) bool {
+				return (r.KeyHash == keyHash || r.SessionHash == f.SessionHash) && r.State == "waiting"
+			}) {
 			return errs.New("validation_error", "this key is already in use", "make a new key and ask again")
 		}
 		s.Requests = append(s.Requests, Request{ID: id, Name: s.Invites[found].Name, SaidName: saidName, Address: address,
-			KeyHash: keyHash, WaitHash: hash(wait), BackInvite: backInvite, State: "waiting", Asked: now})
+			KeyHash: keyHash, WaitHash: hash(wait), BackInvite: backInvite, State: "waiting", Asked: now,
+			SessionHash: f.SessionHash, HubKey: f.HubKey, Check: checkCode(ourHubKey, h, keyHash, f.SessionHash, f.HubKey), Back: s.Invites[found].Back})
 		s.dropInvites(s.Invites[found].Name) // all of them, or another would make a second connection of this name
 		return nil
 	}); e != nil {
@@ -363,7 +381,8 @@ func (b *Book) Confirm(id string, allowed []string, limit int) (Connection, *err
 	}
 	var c Connection
 	if e := b.answer(id, "confirmed", func(s *state, r Request, now time.Time) {
-		c = Connection{Name: r.Name, KeyHash: r.KeyHash, Address: r.Address, Allowed: allowed, PerHour: limit, Since: now}
+		c = Connection{Name: r.Name, KeyHash: r.KeyHash, Address: r.Address, Allowed: allowed, PerHour: limit, Since: now,
+			SessionHash: r.SessionHash, HubKey: r.HubKey}
 		s.Connections = append(s.Connections, c)
 	}); e != nil {
 		return Connection{}, e

@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/toxice/actum/internal/host"
 	"github.com/toxice/actum/internal/peers"
+	"github.com/toxice/actum/internal/seal"
 )
 
 // linkRig is a door rig that can also ask other hubs.
@@ -24,8 +26,9 @@ func linkRig(t *testing.T, account string) *doorRig {
 	return d
 }
 
-func (d *doorRig) link(name string) string {
-	return d.s.URL + "/connect#" + invited(d.t, d.hub.book, name)
+// linkFor is a link with a new invite for name.
+func (d *doorRig) linkFor(name string) string {
+	return d.hub.link(invited(d.t, d.hub.book, name))
 }
 
 // request is the one request that waits at d.
@@ -66,7 +69,7 @@ func states(h *Hub) string {
 func TestLinkBothWays(t *testing.T) { // not parallel: ASK reads ACTUM_HUB_DIR
 	ctx := context.Background()
 	a, b := linkRig(t, "Alice"), linkRig(t, "Bob")
-	if e := b.hub.Connect(a.link("bob"), "alice", true); e != nil {
+	if e := b.hub.Connect(a.linkFor("bob"), "alice", true); e != nil {
 		t.Fatal(e)
 	}
 	r := a.request()
@@ -101,7 +104,7 @@ func TestLinkBothWays(t *testing.T) { // not parallel: ASK reads ACTUM_HUB_DIR
 			t.Error(target, v, err)
 		}
 	}
-	if e := b.hub.Connect(a.link("bob2"), "alice", false); code(e) != "duplicate_name" { // connected
+	if e := b.hub.Connect(a.linkFor("bob2"), "alice", false); code(e) != "duplicate_name" { // connected
 		t.Error(e)
 	}
 }
@@ -112,22 +115,22 @@ func TestLinkKeepsOurInvite(t *testing.T) {
 	a, b := linkRig(t, "Alice"), linkRig(t, "Bob")
 	ours := invited(t, b.hub.book, "alice")
 	for range 2 {
-		if e := b.hub.Connect("http://127.0.0.1:1/connect#"+token(), "alice", true); e == nil {
+		if e := b.hub.Connect(linkTo("http://127.0.0.1:1", token(), someHubKey), "alice", true); e == nil {
 			t.Fatal("nobody answers there")
 		}
 	}
 	if n := len(b.hub.book.s.Invites); n != 2 { // ours, and one to reach us back: a new one replaces the last
 		t.Fatal(n, "invites")
 	}
-	if e := b.hub.Connect(a.link("bob"), "alice", true); e != nil {
+	if e := b.hub.Connect(a.linkFor("bob"), "alice", true); e != nil {
 		t.Fatal(e)
 	}
 	back := a.request().BackInvite
-	if _, _, e := b.hub.book.Ask(ours, "Alice", "", fingerprint("k"), ""); e != nil {
+	if _, _, e := filed(b.hub.book, ours, "Alice", "", fingerprint("k"), ""); e != nil {
 		t.Fatal("our invite was cancelled:", e)
 	}
 	// the name is taken now, so the other invite of that name ends
-	if _, _, e := b.hub.book.Ask(back, "Alice", "", fingerprint("k2"), ""); code(e) != "bad_invite" {
+	if _, _, e := filed(b.hub.book, back, "Alice", "", fingerprint("k2"), ""); code(e) != "bad_invite" {
 		t.Fatal(e)
 	}
 }
@@ -137,10 +140,10 @@ func TestLinkNoBackInviteForAConnection(t *testing.T) {
 	t.Parallel()
 	a, b := linkRig(t, "Alice"), linkRig(t, "Bob")
 	connect(t, b.hub.book, "alice", 0)
-	if e := b.hub.Connect(a.link("bob"), "alice", true); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "remove that connection") {
+	if e := b.hub.Connect(a.linkFor("bob"), "alice", true); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "remove that connection") {
 		t.Fatal(e)
 	}
-	if e := b.hub.connect(a.link("bob"), "alice", true); e != nil { // as when we confirm them and ask to reach back
+	if e := b.hub.connect(a.linkFor("bob"), "alice", true); e != nil { // as when we confirm them and ask to reach back
 		t.Fatal(e)
 	}
 	r := a.request()
@@ -161,7 +164,7 @@ func TestLinkBad(t *testing.T) {
 	t.Cleanup(target.Close)
 	redirect := httptest.NewServer(http.RedirectHandler(target.URL, http.StatusTemporaryRedirect))
 	t.Cleanup(redirect.Close)
-	c := token()
+	c := token() + "." + someHubKey
 	for _, link := range []string{
 		"", "nonsense", "http://example.com/connect#" + c, "https://example.com/connect", "https://example.com/connect#",
 		"https://example.com/connect#short", "https://example.com/#" + c, "https://example.com//connect#" + c,
@@ -186,10 +189,10 @@ func TestLinkBad(t *testing.T) {
 func TestLinkRefused(t *testing.T) {
 	t.Parallel()
 	a, b := linkRig(t, "Alice"), linkRig(t, "Bob")
-	if e := b.hub.Connect(a.link("bob"), "alice", false); e != nil {
+	if e := b.hub.Connect(a.linkFor("bob"), "alice", false); e != nil {
 		t.Fatal(e)
 	}
-	if e := b.hub.Connect(a.link("bob2"), "alice", false); code(e) != "duplicate_name" { // pending
+	if e := b.hub.Connect(a.linkFor("bob2"), "alice", false); code(e) != "duplicate_name" { // pending
 		t.Error(e)
 	}
 	list, e := b.hub.loadPending()
@@ -224,34 +227,30 @@ func TestLinkAnswers(t *testing.T) {
 	b := linkRig(t, "Bob")
 	var status atomic.Int32
 	var reply atomic.Value
-	reply.Store(`{"id":"x","wait":"y"}`)
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "POST" {
-			w.WriteHeader(int(status.Load()))
-		} else if n := int(status.Load()); n != 0 {
-			w.WriteHeader(n)
-		}
-		fmt.Fprint(w, reply.Load())
-	}))
-	t.Cleanup(s.Close)
-	link := func() string { return s.URL + "/connect#" + token() }
-	for n, want := range map[int]string{202: "a2a_error", 403: "bad_invite", 429: "too_many_requests", 400: "validation_error", 404: "a2a_error", 500: "a2a_error"} {
+	url, hubKey := fakeHub(t, func(string, seal.Head, string) sealedReply {
+		return sealedReply{Status: int(status.Load()), Body: json.RawMessage(reply.Load().(string))}
+	})
+	link := func() string { return linkTo(url, token(), hubKey) }
+	for n, want := range map[int]string{202: "a2a_error", 403: "bad_invite", 429: "too_many_requests", 400: "validation_error", 404: "a2a_error", 500: "a2a_error", 409: "a2a_error"} {
 		status.Store(int32(n))
+		reply.Store(`{"id":"x","wait":"y"}`)
 		if n != 202 {
 			reply.Store(`{"error":{"code":"x","message":"THEIR TEXT","fix":"THEIR TEXT"}}`)
 		}
 		if e := b.hub.Connect(link(), "alice", false); code(e) != want || strings.Contains(e.Error()+e.Fix, "THEIR") {
 			t.Error(n, e)
 		}
-		reply.Store(`{"id":"x","wait":"y"}`)
 	}
-	status.Store(202)
-	reply.Store(`{"id":"` + token() + `","wait":"` + token() + `"}`)
-	if e := b.hub.Connect(link(), "alice", false); e != nil {
-		t.Fatal(e)
+	good := func() {
+		status.Store(202)
+		reply.Store(`{"id":"` + token() + `","wait":"` + token() + `"}`)
+		if e := b.hub.Connect(link(), "alice", false); e != nil {
+			t.Fatal(e)
+		}
 	}
+	good()
 	ctx := context.Background()
-	for _, n := range []int{429, 500, 503, 302, 0} { // 0 is 200 with no state we know
+	for _, n := range []int{429, 500, 503, 302, 200} { // 200 with no state we know
 		status.Store(int32(n))
 		reply.Store(`{"state":"THEIR TEXT"}`)
 		b.hub.askAll(ctx)
@@ -264,16 +263,21 @@ func TestLinkAnswers(t *testing.T) {
 	if states(b.hub) != "alice:failed" {
 		t.Fatal(states(b.hub))
 	}
-	// no answer at all, then 7 days
+	// no answer of their hub at all, then 7 days
 	if e := b.hub.forgetPending("alice"); e != nil {
 		t.Fatal(e)
 	}
-	status.Store(202)
-	reply.Store(`{"id":"` + token() + `","wait":"` + token() + `"}`)
-	if e := b.hub.Connect(link(), "alice", false); e != nil {
+	good()
+	list, _ := b.hub.loadPending()
+	forged := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized) // the tunnel can say this; it ends nothing
+		fmt.Fprint(w, `{"state":"refused"}`)
+	}))
+	defer forged.Close()
+	list[0].Address = forged.URL
+	if e := b.hub.savePending(list); e != nil {
 		t.Fatal(e)
 	}
-	s.Close()
 	b.hub.askAll(ctx)
 	b.clock.add(requestLife)
 	b.hub.askAll(ctx)
@@ -292,7 +296,7 @@ func TestLinkRestart(t *testing.T) { // not parallel: shortens the pauses
 	watchedPause, idlePause = time.Millisecond, 5*time.Millisecond
 	t.Cleanup(func() { watchedPause, idlePause = was, wasIdle })
 	a, b := linkRig(t, "Alice"), linkRig(t, "Bob")
-	if e := b.hub.Connect(a.link("bob"), "alice", false); e != nil {
+	if e := b.hub.Connect(a.linkFor("bob"), "alice", false); e != nil {
 		t.Fatal(e)
 	}
 	again := &Hub{dir: b.dir, now: b.clock.now, book: b.hub.book, talks: b.hub.talks}
@@ -328,7 +332,7 @@ func TestLinkLoopback(t *testing.T) {
 	a := linkRig(t, "Alice")
 	a.hub.address = "https://a.example"
 	for i, address := range []string{"http://127.0.0.1:1", "https://localhost"} {
-		id, _, e := a.hub.book.Ask(invited(t, a.hub.book, fmt.Sprintf("bob%d", i)), "", address, fingerprint(token()), token())
+		id, _, e := filed(a.hub.book, invited(t, a.hub.book, fmt.Sprintf("bob%d", i)), "", address, fingerprint(token()), token())
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -347,7 +351,7 @@ func TestLinkWayBackFails(t *testing.T) {
 	a := linkRig(t, "Alice")
 	gone := httptest.NewServer(http.NotFoundHandler())
 	gone.Close()
-	id, _, e := a.hub.book.Ask(invited(t, a.hub.book, "bob"), "", gone.URL, fingerprint(token()), token())
+	id, _, e := filed(a.hub.book, invited(t, a.hub.book, "bob"), "", gone.URL, fingerprint(token()), token())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -367,7 +371,7 @@ func TestLinkDamagedAndName(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	link := "http://127.0.0.1:1/connect#" + token()
+	link := linkTo("http://127.0.0.1:1", token(), someHubKey)
 	if e := b.hub.Connect(link, "alice", false); code(e) != "internal_error" {
 		t.Error(e)
 	}

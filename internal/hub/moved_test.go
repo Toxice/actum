@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/toxice/actum/internal/peers"
+	"github.com/toxice/actum/internal/seal"
 )
 
 // move brings a's hub back at another address.
@@ -34,7 +35,7 @@ func again(t *testing.T, a *side) (link, code string) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, code, e = parseLink(got.Link)
+	_, code, _, e = parseLink(got.Link)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -78,7 +79,7 @@ func TestMovedLinkBothWays(t *testing.T) {
 	a.connected("carol", 0)
 	peersPut(t, a.dir, "bob", b.s.URL)
 	// b reaches a with the key that a knows
-	if err := peers.Put(b.dir, peers.Reach{Name: "alice", URL: "http://127.0.0.1:1", Key: key}); err != nil {
+	if err := peers.Put(b.dir, peers.Reach{Name: "alice", URL: "http://127.0.0.1:1", Key: key, HubKey: a.hub.seal.Public()}); err != nil {
 		t.Fatal(err)
 	}
 	b.connected("alice", 0)
@@ -127,13 +128,13 @@ func TestMovedLinkForged(t *testing.T) {
 			answer(w, r, string(body))
 		}))
 		t.Cleanup(s.Close)
-		return s.URL + "/connect#" + moved
+		return linkTo(s.URL, moved, old.HubKey)
 	}
 	wrong := forged(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		io.WriteString(w, `{"proof":"`+strings.Repeat("0", 64)+`"}`)
 	})
 	between := forged(func(w http.ResponseWriter, r *http.Request, body string) { // passes it on to the real hub
-		resp, err := http.Post(a.front.URL+r.URL.Path, "application/json", strings.NewReader(body))
+		resp, err := http.Post(a.front.URL+r.URL.Path, seal.ContentType, strings.NewReader(body))
 		if err != nil {
 			panic(http.ErrAbortHandler)
 		}
@@ -162,7 +163,7 @@ func TestMovedCodes(t *testing.T) {
 	key := a.connected("bob", 0)
 	nonce := token()
 	post := func(code, nonce string) reply {
-		return a.do("POST", "/connect/moved", "", `{"invite":"`+code+`","nonce":"`+nonce+`"}`)
+		return a.sealedDo("/connect/moved", "", `{"invite":"`+code+`","nonce":"`+nonce+`"}`)
 	}
 	invite := func() string {
 		c, e := a.hub.book.InviteMoved("bob")
@@ -176,13 +177,13 @@ func TestMovedCodes(t *testing.T) {
 	}
 	// Ask refuses it, and it stays good
 	moved := invite()
-	if _, _, e := a.hub.book.Ask(moved, "", "", fingerprint("k"), ""); code(e) != "bad_invite" {
+	if _, _, e := filed(a.hub.book, moved, "", "", fingerprint("k"), ""); code(e) != "bad_invite" {
 		t.Fatal(e)
 	}
-	if r := a.do("POST", "/connect", "", `{"invite":"`+moved+`","key_hash":"`+fingerprint("k")+`"}`); r.status != 403 {
+	if r := a.sealedDo("/connect", "", joinBody(moved, "k")); r.status != 403 {
 		t.Fatal(r.status, r.body)
 	}
-	for _, bad := range []reply{post(moved, "x"), a.do("POST", "/connect/moved", "", `nonsense`)} {
+	for _, bad := range []reply{post(moved, "x"), a.sealedDo("/connect/moved", "", `nonsense`)} {
 		if bad.status != 400 {
 			t.Fatal(bad.status, bad.body)
 		}
@@ -194,7 +195,7 @@ func TestMovedCodes(t *testing.T) {
 	r := post(moved, nonce)
 	m := hmac.New(sha256.New, []byte(fingerprint(key)))
 	m.Write([]byte(nonce + "\n" + a.s.URL))
-	if r.status != 200 || r.body != `{"proof":"`+hex.EncodeToString(m.Sum(nil))+`"}`+"\n" {
+	if r.status != 200 || r.body != `{"proof":"`+hex.EncodeToString(m.Sum(nil))+`"}` {
 		t.Fatal(r.status, r.body)
 	}
 	if r := post(moved, nonce); r.status != 403 {
@@ -225,7 +226,7 @@ func TestMovedCodes(t *testing.T) {
 	if r := post(token(), nonce); r.status != 429 {
 		t.Fatal(r.status)
 	}
-	if r := a.do("POST", "/connect", "", `{"invite":"`+token()+`","key_hash":"`+fingerprint("k")+`"}`); r.status != 429 {
+	if r := a.sealedDo("/connect", "", joinBody(token(), "k")); r.status != 429 {
 		t.Fatal(r.status)
 	}
 	if r := post(invite(), nonce); r.status != 200 {

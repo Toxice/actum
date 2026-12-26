@@ -31,6 +31,7 @@ import (
 	"github.com/toxice/actum/internal/interp"
 	"github.com/toxice/actum/internal/peers"
 	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/actum/internal/seal"
 )
 
 // Hub is what the routes share.
@@ -39,6 +40,7 @@ type Hub struct {
 	tasks    *Tasks
 	agents   *Agents
 	activity *Activity
+	seal     *seal.Key // opens what other hubs send; its public half is in every link
 	talks    *Talks
 	now      func() time.Time
 
@@ -146,6 +148,11 @@ func Run(ctx context.Context, o Options) *errs.Error {
 	if err := os.Remove(control); err != nil && !errors.Is(err, fs.ErrNotExist) { // of a hub that crashed
 		return errs.New("internal_error", control+" cannot be removed: "+err.Error(), "delete it, then start again")
 	}
+	path := filepath.Join(dir, "hub_key.json")
+	sealKey, err := seal.LoadKey(path)
+	if err != nil {
+		return errs.New("internal_error", path+" cannot be used: "+err.Error(), "repair it; or delete it, and everyone needs a new link from you")
+	}
 	ctl, doorLn, e := listen(o.Port)
 	if e != nil {
 		return e
@@ -153,7 +160,7 @@ func Run(ctx context.Context, o Options) *errs.Error {
 	defer ctl.Close()
 	defer doorLn.Close()
 
-	h := &Hub{dir: dir, port: o.Port, key: token(), now: time.Now, address: "http://127.0.0.1:" + strconv.Itoa(o.Port+1)}
+	h := &Hub{dir: dir, seal: sealKey, port: o.Port, key: token(), now: time.Now, address: "http://127.0.0.1:" + strconv.Itoa(o.Port+1)}
 	h.watched = h.pageOpen
 	if e := h.open(given); e != nil {
 		return e

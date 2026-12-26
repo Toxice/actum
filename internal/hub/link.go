@@ -27,6 +27,7 @@ import (
 	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/peers"
+	"github.com/toxice/actum/internal/seal"
 )
 
 const (
@@ -44,9 +45,10 @@ var (
 type Pending struct {
 	Name, URL, State string
 	Asked            time.Time
+	Check            string // the code that both people see
 }
 
-// pending is one entry of pending.json. Key and Wait are erased once the answer is no.
+// pending is one entry of pending.json. The keys, Wait and Check are erased once the answer is no.
 type pending struct {
 	Name    string    `json:"name"`
 	Address string    `json:"address"`
@@ -55,6 +57,10 @@ type pending struct {
 	Key     string    `json:"key,omitempty"`
 	State   string    `json:"state"`
 	Asked   time.Time `json:"asked"`
+
+	HubKey     string `json:"hub_key,omitempty"`
+	SessionKey string `json:"session_key,omitempty"`
+	Check      string `json:"check,omitempty"`
 }
 
 func (h *Hub) pendingPath() string { return filepath.Join(h.dir, "pending.json") }
@@ -93,7 +99,7 @@ func (h *Hub) Pending() ([]Pending, *errs.Error) {
 	list, e := h.loadPending()
 	var out []Pending
 	for _, p := range list {
-		out = append(out, Pending{p.Name, p.Address, p.State, p.Asked})
+		out = append(out, Pending{p.Name, p.Address, p.State, p.Asked, p.Check})
 	}
 	return out, e
 }
@@ -113,16 +119,25 @@ func (h *Hub) forgetPending(name string) *errs.Error {
 	return h.savePending(slices.Delete(list, i, i+1))
 }
 
-// parseLink reads "<origin>/connect#<code>". Its error does not repeat the link, which holds the invite.
-func parseLink(link string) (origin, code string, e *errs.Error) {
-	before, code, _ := strings.Cut(strings.TrimSpace(link), "#")
+// parseLink reads "<origin>/connect#<code>.<public key of the hub>". Its error does not repeat the link, which holds the invite.
+func parseLink(link string) (origin, code, hubKey string, e *errs.Error) {
+	before, rest, _ := strings.Cut(strings.TrimSpace(link), "#")
+	code, hubKey, keyed := strings.Cut(rest, ".")
 	origin, ok := strings.CutSuffix(before, "/connect")
 	clean, bad := checkAddress(origin)
 	if !ok || bad != nil || clean == "" || !strings.EqualFold(clean, origin) || !ourCode.MatchString(code) {
-		return "", "", errs.New("validation_error", "this is not a link to connect",
+		keyed = true // not a link of an older ActumHub either
+		hubKey = ""
+	}
+	switch {
+	case !keyed:
+		return "", "", "", errs.New("validation_error", "this link was made by an older ActumHub, or its end is missing",
+			"paste the whole link; if it is whole, ask them to update ActumHub and send a new one")
+	case !seal.ValidPublic(hubKey):
+		return "", "", "", errs.New("validation_error", "this is not a link to connect",
 			"paste the whole link you were sent, for example https://friend.example.com/connect# and then its code")
 	}
-	return clean, code, nil
+	return clean, code, hubKey, nil
 }
 
 func loopback(host string) bool {
@@ -204,6 +219,19 @@ func unreachable() *errs.Error {
 	return errs.New("a2a_error", "the other hub cannot be reached", "check that their hub is running and open, then try again")
 }
 
+// notTheirHub is for an answer that the hub of the link did not make.
+func notTheirHub(status int) *errs.Error {
+	return errs.New("a2a_error", "the address does not answer as the hub of this link (status "+strconv.Itoa(status)+")",
+		"check the link with them, and that both hubs are up to date")
+}
+
+// toLink is toSealed with the limits of one short request.
+func (h *Hub) toLink(ctx context.Context, origin, route, hubKey string, head seal.Head, body []byte) (sealedReply, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, linkWait)
+	defer cancel()
+	return h.toSealed(ctx, a2a.NoRedirect, origin, route, hubKey, head, body, linkAnswer)
+}
+
 // toHub sends one request and reads at most `most` bytes of the answer as JSON into out, when the status is want.
 func toHub(ctx context.Context, method, target, bearer string, body []byte, want int, most int64, out any) (status int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, linkWait)
@@ -255,7 +283,7 @@ func (h *Hub) Connect(link, name string, invite bool) *errs.Error {
 
 // connect is Connect to a name that is checked, or to the person who has it here already.
 func (h *Hub) connect(link, name string, invite bool) *errs.Error {
-	origin, code, e := parseLink(link)
+	origin, code, hubKey, e := parseLink(link)
 	if e != nil {
 		return e
 	}
@@ -268,8 +296,8 @@ func (h *Hub) connect(link, name string, invite bool) *errs.Error {
 		h.links.Unlock()
 	}()
 
-	key := token()
-	form := joinForm{Invite: code, Name: h.myName, KeyHash: hash(key)}
+	key, sessionKey := token(), token()
+	form := joinForm{Invite: code, Name: h.myName, KeyHash: hash(key), SessionHash: hash(sessionKey), HubKey: h.seal.Public()}
 	if form.Name == "" {
 		form.Name = accountName()
 	}
@@ -288,17 +316,23 @@ func (h *Hub) connect(link, name string, invite bool) *errs.Error {
 		return errs.New("internal_error", "the request cannot be written", "try again")
 	}
 	var got struct{ ID, Wait string }
-	status, err := toHub(context.Background(), "POST", origin+"/connect", "", body, http.StatusAccepted, linkAnswer, &got)
-	switch {
-	case status == 0:
+	reply, sealed, err := h.toLink(context.Background(), origin, "/connect", hubKey, seal.Head{}, body)
+	status := reply.Status
+	_ = json.Unmarshal(reply.Body, &got) // what is missing is seen below
+	switch minutes, off := h.clockOff(reply); {
+	case err != nil:
 		return unreachable()
+	case sealed && off:
+		return wrongClock(minutes)
+	case !sealed:
+		return notTheirHub(status)
 	case status == http.StatusForbidden:
 		return errs.New("bad_invite", "this invite cannot be used", "ask them for a new link: it works once, for 24 hours")
 	case status == http.StatusTooManyRequests:
 		return errs.New("too_many_requests", "the other hub takes no requests right now", "wait a minute and try again")
 	case status == http.StatusBadRequest:
 		return errs.New("validation_error", "the other hub did not accept the request", "check that both hubs are up to date")
-	case status != http.StatusAccepted || err != nil || !ourCode.MatchString(got.ID) || !ourCode.MatchString(got.Wait):
+	case status != http.StatusAccepted || !ourCode.MatchString(got.ID) || !ourCode.MatchString(got.Wait):
 		return errs.New("a2a_error", "the address does not answer as a hub (status "+strconv.Itoa(status)+")", "check the link with them, then try again")
 	}
 
@@ -308,7 +342,8 @@ func (h *Hub) connect(link, name string, invite bool) *errs.Error {
 	if e != nil {
 		return e
 	}
-	if e := h.savePending(append(list, pending{name, origin, got.ID, got.Wait, key, "waiting", h.now()})); e != nil {
+	if e := h.savePending(append(list, pending{name, origin, got.ID, got.Wait, key, "waiting", h.now(),
+		hubKey, sessionKey, checkCode(hubKey, hash(code), form.KeyHash, form.SessionHash, form.HubKey)})); e != nil {
 		return e
 	}
 	select {
@@ -363,7 +398,7 @@ func (h *Hub) confirm(id string, allowed, sessions []string, perHour int, back b
 		}
 	}
 	if back {
-		if e := h.connect(r.Address+"/connect#"+r.BackInvite, c.Name, false); e != nil {
+		if e := h.connect(r.Address+"/connect#"+r.BackInvite+"."+r.HubKey, c.Name, false); e != nil {
 			return errs.New(e.Code, c.Name+" is connected and may reach you, but asking to reach them failed: "+e.Message,
 				"ask them for a link and connect with it; "+e.Fix)
 		}
@@ -415,12 +450,15 @@ func (h *Hub) askAll(ctx context.Context) {
 			continue
 		}
 		state := "failed"
-		if h.now().Sub(p.Asked) <= requestLife {
+		if h.now().Sub(p.Asked) <= requestLife && p.HubKey != "" { // else it was asked by an older ActumHub
 			var got struct{ State string }
-			status, err := toHub(ctx, "GET", p.Address+"/connect/status?id="+url.QueryEscape(p.ID), p.Wait, nil, http.StatusOK, linkAnswer, &got)
+			body, _ := json.Marshal(map[string]string{"id": p.ID}) // a string cannot fail
+			reply, sealed, _ := h.toLink(ctx, p.Address, "/connect/status", p.HubKey, seal.Head{Key: p.Wait}, body)
 			switch {
-			case status == http.StatusUnauthorized: // they no longer know the request
-			case status == http.StatusOK && err == nil && (got.State == "confirmed" || got.State == "refused"):
+			case !sealed:
+				continue // ask again later
+			case reply.Status == http.StatusUnauthorized: // they no longer know the request
+			case reply.Status == http.StatusOK && json.Unmarshal(reply.Body, &got) == nil && (got.State == "confirmed" || got.State == "refused"):
 				state = got.State
 			default:
 				continue // ask again later
@@ -445,9 +483,9 @@ func (h *Hub) settle(id, state string) *errs.Error {
 		return nil
 	}
 	if p := &list[i]; state != "confirmed" {
-		p.State, p.Key, p.Wait = state, "", ""
+		p.State, p.Key, p.SessionKey, p.Wait, p.Check = state, "", "", "", ""
 	} else {
-		entry := peers.Reach{Name: p.Name, URL: p.Address, Key: p.Key}
+		entry := peers.Reach{Name: p.Name, URL: p.Address, Key: p.Key, HubKey: p.HubKey, SessionKey: p.SessionKey}
 		had, missing := peers.Find(h.dir, p.Name)
 		kept := missing == nil && had == entry                                      // settled before, and the list of requests was not saved
 		if conns, _, _ := h.book.Snapshot(); !kept && !connectedAs(conns, p.Name) { // someone new
