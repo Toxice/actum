@@ -38,7 +38,10 @@ func init() {
 	}
 	if out := os.Getenv("ACTUM_FAKE_TMUX"); out != "" && len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "list-panes", "paste-buffer", "send-keys", "delete-buffer":
+		case "paste-buffer", "send-keys", "delete-buffer":
+			os.Exit(0)
+		case "display-message":
+			os.Stdout.WriteString("%7 0 aider\n")
 			os.Exit(0)
 		case "load-buffer":
 			data, _ := io.ReadAll(os.Stdin)

@@ -122,3 +122,18 @@ func TestExtraAdaptersDetectAndConflict(t *testing.T) {
 		t.Fatalf("expected two_sessions, got %v", e)
 	}
 }
+
+// Cursor sets CURSOR_TRACE_ID in every terminal it opens, also the user's own, so it does not mean an agent's session.
+func TestCursorTerminalIsNotASession(t *testing.T) {
+	t.Parallel()
+	terminal := func(k string) string { return map[string]string{"CURSOR_TRACE_ID": "x"}[k] }
+	if InSession(terminal) {
+		t.Error("the user's own terminal in Cursor was taken for an agent's session")
+	}
+	id, _, e := Me(func(k string) string {
+		return map[string]string{"CURSOR_TRACE_ID": "x", "CLAUDE_CODE_SESSION_ID": "c-1"}[k]
+	})
+	if e != nil || id != "claude:c-1" {
+		t.Errorf("Claude Code in a Cursor terminal: %q %v", id, e)
+	}
+}

@@ -125,7 +125,7 @@ func init() {
 	Register(&pullHarnessAdapter{
 		id:            "cursor",
 		displayName:   "Cursor",
-		envVars:       []string{"CURSOR_SESSION_ID", "CURSOR_TRACE_ID"},
+		envVars:       []string{"CURSOR_SESSION_ID"}, // not CURSOR_TRACE_ID, which the user's own terminals in Cursor have too
 		stdout:        "{}\n",
 		sessionFields: []string{"conversation_id", "session_id"},
 		workingEvents: []string{"beforeSubmitPrompt"},

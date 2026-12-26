@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The test binary also acts as a fake tmux when ACTUM_FAKE_TMUX is set.
@@ -17,12 +18,15 @@ func init() {
 		return
 	}
 	sub := os.Args[1]
-	if sub != "load-buffer" && sub != "paste-buffer" && sub != "send-keys" && sub != "list-panes" && sub != "delete-buffer" {
+	if sub != "load-buffer" && sub != "paste-buffer" && sub != "send-keys" && sub != "display-message" && sub != "delete-buffer" {
 		return
 	}
-	if sub == "list-panes" {
-		if os.Getenv("ACTUM_FAKE_TMUX_DEAD") != "" {
-			os.Exit(1)
+	if sub == "display-message" {
+		time.Sleep(fakeTmuxDelay())
+		if os.Getenv("ACTUM_FAKE_TMUX_DEAD") != "" { // the real one prints empty fields for a pane that is gone
+			os.Stdout.WriteString("  \n")
+		} else {
+			os.Stdout.WriteString("%3 0 " + os.Getenv("ACTUM_FAKE_TMUX_RUNS") + "\n")
 		}
 		os.Exit(0)
 	}
@@ -41,6 +45,11 @@ func init() {
 		os.Exit(1)
 	}
 	os.Exit(0)
+}
+
+func fakeTmuxDelay() time.Duration {
+	d, _ := time.ParseDuration(os.Getenv("ACTUM_FAKE_TMUX_DELAY"))
+	return d
 }
 
 func fakeTmux(t *testing.T) string {
@@ -66,6 +75,8 @@ func fakeTmux(t *testing.T) string {
 	t.Setenv("ACTUM_FAKE_TMUX", log)
 	t.Setenv("ACTUM_FAKE_TMUX_DEAD", "")
 	t.Setenv("ACTUM_FAKE_TMUX_FAIL", "")
+	t.Setenv("ACTUM_FAKE_TMUX_RUNS", "node")
+	t.Setenv("ACTUM_FAKE_TMUX_DELAY", "")
 	return log
 }
 
@@ -103,8 +114,8 @@ func TestTmuxPushDeliveryAndLiveness(t *testing.T) {
 	if !strings.Contains(text, "load-buffer -b actum-") || !strings.Contains(text, "\tSTDIN="+payload) {
 		t.Fatalf("missing load-buffer stdin in:\n%s", text)
 	}
-	if !strings.Contains(text, "paste-buffer -d -b actum-") || !strings.Contains(text, "-t %3") {
-		t.Fatalf("missing paste-buffer -d in:\n%s", text)
+	if !strings.Contains(text, "paste-buffer -p -d -b actum-") || !strings.Contains(text, "-t %3") {
+		t.Fatalf("missing paste-buffer -p -d in:\n%s", text)
 	}
 	if !strings.Contains(text, "send-keys -t %3 Enter") {
 		t.Fatalf("missing send-keys Enter in:\n%s", text)
@@ -113,5 +124,44 @@ func TestTmuxPushDeliveryAndLiveness(t *testing.T) {
 	t.Setenv("ACTUM_FAKE_TMUX_DEAD", "1")
 	if p.there() {
 		t.Fatal("dead tmux pane reported alive")
+	}
+}
+
+// A shell would run each line of a message as a command.
+func TestTmuxPushRefusesAShell(t *testing.T) {
+	log := fakeTmux(t)
+	for _, runs := range []string{"bash", "-zsh", "fish", "pwsh", "ssh", ""} {
+		t.Setenv("ACTUM_FAKE_TMUX_RUNS", runs)
+		if err := PushDefault(context.Background(), Push{Driver: "tmux", Target: "%3"}, "rm -rf x"); err == nil {
+			t.Errorf("a message was pushed to a pane that runs %q", runs)
+		}
+	}
+	raw, _ := os.ReadFile(log)
+	text := string(raw)
+	if strings.Contains(text, "paste-buffer") || strings.Contains(text, "send-keys") {
+		t.Errorf("tmux was given:\n%s", text)
+	}
+	if strings.Count(text, "delete-buffer") != strings.Count(text, "load-buffer") {
+		t.Errorf("a message was left in tmux:\n%s", text)
+	}
+}
+
+// A name means whichever pane is active, so the paste must go to the very pane that was looked at.
+func TestTmuxPushPinsThePane(t *testing.T) {
+	log := fakeTmux(t)
+	if err := PushDefault(context.Background(), Push{Driver: "tmux", Target: "work"}, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(log)
+	if text := string(raw); strings.Contains(text, "-t work") || strings.Count(text, "-t %3") != 2 {
+		t.Errorf("not pinned to %%3:\n%s", text)
+	}
+}
+
+func TestTmuxSlowIsNotDead(t *testing.T) {
+	fakeTmux(t)
+	t.Setenv("ACTUM_FAKE_TMUX_DELAY", "1500ms")
+	if !(Push{Driver: "tmux", Target: "%3"}).there() {
+		t.Error("a tmux that is slow to answer was taken for dead")
 	}
 }
