@@ -103,6 +103,8 @@ type Waiting struct {
 	Address    string    `json:"address"`
 	BackInvite bool      `json:"back_invite"` // they sent a way to reach them
 	Asked      time.Time `json:"asked"`
+	Check      string    `json:"check,omitempty"` // the code that both people see
+	Back       bool      `json:"back,omitempty"`  // it answers our own request: no code to compare
 }
 
 type PendingLink struct {
@@ -503,7 +505,7 @@ func (h *Hub) state() State {
 	}
 	for _, r := range requests {
 		if r.State == "waiting" {
-			s.Requests = append(s.Requests, Waiting{r.ID, r.Name, r.SaidName, r.Address, r.BackInvite != "", r.Asked})
+			s.Requests = append(s.Requests, Waiting{r.ID, r.Name, r.SaidName, r.Address, r.BackInvite != "", r.Asked, r.Check, r.Back})
 		}
 	}
 	asked, e := h.Pending()

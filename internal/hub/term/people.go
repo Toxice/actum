@@ -597,12 +597,26 @@ func (m *model) linkBox(room int) []string {
 	return out
 }
 
+// compare says how the user finds out whether a request comes from the person they invited.
+func compare(r hub.Waiting) []string {
+	switch who := show(r.Name); {
+	case r.Back:
+		return []string{"This answers your own request to " + who + ". No need to compare a code."}
+	case r.Check != "":
+		return []string{"Check code  " + look.Clean(r.Check), "Call " + who + ". Press y only if their screen shows the same code."}
+	}
+	return nil
+}
+
 // confirmLines is the list to tick, moved so that the cursor is in sight.
 func (m *model) confirmLines(body int) []string {
 	q, offered := m.ask, m.choices(m.ask)
 	top := []string{"Confirm " + q.name + "? They can reach nothing until you tick it"}
 	if q.edit {
 		top = []string{"What may " + q.name + " reach?"}
+	}
+	if i := slices.IndexFunc(m.state.Requests, func(r hub.Waiting) bool { return r.ID == q.id }); !q.edit && i >= 0 {
+		top = append(top, compare(m.state.Requests[i])...)
 	}
 	first := len(wrap(top, m.w-4)) // the lines that say who it is about
 	whole := first <= body
@@ -732,6 +746,12 @@ func (m *model) people() (out []row) {
 		if p.reach != nil {
 			d = append(d, "You can reach them at "+look.Clean(p.reach.Address))
 		}
+		if p.conn != nil && p.conn.Again || p.reach != nil && p.reach.Again {
+			d = append(d, "Connect again to talk between sessions: this connection is from an older ActumHub.")
+		}
+		if p.reach != nil && p.reach.Clock != 0 {
+			d = append(d, "Your clock and "+who+"'s differ by "+strconv.Itoa(p.reach.Clock)+" minutes. Nothing is sent until that is fixed.")
+		}
 		mid := "may reach nothing yet"
 		if len(may) > 0 {
 			mid = "may reach " + strings.Join(may, ", ")
@@ -746,6 +766,9 @@ func (m *model) people() (out []row) {
 				mid = map[string]string{"waiting": "asked, waiting for their yes", "refused": "said no", "failed": "not connected"}[a.State]
 			}
 			d = append(d, words)
+			if a.State == "waiting" && a.Check != "" {
+				d = append(d, "Check code  "+look.Clean(a.Check), "Read it to "+who+" on the phone.")
+			}
 		}
 		out = append(out, row{key: name, name: who, detail: d, mid: mid, tail: tail})
 	}

@@ -130,3 +130,4 @@ legend { font-weight: 600; padding: 0; margin-block-end: 4px; }
 }
 @media (min-width: 761px) { .uses { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.check { font-family: var(--mono); letter-spacing: .04em; white-space: nowrap; }

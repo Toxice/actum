@@ -532,3 +532,62 @@ func TestOwnTunnelClosed(t *testing.T) {
 		}
 	}
 }
+
+const checkCode = "K7QM-2XWP-9RTD"
+
+func TestCheckCodeOnTheScreen(t *testing.T) {
+	const call, shown = "Call Noa. Press y only if their screen shows the same code.", "Check code " + checkCode
+	for _, size := range [][2]int{{100, 30}, {80, 24}, {60, 24}} {
+		s := mockup()
+		s.Requests[0].Check = checkCode
+		m, _ := people(t, s, size[0], size[1])
+		if size[0] < narrow {
+			send(t, m, "enter")
+		}
+		one := strings.Join(strings.Fields(strings.ReplaceAll(shows(m), "│", " ")), " ")
+		if !strings.Contains(one, "Check code "+checkCode) || !strings.Contains(one, call) {
+			t.Error(size, shows(m))
+		}
+		send(t, m, "y") // the question itself shows it too: this is where the user decides
+		has(t, m, shown)
+	}
+
+	s := mockup()
+	s.Requests[0].Check, s.Requests[0].Back = checkCode, true
+	m, _ := people(t, s, 100, 30)
+	has(t, m, "This answers your own request to Noa. No need to compare a code.")
+	if strings.Contains(shows(m), checkCode) {
+		t.Error("a code that nobody has to compare")
+	}
+
+	s = mockup()
+	s.Requests, s.Connections, s.Reach = nil, nil, nil
+	s.Pending = []hub.PendingLink{{Name: "dana", State: "waiting", Check: checkCode, Asked: time.Now()}}
+	m, _ = people(t, s, 100, 30)
+	has(t, m, shown, "Read it to Dana on the phone.")
+	s.Pending[0].State = "refused"
+	m, _ = people(t, s, 100, 30)
+	if strings.Contains(shows(m), checkCode) {
+		t.Error("the code of a request that is over")
+	}
+}
+
+func TestConnectionProblems(t *testing.T) {
+	const again, off = "Connect again to talk between sessions: this connection is from an older ActumHub.", "Your clock and Dana's differ by 14 minutes. Nothing is sent until that is fixed."
+	for _, x := range []struct {
+		change func(*hub.State)
+		want   string
+	}{
+		{func(s *hub.State) { s.Connections[0].Again = true }, again},
+		{func(s *hub.State) { s.Reach = []hub.Reachable{{Name: "dana", Again: true}} }, again},
+		{func(s *hub.State) { s.Reach = []hub.Reachable{{Name: "dana", Clock: 14}} }, off},
+	} {
+		s := friends()
+		x.change(&s)
+		m, _ := people(t, s, 100, 30)
+		one := strings.Join(strings.Fields(strings.ReplaceAll(shows(m), "│", " ")), " ")
+		if strings.Count(one, x.want) != 1 {
+			t.Errorf("want %q once:\n%s", x.want, shows(m))
+		}
+	}
+}

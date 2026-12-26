@@ -76,3 +76,23 @@ func TestConnectInAnAgent(t *testing.T) {
 		t.Error(s.Pending, e)
 	}
 }
+
+func TestConnectShowsTheCheckCode(t *testing.T) {
+	c := testHub(t)
+	// the hub can ask itself: that is a connection like any other
+	got, e := c.Invite("me", false, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var o, errOut strings.Builder
+	if code := realMain([]string{"connect", got.Link, "--as", "myself"}, &o, &errOut); code != 0 {
+		t.Fatal(code, errOut.String())
+	}
+	s, e := c.State()
+	if e != nil || len(s.Pending) != 1 || len(s.Requests) != 1 || s.Pending[0].Check == "" || s.Pending[0].Check != s.Requests[0].Check {
+		t.Fatal(s.Pending, s.Requests, e)
+	}
+	if want := "Check code: " + s.Pending[0].Check + ". Read it to them on the phone.\n"; !strings.Contains(o.String(), want) {
+		t.Errorf("%q, want %q", o.String(), want)
+	}
+}

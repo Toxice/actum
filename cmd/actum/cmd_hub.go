@@ -262,10 +262,22 @@ func cmdConnect(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "Saved the new address of "+look.Clean(*as)+".")
 		return 0
 	}
+	check := ""
+	if after, e := c.State(); e == nil {
+		if i := slices.IndexFunc(after.Pending, func(p hub.PendingLink) bool { return p.Name == *as }); i >= 0 && after.Pending[i].Check != "" {
+			check = "Check code: " + look.Clean(after.Pending[i].Check) + ". Read it to them on the phone."
+		}
+	}
 	if l, print, ok := look.Of(stdout); ok {
-		print("\n  " + l.Good.Render("✓ ") + "Asked " + look.Clean(*as) + "'s hub.\n    " + l.Dim.Render("They have to say yes. See it with: actum hub --terminal") + "\n")
+		if check != "" {
+			check = "    " + check + "\n"
+		}
+		print("\n  " + l.Good.Render("✓ ") + "Asked " + look.Clean(*as) + "'s hub.\n    " + l.Dim.Render("They have to say yes. See it with: actum hub --terminal") + "\n" + check)
 		return 0
 	}
 	fmt.Fprintln(stdout, "Asked. Waiting for their yes; your hub's page shows it.")
+	if check != "" {
+		fmt.Fprintln(stdout, check)
+	}
 	return 0
 }

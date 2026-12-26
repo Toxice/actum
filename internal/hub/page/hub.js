@@ -164,6 +164,14 @@ function people() {
 
 const offered = () => new Set(state.agents.flatMap(a => a.actions.map(x => a.name + "/" + x.name)));
 
+// compare says how the user finds out whether a request comes from the person they invited
+function compare(r) {
+  const who = pretty(r.name);
+  if (r.back) return [`This answers your own request to ${who}. No need to compare a code.`];
+  return r.check ? ["Check code ", h("b", { class: "check", dir: "ltr" }, r.check), `. Call ${who}. Confirm only if their screen shows the same code.`] : [];
+}
+const myCheck = (p, who) => p.state === "waiting" && p.check && h("p", { class: "small" }, "Check code ", h("b", { class: "check", dir: "ltr" }, p.check), `. Read it to ${who} on the phone.`);
+
 function render() {
   if (!state) return;
   const list = people(), asks = state.requests.length;
@@ -174,7 +182,7 @@ function render() {
   $("waiting").hidden = !asks;
   changed = put($("waiting-list"), state.requests.map(r => h("li", { "data-key": r.id },
     h("div", { class: "who" }, h("h3", {}, pretty(r.name) + " wants to connect"),
-      h("p", { class: "small" }, "From “", theirs(r.said_name, "bdi"), "”, with your invite, asked " + ago(r.asked))),
+      h("p", { class: "small" }, "From “", theirs(r.said_name, "bdi"), "”, with your invite, asked " + ago(r.asked)), h("p", { class: "small" }, ...compare(r))),
     button("Confirm…", "confirm:" + r.id, () => openConfirm(r.id), { cls: "main", name: "Confirm " + pretty(r.name) }),
     button("Refuse", "refuse:" + r.id, () => act("refuse:" + r.id, () => api("POST", `/api/requests/${encodeURIComponent(r.id)}/refuse`)), { name: "Refuse " + pretty(r.name) })
   ))) || changed;
@@ -205,7 +213,7 @@ function personCard({ name, conn, reach, pending }) {
       refused: `${who} said no to your request.`,
       failed: `Your request to reach ${who} did not go through.`,
     }[pending.state];
-    return h("article", { class: "card pending", "data-key": name }, h("h3", {}, who), soft(words), h("div", { class: "acts" }, dropPending(name, pending)));
+    return h("article", { class: "card pending", "data-key": name }, h("h3", {}, who), soft(words), myCheck(pending, who), h("div", { class: "acts" }, dropPending(name, pending)));
   }
   const ticks = conn ? conn.allowed.filter(t => offered().has(t)) : [];
   const card = h("article", { class: "card person", "data-key": name, "data-to": ticks.join(" "), "data-off": conn?.paused },
@@ -219,12 +227,14 @@ function personCard({ name, conn, reach, pending }) {
       h("p", { class: "small uses" }, "Can use: " + (ticks.map(t => pretty(t.split("/")[1])).join(", ") || "nothing yet")));
     if (conn.other) card.append(soft("Not an Actum hub"));
   } else card.append(soft("Cannot reach you"));
+  if (conn?.again || reach?.again) card.append(soft("Connect again to talk between sessions: this connection is from an older ActumHub."));
+  if (reach?.clock_minutes) card.append(soft(`Your clock and ${who}'s differ by ${reach.clock_minutes} minutes. Nothing is sent until that is fixed.`));
   if (reach) card.append(offerLine(name, who));
   if (pending) card.append(soft({
     waiting: `You asked to reach ${who} ${ago(pending.asked)}. Waiting for their yes.`,
     refused: `${who} said no to your request.`,
     failed: `Your request to reach ${who} did not go through.`,
-  }[pending.state]));
+  }[pending.state]), myCheck(pending, who) || "");
   const acts = h("div", { class: "acts" }, button("Change…", "change:" + name, () => openChange(name), { cls: "quiet", name: "Change " + who }));
   if (conn) {
     const word = conn.paused ? "Resume" : "Pause";
@@ -444,6 +454,7 @@ function openConfirm(id) {
   d.dataset.id = id;
   d.dataset.name = r.name;
   $("confirm-title").textContent = `What may ${who} use?`;
+  $("confirm-check").replaceChildren(...compare(r));
   $("confirm-about").textContent = `${who} cannot use anything that is not ticked. You can change this later.`;
   picks($("confirm-picks"));
   $("confirm-limit").value = 60;

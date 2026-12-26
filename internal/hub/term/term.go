@@ -467,6 +467,7 @@ func (m *model) rowsOf(tab int) (out []row) {
 		for _, r := range s.Requests {
 			name := show(r.Name)
 			d := []string{name + " wants to connect", `From "` + look.Clean(r.SaidName) + `", with your invite`, "Asked " + ago(r.Asked)}
+			d = append(d, compare(r)...)
 			if r.Address != "" {
 				d = append(d, "Address: "+look.Clean(r.Address))
 			}
