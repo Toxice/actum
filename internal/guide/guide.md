@@ -4,7 +4,7 @@ Actum builds agent MCP tools in `.act` files. After each edit: `actum check f.ac
 
 ## A file
 
-Blocks: `server secret setting type api mcp llm action script hook schedule webhook test use`. No variables, loops, `if`, `return`, lambdas or functions.
+Blocks: `server secret setting type api mcp llm action script hook schedule webhook test use`. No mutable variables, loops, `if`, `return`, lambdas or functions.
 
 ```actum
 server "books" { description = "Find books and keep a reading list" }
@@ -64,11 +64,11 @@ test "saved books are counted" {
 
 ## Chains
 
-A `do` body is one chain, `head.step().step()`. `_` is the flowing value (first `input`); the last is the output.
+A `do` body is one chain, `head.step().step()`, optionally preceded by immutable `let name = expr` lines. `_` is the flowing value (first `input`); the last expression is the output.
 
-- A chain starts with a step, name, literal or `( )`. Operators (`+ - * / % == != < <= > >= and or not`) go in `( )` or arguments: `(a + b).text()`.
+- A chain starts with a step, name, literal or `( )`. Operators (`+ - * / % == != < <= > >= and or not`) go in `( )`, `let`, or arguments: `(a + b).text()`.
 - `.x(...)` is a step; `.x` or `.0` reads a field/index on any value (`.get("a.b")` is null-safe).
-- `.as(book)` names a value: `book.title` (not UPPERCASE steps or declared names).
+- `.as(book)` or `let book = ...` names a value: `book.title` (not UPPERCASE steps or declared names).
 - Arguments are explicit: `.then(save_book(id: _))`. There `_` is the current value; in `map filter find any all sort_by`, the item.
 - `when(cond, X, else: Y)` or `when { cond => X, else => Y }` branches; without `else`, `_` passes.
 - `map(X)` runs items in parallel when X does something outside; `.map(X).limit(4)` caps parallelism (default 8).
@@ -116,7 +116,7 @@ or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s
 
 - `[].first()` and missing fields are `null`. Reading `.id` on null raises `null_access`; `.get("id")` returns `null`. `.or(x)` replaces null.
 - Conditions are `bool`.
-- `"hi {input.name}"`: braces hold a name, fields and no-arg steps (`{items.first().title}`). `"\n"` escapes; `"""` spans lines; `r"^\d{4}$"` and `r"""..."""` are raw (literal). `+` joins text or lists, never text and numbers.
+- `"hi {input.name}"`: braces hold any pure expression (`{input.n + 1}`, `{items.first().title}`; no quotes, newlines or UPPERCASE calls). `"\n"` escapes; `"""` spans lines; `r"^\d{4}$"` and `r"""..."""` are raw (literal). `+` joins text or lists, never text and numbers.
 - Types: `str int float bool null any list<T> map<T> {a: str, b: int?} "a" | "b" T?`. Output types drop undeclared fields.
 
 ## Secrets and permissions
@@ -196,7 +196,6 @@ Lines: `mock`, `call X`, `expect cond`, `expect X fails "code"`. Mock `GET "host
 - `{x}` directly in a url is one encoded piece (`../`, null, empty refused; leading/host `{x}` is raw). Multi-segment: `GET(catalog, "/f/" + input.path)`.
 - Outer value inside `map`: `.as(x)` first.
 - `a ?? b` or `a or "x"` → `a.or("x")`. No single quotes, no `;`.
-- `"{input.n + 1}"` → `.then(input.n + 1).as(m)`, then `"{m}"`.
 - Null before a text step: `input.x.or("")`.
 
 ## CLI

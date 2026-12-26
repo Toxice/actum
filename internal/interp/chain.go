@@ -111,6 +111,17 @@ func (f *frame) eval1(x ast.Expr) (any, *errs.Error) {
 			return nil, errs.New("type_error", "not needs a bool, got "+typeOf(v), "compare to get a bool, as in not (n > 0)")
 		}
 		return !b, nil
+	case *ast.Block:
+		g := *f
+		g.names = &scope{parent: f.names, names: map[string]any{}}
+		for _, l := range x.Lets {
+			v, err := g.eval(l.Value)
+			if err != nil {
+				return nil, err
+			}
+			g.names.names[l.Name] = v
+		}
+		return g.eval(x.Body)
 	}
 	return nil, errs.New("internal_error", fmt.Sprintf("unknown expression %T", x), "report this as a bug in actum")
 }
@@ -417,6 +428,9 @@ func (f *frame) call(a *ast.Action, args *value.Object) (any, *errs.Error) {
 
 // lastPos is where the step that gives a body its value stands.
 func lastPos(x ast.Expr) errs.Pos {
+	if b, ok := x.(*ast.Block); ok {
+		return lastPos(b.Body)
+	}
 	if c, ok := x.(*ast.Chain); ok {
 		if n := len(c.Steps); n > 0 {
 			return c.Steps[n-1].Pos

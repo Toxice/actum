@@ -143,7 +143,7 @@ test "an empty title is refused" {
 ### 5.2 The five rules
 
 1. A file is a list of **top-level blocks** with `{ }` **[user]**: `server`, `secret`, `setting`, `type`, `api`, `mcp`, `llm`, `action`, `script`, `hook`, `schedule`, `webhook`, `test`, `use`.
-2. An action's body is **one chain**: `do { head.step().option().step() }` **[user]**. The value flowing along the chain is `_`. The last value is the output. There is no `return`, `let`, loop, `try`, pipe, lambda, ternary or user-defined function **[user]**.
+2. An action's body is **one chain** (`do { head.step().option().step() }`), optionally preceded by immutable **`let name = expr`** bindings (`do { let a = ...; ... }`) **[v2.1 Tier 2]**. The value flowing along a chain is `_`. The last expression is the output. There is no `return`, mutable variable, loop, `try`, pipe, lambda, ternary or user-defined function.
 3. **UPPERCASE steps do things** (network, programs, store, model, clock, files, logging, failing). They are the only steps that are mocked in tests and the only steps that need permission. **lowercase steps are pure** transforms, or options **[call]**. No exceptions: the store write is `SAVE`, not `save` **[call]**.
 4. An **option** changes the step right before it: `GET(u).retry(2).timeout(5s)` **[user]**.
 5. A later step reaches an earlier value through a **named step**: `.as(task)`, then `task` or `task.id`. `input.x` is the tool input. That is the whole variable story **[user]**.
@@ -194,7 +194,7 @@ attr      = ident "=" ( expr | WORD ) ;               (* description = "...", ti
 nested    = ident [ STRING ] "{" body "}" ;           (* a2a { }, allow { } *)
 fieldblock= ("input"|"output") "{" { field [","|NL] } "}" | "output" "=" type ;
 field     = ident ":" type [ "=" literal ] [ STRING ] ; (* STRING = description; required in input *)
-doblock   = "do" "{" chain "}" ;
+doblock   = "do" "{" { "let" ident "=" expr NL } expr "}" ; (* single-chain do has no let lines *)
 chain     = head { "." (step | ident | INT) } ;       (* newlines before "." are free *)
 head      = VERB "(" args ")" | ref | literal | step | "(" expr ")" ; (* a bare step starts from _ *)
 step      = ident "(" [ args ] ")" | "when" "{" whenarm { (","|NL) whenarm } "}" ;
@@ -212,7 +212,7 @@ testline  = "mock" mocktarget ( "=" expr | "fails" STRING ) | "call" chain | "ex
 ```
 
 - Comments: `// to end of line`. Strings: `"..."` and `"""..."""`, with `{ref}` interpolation; raw strings `r"..."` and `r"""..."""` take their body verbatim with no escape processing and no `{...}` interpolation **[v2.1]**.
-- **Interpolation [user, 2026-12-21 / v2.1]:** a reference, optionally followed by `.field`/`.0` accesses and steps that take **no arguments**: `"{input.title}"`, `"{tasks.len()}"`, `"{items.first().title}"`, `"{name.trim().upper()}"`. No arguments means no nested quotes or nested chains, so the lexer stays simple. Anything more complex is named with `.as(...)` first. A secret inside interpolation is a `secret_leak` check error.
+- **Interpolation [v2.1 Tier 2]:** braces hold any pure expression referencing at least one value (no quotes, newlines, UPPERCASE effect/decision steps, options, or action/script calls): `"{input.title}"`, `"{input.n + 1}"`, `"{items.first().title}"`, `"{name.trim().upper()}"`. A secret inside interpolation is a `secret_leak` check error.
 - **One record syntax [user, 2026-12-21]:** `name: type` everywhere, in `type` declarations, record types and `input`/`output` blocks: `input { title: str "Note title" }`. Record literals use the same colon: `{id: "p1"}`. Keys that are not identifiers are quoted: `{"Accept": "application/json"}`.
 - **Bare names in arguments [user, 2026-12-21]:** field paths and error codes are strings: `get("items.0.name")`, `pick("title", "url")`, `catch("run_failed", X)`. A bare name in an argument is always a reference, so `get(items)` never means two things.
 - Names: actions, scripts and hooks are `snake_case` (MCP tool names); types `PascalCase`; secrets and settings `UPPER_CASE`.

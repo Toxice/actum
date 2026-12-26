@@ -169,7 +169,7 @@ func (p *parser) plainStr(t lexer.Token) string {
 	var sb strings.Builder
 	for _, part := range p.strLit(t).Parts {
 		if part.X != nil {
-			p.fail(part.X.Pos, "this text cannot contain {...}", `write \{ for a literal brace`)
+			p.fail(part.X.P(), "this text cannot contain {...}", `write \{ for a literal brace`)
 		}
 		sb.WriteString(part.Text)
 	}

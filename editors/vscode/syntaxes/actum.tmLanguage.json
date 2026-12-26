@@ -19,6 +19,9 @@
       "include": "#sections"
     },
     {
+      "include": "#let-binding"
+    },
+    {
       "include": "#tests"
     },
     {
@@ -370,6 +373,20 @@
           }
         }
       ]
+    },
+    "let-binding": {
+      "match": "^\\s*(let)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(=)",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.let.actum"
+        },
+        "2": {
+          "name": "variable.other.binding.actum"
+        },
+        "3": {
+          "name": "keyword.operator.assignment.actum"
+        }
+      }
     },
     "tests": {
       "patterns": [

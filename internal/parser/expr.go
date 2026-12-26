@@ -469,13 +469,13 @@ func (p *parser) strLit(t lexer.Token) *ast.Str {
 	return lit
 }
 
-// interp parses the text of a {...} part: a name and steps that take no arguments.
-func (p *parser) interp(src string, at errs.Pos) *ast.Chain {
+// interp parses the text of a {...} part: a pure expression referencing at least one value.
+func (p *parser) interp(src string, at errs.Pos) ast.Expr {
 	bad := func() {
-		p.fail(at, "{"+src+"} is not a name with no-argument steps", interpFix)
+		p.fail(at, "{"+src+"} is not a pure expression", interpFix)
 	}
 	toks, err := lexer.Lex(p.file, []byte(src))
-	if err != nil || toks[0].Kind != lexer.Ident {
+	if err != nil || len(toks) == 0 || toks[0].Kind == lexer.EOF {
 		bad()
 	}
 	for i := range toks {
@@ -483,23 +483,27 @@ func (p *parser) interp(src string, at errs.Pos) *ast.Chain {
 	}
 	sub := &parser{file: p.file, toks: toks, depth: p.depth}
 	var x ast.Expr
-	if sub.run(func() { x = sub.chain(); sub.skipNewlines(); sub.expectEOF() }) != nil {
+	if sub.run(func() { sub.skipNewlines(); x = sub.expr(); sub.skipNewlines(); sub.expectEOF() }) != nil || x == nil {
 		bad()
 	}
-	switch x := x.(type) {
-	case *ast.Ref:
-		return &ast.Chain{Pos: x.Pos, Head: x}
-	case *ast.Chain:
-		if _, ok := x.Head.(*ast.Ref); !ok {
-			bad()
-		}
-		for _, s := range x.Steps {
-			if len(s.Args) > 0 || len(s.Opts) > 0 {
-				bad()
+	hasRef := false
+	impure := false
+	ast.Walk(x, func(n ast.Expr) {
+		switch n := n.(type) {
+		case *ast.Ref:
+			hasRef = true
+		case *ast.Step:
+			if n.Field {
+				return
+			}
+			spec, builtin := steps.Lookup(n.Name)
+			if !builtin || spec.Kind != steps.Pure || len(n.Opts) > 0 {
+				impure = true
 			}
 		}
-		return x
+	})
+	if !hasRef || impure {
+		bad()
 	}
-	bad()
-	return nil
+	return x
 }

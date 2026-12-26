@@ -33,7 +33,7 @@ func dump(x any) string {
 			if p.X == nil {
 				s += fmt.Sprintf(" %q", p.Text)
 			} else {
-				s += " {" + dump(p.X) + "}"
+				s += " " + dump(p.X)
 			}
 		}
 		return s + ")"
@@ -51,6 +51,13 @@ func dump(x any) string {
 		return "(" + x.Op + " " + dump(x.L) + " " + dump(x.R) + ")"
 	case *ast.Not:
 		return "(not " + dump(x.X) + ")"
+	case *ast.Block:
+		var s []string
+		for _, l := range x.Lets {
+			s = append(s, "(let "+l.Name+" "+dump(l.Value)+")")
+		}
+		s = append(s, dump(x.Body))
+		return "(block " + strings.Join(s, " ") + ")"
 	case *ast.Chain:
 		s := "(. " + dump(x.Head)
 		for _, st := range x.Steps {
@@ -229,15 +236,18 @@ func TestLiterals(t *testing.T) {
 
 func TestInterpolation(t *testing.T) {
 	checkExprs(t, map[string]string{
-		`"Hi {user.name}!"`:                  `(str "Hi " {(. user.name)} "!")`,
-		`"{a}{b}"`:                           `(str {(. a)} {(. b)})`,
-		`"{tasks.len()} of {input.n}"`:       `(str {(. tasks len())} " of " {(. input.n)})`,
-		`"{name.trim().upper()}"`:            `(str {(. name trim() upper())})`,
-		`"{items.first().title}"`:            `(str {(. items first() .title)})`,
-		"\"\"\"a\n{n}\nb\"\"\"":              `(str "a\n" {(. n)} "\nb")`,
+		`"Hi {user.name}!"`:                  `(str "Hi " user.name "!")`,
+		`"{a}{b}"`:                           `(str a b)`,
+		`"{tasks.len()} of {input.n}"`:       `(str (. tasks len()) " of " input.n)`,
+		`"{name.trim().upper()}"`:            `(str (. name trim() upper()))`,
+		`"{items.first().title}"`:            `(str (. items first() .title))`,
+		`"{input.n + 1}"`:                    `(str (+ input.n 1))`,
+		`"{a.take(1).len() * 2}"`:            `(str (* (. a take(1) len()) 2))`,
+		`"{x.or(0)}"`:                        `(str (. x or(0)))`,
+		"\"\"\"a\n{n}\nb\"\"\"":              `(str "a\n" n "\nb")`,
 		`"a \{b}"`:                           `"a {b}"`,
-		`"שלום {name}"`:                      `(str "שלום " {(. name)})`,
-		`"https://x.io/item/{_}.json?q={K}"`: `(str "https://x.io/item/" {(. _)} ".json?q=" {(. K)})`,
+		`"שלום {name}"`:                      `(str "שלום " name)`,
+		`"https://x.io/item/{_}.json?q={K}"`: `(str "https://x.io/item/" _ ".json?q=" K)`,
 	})
 	// the position of an inner reference is its place in the file, in characters
 	for src, want := range map[string]string{`"שלום {name}"`: "t.act:1:8", "\"\"\"a\n  {n}\"\"\"": "t.act:2:4"} {
@@ -246,7 +256,7 @@ func TestInterpolation(t *testing.T) {
 			t.Fatal(err)
 		}
 		parts := x.(*ast.Str).Parts
-		if got := parts[len(parts)-1].X.Head.P().String(); got != want {
+		if got := parts[len(parts)-1].X.P().String(); got != want {
 			t.Errorf("%q: inner pos %s want %s", src, got, want)
 		}
 	}
@@ -255,9 +265,10 @@ func TestInterpolation(t *testing.T) {
 func TestParseErrors(t *testing.T) {
 	cases := []struct{ src, fix string }{
 		{`"{f(x: 1)}"`, `.as(`},
+		{`"{GET(u)}"`, `.as(`},
+		{`"{NOW()}"`, `.as(`},
+		{`"{DENY(x)}"`, `.as(`},
 		{`"\\d{2}"`, `\{`},
-		{`"{a.take(1)}"`, `.as(`},
-		{`"{a + b}"`, `.as(`},
 		{`"a {}"`, `\{`},
 		{`(x) => x`, "there are no lambdas"},
 		{`xs.map(x => x.id)`, "there are no lambdas"},

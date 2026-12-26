@@ -45,6 +45,8 @@ func TestSecretLeakSuite(t *testing.T) {
 		"when block val":     secretAct(`1.when { _ == 1 => KEY }`),
 		"when block else":    secretAct(`1.when { _ == 1 => "a", else => KEY }`),
 		"paren secret field": secretAct(`(KEY).x`),
+		"let secret":         secretAct("let k = KEY\nk"),
+		"interp expr secret": secretAct(`"{KEY + KEY}"`),
 		"api header":         secretHdr + `api "x" { base = "https://x.com", headers = {a: KEY} }`,
 		"api header text":    secretHdr + `api "x" { base = "https://x.com", headers = {a: "t {KEY}"} }`,
 		"test line":          secretHdr + `test "t" { expect f() == KEY }`,

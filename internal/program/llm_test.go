@@ -24,6 +24,10 @@ func TestLLMType(t *testing.T) {
 		{"str?", `LLM("x")`, ""},
 		{"any", `LLM("x")`, ""},
 		{"int", `LLM("x")`, "int"},
+		{"Contact", "let p = \"x\"\nLLM(p)", contact},
+		{"Contact", "let r = LLM(\"x\")\nr", contact},
+		{"Contact", "let r = LLM(\"x\").check(Row)\n{name: \"a\"}", row},
+		{"Contact", "let r = LLM(\"x\")\n{name: r}", ""},
 	} {
 		src := "type Contact = {name: str}\ntype Row = {n: int}\naction \"a\" { description = \"d\", output = " + c.output + ", do { " + c.chain + " } }\n"
 		path := filepath.Join(t.TempDir(), "t.act")

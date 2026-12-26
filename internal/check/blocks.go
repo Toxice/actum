@@ -229,6 +229,9 @@ func (c *checker) hook(a *ast.Action) {
 
 // last is the step that gives a body its value, where an output mismatch is shown.
 func last(x ast.Expr) ast.Expr {
+	if b, ok := x.(*ast.Block); ok {
+		return last(b.Body)
+	}
 	if ch, ok := x.(*ast.Chain); ok {
 		if n := len(ch.Steps); n > 0 {
 			return ch.Steps[n-1]

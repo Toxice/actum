@@ -5,10 +5,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/parser"
 	"github.com/toxice/actum/internal/program"
 	"github.com/toxice/actum/internal/steps"
+	"github.com/toxice/actum/internal/value"
 )
 
 // pending are the steps of design 5.4 with no evaluator yet: none.
@@ -206,5 +208,74 @@ func TestUniformFieldAndParenStep(t *testing.T) {
 	}
 	if _, err := rt.RunCodeMode(context.Background(), c); err == nil || err.Code != "type_error" {
 		t.Fatalf("want type_error on primitive field, got %v", err)
+	}
+}
+
+func TestLetBindings(t *testing.T) {
+	src := `action "calc" {
+  description = "Compute using let bindings."
+  input { a: int "a", b: int "b" }
+  output { sum: int, label: str }
+  do {
+    let total = input.a + input.b
+    let doubled = total * 2
+    let label = when {
+      doubled > 10 => "big"
+      else => "small"
+    }
+    {sum: total, label: label}
+  }
+}
+`
+	f, perr := parser.Parse("let.act", []byte(src))
+	if perr != nil {
+		t.Fatalf("parse: %v", perr)
+	}
+	prog := &program.Program{Actions: map[string]*ast.Action{"calc": f.Actions[0]}}
+	rt := New(prog, nil)
+	in := value.NewObject()
+	in.Set("a", int64(3))
+	in.Set("b", int64(4))
+	got, err := rt.Call(context.Background(), "calc", in)
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	obj, ok := got.(*value.Object)
+	if !ok {
+		t.Fatalf("want object, got %#v", got)
+	}
+	sum, _ := obj.Get("sum")
+	label, _ := obj.Get("label")
+	if sum != int64(7) || label != "big" {
+		t.Fatalf("got sum=%v label=%v, want 7 big", sum, label)
+	}
+}
+
+func TestInterpPureExprs(t *testing.T) {
+	rt := New(&program.Program{Actions: nil}, nil)
+	cases := []struct {
+		name string
+		src  string
+		want any
+	}{
+		{"arithmetic", `5.as(n).then("next={n + 1}, dbl={n * 2}")`, "next=6, dbl=10"},
+		{"pure step with arg", `[10, 20, 30].as(xs).then("first2={xs.take(2).len()}")`, "first2=2"},
+		{"null fallback", `null.as(x).then("v={x.or(42)}")`, "v=42"},
+		{"bool comparison", `3.as(n).then("ok={n > 2}")`, "ok=true"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, perr := parser.ParseChain("interp", []byte(tc.src))
+			if perr != nil {
+				t.Fatalf("parse: %v", perr)
+			}
+			got, err := rt.RunCodeMode(context.Background(), c)
+			if err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %#v, want %#v", got, tc.want)
+			}
+		})
 	}
 }

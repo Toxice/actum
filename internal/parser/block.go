@@ -49,7 +49,7 @@ func (p *parser) block(f *ast.File) {
 	if t.Kind != lexer.Ident || !slices.Contains(blockWords, t.Text) {
 		fix := "a file is a list of blocks: " + strings.Join(blockWords, ", ")
 		if t.Text == "let" {
-			fix = "there are no variables: name a step's value with .as(name) inside a do chain"
+			fix = "let bindings go inside a do { ... } block (or name a step's value with .as(name) inside a chain)"
 		} else if c := types.Closest(t.Text, blockWords); c != "" {
 			fix = "did you mean " + c + "? " + fix
 		}
@@ -187,7 +187,7 @@ func (p *parser) literalStr(name lexer.Token) string {
 	var sb strings.Builder
 	for _, part := range p.strLit(p.next()).Parts {
 		if part.X != nil {
-			p.badBlock(part.X.Pos, name.Text+" cannot be built at run time", fix)
+			p.badBlock(part.X.P(), name.Text+" cannot be built at run time", fix)
 		}
 		sb.WriteString(part.Text)
 	}
@@ -484,13 +484,35 @@ func (p *parser) field(input bool) ast.Field {
 	return f
 }
 
-// doBody parses { chain }.
+// doBody parses { [let name = expr ...] chain }.
 func (p *parser) doBody() ast.Expr {
 	p.skipNewlines()
-	p.expect(lexer.LBrace, "write do { ... }")
+	open := p.expect(lexer.LBrace, "write do { ... }")
 	p.skipNewlines()
 	if p.is(lexer.RBrace) {
 		p.fail(p.peek().Pos, "the do block is empty", "write one chain of steps inside it")
+	}
+	var lets []ast.Let
+	for p.peek().Kind == lexer.Ident && p.peek().Text == "let" && p.peekAt(1).Kind == lexer.Ident {
+		letTok := p.next()
+		name := p.next()
+		p.expect(lexer.Assign, "write let "+name.Text+" = value")
+		p.skipNewlines()
+		val := p.expr()
+		lets = append(lets, ast.Let{Pos: letTok.Pos, Name: name.Text, Value: val})
+		sawNL := p.skipNewlines()
+		if !sawNL && !p.is(lexer.RBrace) {
+			p.fail(p.peek().Pos, "expected a new line after let "+name.Text, "put each let binding and the final expression on its own line")
+		}
+	}
+	if len(lets) > 0 {
+		if p.is(lexer.RBrace) {
+			p.fail(p.peek().Pos, "the do block ends with let and has no final expression", "add the final expression to return after the let lines")
+		}
+		body := p.expr()
+		p.skipNewlines()
+		p.expect(lexer.RBrace, "close the do block with }")
+		return &ast.Block{Pos: open.Pos, Lets: lets, Body: body}
 	}
 	x := p.chain()
 	p.skipNewlines()

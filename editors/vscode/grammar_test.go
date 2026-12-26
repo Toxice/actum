@@ -607,6 +607,9 @@ func TestGrammarConstructMatching(t *testing.T) {
 		{`add_note(title: "x").id`, `id`, "variable.other.property.actum"},
 		{`list_prs(owner: "m").0.number`, `0`, "variable.other.property.actum"},
 		{`list_prs(owner: "m").0.number`, `number`, "variable.other.property.actum"},
+		// v2.1 Tier 2: let bindings and pure {expr} interpolation
+		{`  let events = KV("events", [])`, `let`, "keyword.declaration.let.actum"},
+		{`"next={input.n + 1}"`, `+`, "keyword.operator.arithmetic.actum"},
 	}
 	for _, tc := range cases {
 		check(t, eng, tc.src, tc.word, tc.scope)

@@ -93,6 +93,16 @@ func (c *checker) expr(x ast.Expr, e env) types.Type {
 			c.add(x.X.P(), "type_error", "not needs a bool, not "+t.String(), "compare to get a bool, as in not (n > 0)")
 		}
 		return types.Bool
+	case *ast.Block:
+		e.sc = newScope(e.sc)
+		for _, l := range x.Lets {
+			t := c.expr(l.Value, e)
+			c.bind(l.Pos, l.Name, t, e.sc)
+		}
+		if ch, ok := x.Body.(*ast.Chain); ok {
+			return c.chain(ch, e)
+		}
+		return c.expr(x.Body, e)
 	}
 	return types.Any
 }
@@ -548,17 +558,22 @@ func (c *checker) as(s *ast.Step, e env) {
 		c.add(s.Args[0].Pos, "type_error", "as needs a bare name", "write .as(name)")
 		return
 	}
-	spec, isStep := steps.Lookup(r.Name)
-	_, taken := e.sc.names[r.Name]
+	c.bind(r.Pos, r.Name, e.it, e.sc)
+}
+
+// bind validates and records a name bound by .as(name) or let name = expr in sc.
+func (c *checker) bind(pos errs.Pos, name string, t types.Type, sc *scope) {
+	spec, isStep := steps.Lookup(name)
+	_, taken := sc.names[name]
 	switch {
-	case (isStep && (spec.Kind == steps.Effect || spec.Kind == steps.Decision)) || r.Name == "_" || r.Name == "input" || r.Name == "caller" || c.p.Actions[r.Name] != nil || c.p.APIs[r.Name] != nil ||
-		c.p.Secrets[r.Name] || c.p.Settings[r.Name] != nil:
-		c.add(r.Pos, "bad_name", r.Name+" already means something else", "choose another name")
+	case (isStep && (spec.Kind == steps.Effect || spec.Kind == steps.Decision)) || name == "_" || name == "input" || name == "caller" || c.p.Actions[name] != nil || c.p.APIs[name] != nil ||
+		c.p.Secrets[name] || c.p.Settings[name] != nil:
+		c.add(pos, "bad_name", name+" already means something else", "choose another name")
 		return
 	case taken:
-		c.add(r.Pos, "duplicate_name", "the name "+r.Name+" is already used in this chain", "use a new name, or keep one .as("+r.Name+")")
+		c.add(pos, "duplicate_name", "the name "+name+" is already used in this chain", "use a new name, or keep one "+name)
 	}
-	e.sc.names[r.Name] = e.it
+	sc.names[name] = t
 }
 
 // call checks a call of an action, script or hook: every argument is named.

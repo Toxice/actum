@@ -1,3 +1,37 @@
+# Actum v2.1 Tier 2 A/B eval (`let` + `{expr}` interpolation, 2026-12-27)
+
+Branch `exp/actum-v2.1-tier2-let-interp` (cut from `feat/actum-v2.1-syntax`). Identical setup: 2 × 5 = 10 fresh Haiku agents given only `actum guide` (1,490 words) and one task prompt from `evals/tasks.md`. Programs: `evals/out/v2.1-tier2-run1/` and `evals/out/v2.1-tier2-run2/`.
+
+### Run 1 (`evals/out/v2.1-tier2-run1/`)
+
+| Task | First try `actum check` | First try `actum test` | Must-include list |
+|---|---|---|---|
+| 1 Helpdesk tickets | ok (2 `missing_secret` warnings) | 2 passed | all 8 met |
+| 2 Document converter | **1 error** (note 1) | fail (same error) | unrelated parse error on `output = int "..."` |
+| 3 Price watcher | ok | 4 passed | all 7 met (used `when { }`, `.last(48)`, `mock NOW`, `mock setting`) |
+| 4 Receipt extractor | ok | 2 passed | all 6 met (used `when { }`, `.merchant`, `.total`) |
+| 5 Repo assistant | ok | 5 passed | all 6 met |
+
+### Run 2 (`evals/out/v2.1-tier2-run2/`)
+
+| Task | First try `actum check` | First try `actum test` | Must-include list |
+|---|---|---|---|
+| 1 Helpdesk tickets | ok (2 `missing_secret` warnings) | 2 passed | all 8 met |
+| 2 Document converter | ok | 5 passed | all 7 met (used `let full = "docs/{input.path}"` + `r"..."`) |
+| 3 Price watcher | ok | 5 passed | all 7 met (used `.price`, `.last(48)`, `mock NOW`, `mock setting`) |
+| 4 Receipt extractor | ok | 2 passed | all 6 met (used `.total`, `.currency`) |
+| 5 Repo assistant | ok | 4 passed | all 6 met |
+
+**Side-by-side A/B summary (2 × 5 = 10 runs each):**
+- **Tier 1 alone** (`1,477` words): **9/10 `check`**, **9/10 `test`** (Run 1: 4/5, Run 2: 5/5).
+- **Tier 1 + Tier 2** (`1,490` words): **9/10 `check`**, **9/10 `test`** (Run 1: 4/5, Run 2: 5/5), with **9/9 passing programs meeting 100% of must-include items** and zero `let`/`{expr}` syntax errors.
+- **Adoption observation:** Having both `let` and `.as()` did **not** hurt Haiku consistency (matched 9/10 `check` and 9/10 `test`). Haiku used `let` in 1/10 programs (`v2.1-tier2-run2/2.act`) cleanly without errors, and `{expr}` in 0/10 (since tasks mostly needed plain `{var}` interpolations).
+
+Notes:
+1. Run 1 Task 2 wrote `output = int "Number of words in the file"` (description strings only belong inside `output { ... }`, not after `output = Type`) and `mock RUN "pandoc" = fails "run_failed"` (extra `=`). Neither error involved Tier 2 constructs.
+
+---
+
 # Actum v2.1 writability eval, runs 1–2 (2026-12-27)
 
 Branch `feat/actum-v2.1-syntax`. Same setup and tasks as v2 below: 2 × 5 = 10 fresh Haiku agents (`claude -p --model haiku --tools "" --no-session-persistence`, run from an empty directory), each given only the output of `actum guide` (1,477 words) and one task prompt from `evals/tasks.md` (not the "Must include" list). Programs: `evals/out/v2.1-run1/` and `evals/out/v2.1-run2/`.
