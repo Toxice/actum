@@ -93,7 +93,7 @@ type Connected struct {
 	Used    int       `json:"used"` // calls in the last hour
 	Paused  bool      `json:"paused"`
 	Since   time.Time `json:"since"`
-	Again   bool      `json:"again,omitempty"` // from before 0.4: it has to be made again for sessions
+	Again   bool      `json:"again,omitempty"` // it has to be made again for sessions: it is from before 0.4, or the key of a hub changed
 }
 
 type Waiting struct {
@@ -104,7 +104,6 @@ type Waiting struct {
 	BackInvite bool      `json:"back_invite"` // they sent a way to reach them
 	Asked      time.Time `json:"asked"`
 	Check      string    `json:"check,omitempty"` // the code that both people see
-	Back       bool      `json:"back,omitempty"`  // it answers our own request: no code to compare
 }
 
 type PendingLink struct {
@@ -501,11 +500,11 @@ func (h *Hub) state() State {
 	}
 	conns, requests, used := h.book.Snapshot()
 	for _, c := range conns {
-		s.Connections = append(s.Connections, Connected{c.Name, c.Address, c.Other, append([]string{}, c.Allowed...), c.PerHour, used[c.Name], c.Paused, c.Since, !c.Other && c.SessionHash == ""})
+		s.Connections = append(s.Connections, Connected{c.Name, c.Address, c.Other, append([]string{}, c.Allowed...), c.PerHour, used[c.Name], c.Paused, c.Since, !c.Other && (c.SessionHash == "" || h.changed(c.Name))})
 	}
 	for _, r := range requests {
 		if r.State == "waiting" {
-			s.Requests = append(s.Requests, Waiting{r.ID, r.Name, r.SaidName, r.Address, r.BackInvite != "", r.Asked, r.Check, r.Back})
+			s.Requests = append(s.Requests, Waiting{r.ID, r.Name, r.SaidName, r.Address, r.BackInvite != "", r.Asked, r.Check})
 		}
 	}
 	asked, e := h.Pending()
@@ -521,7 +520,7 @@ func (h *Hub) state() State {
 		reach = nil
 	}
 	for _, r := range reach {
-		s.Reach = append(s.Reach, Reachable{r.Name, r.URL, h.clockOf(r.Name), r.SessionKey == ""})
+		s.Reach = append(s.Reach, Reachable{r.Name, r.URL, h.clockOf(r.Name), r.SessionKey == "" || h.changed(r.Name)})
 	}
 	return s
 }
@@ -578,6 +577,10 @@ func (h *Hub) invite(f inviteForm) (Invitation, *errs.Error) {
 	if conns, _, _ := h.book.Snapshot(); !f.Other && slices.ContainsFunc(conns, func(c Connection) bool { return c.Name == f.Name && !c.Other }) {
 		if len(f.Actions) > 0 {
 			return Invitation{}, errs.New("validation_error", "a link carries no actions", "change what they may use in their connection")
+		}
+		i := slices.IndexFunc(conns, func(c Connection) bool { return c.Name == f.Name })
+		if conns[i].SessionHash == "" || h.changed(f.Name) { // a link for a changed address would not help them
+			return Invitation{}, errs.New("duplicate_name", "the connection to "+strconv.Quote(f.Name)+" has to be made again", "remove "+f.Name+" on the page first (o opens it), then invite again")
 		}
 		code, e := h.book.InviteMoved(f.Name)
 		if e != nil {

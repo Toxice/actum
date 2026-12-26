@@ -343,7 +343,7 @@ func (h *Hub) connect(link, name string, invite bool) *errs.Error {
 		return e
 	}
 	if e := h.savePending(append(list, pending{name, origin, got.ID, got.Wait, key, "waiting", h.now(),
-		hubKey, sessionKey, checkCode(hubKey, hash(code), form.KeyHash, form.SessionHash, form.HubKey)})); e != nil {
+		hubKey, sessionKey, checkCode(origin, hubKey, hash(code), form.KeyHash, form.SessionHash, form.HubKey)})); e != nil {
 		return e
 	}
 	select {
@@ -390,6 +390,7 @@ func (h *Hub) confirm(id string, allowed, sessions []string, perHour int, back b
 	if e != nil {
 		return e
 	}
+	h.setChanged(c.Name, false)
 	h.note("confirmed", c.Name)
 	var ticked *errs.Error
 	if len(sessions) > 0 { // none: what is ticked from the other way round stays
@@ -493,6 +494,7 @@ func (h *Hub) settle(id, state string) *errs.Error {
 				return e
 			}
 		}
+		h.setChanged(p.Name, false)
 		// first the key, then the entry goes: a crash between the two loses nothing
 		if err := peers.Put(h.dir, entry); err != nil {
 			return errs.New("internal_error", "the key of "+p.Name+" cannot be saved: "+err.Error(), "check that the hub folder can be written")

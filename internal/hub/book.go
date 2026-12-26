@@ -66,7 +66,6 @@ type Request struct {
 	SessionHash string `json:"session_hash,omitempty"`
 	HubKey      string `json:"hub_key,omitempty"`
 	Check       string `json:"check,omitempty"` // the code that both people see
-	Back        bool   `json:"back,omitempty"`  // made with an invite that our own request took along
 }
 
 type invite struct {
@@ -272,8 +271,8 @@ func checkAddress(address string) (string, *errs.Error) {
 }
 
 // Ask uses an invite up and files a request. The form is checked first, so a bad form says nothing about the code.
-// ourHubKey is a part of the code that both people see.
-func (b *Book) Ask(f joinForm, ourHubKey string) (id, wait string, err *errs.Error) {
+// ourHubKey and ourAddress are parts of the code that both people see.
+func (b *Book) Ask(f joinForm, ourHubKey, ourAddress string) (id, wait string, err *errs.Error) {
 	code, saidName, address, keyHash, backInvite := f.Invite, f.Name, f.Address, f.KeyHash, f.BackInvite
 	// the name is shown on the page and in the terminal: no control or direction characters
 	if !utf8.ValidString(saidName) || utf8.RuneCountInString(saidName) > 100 ||
@@ -312,7 +311,7 @@ func (b *Book) Ask(f joinForm, ourHubKey string) (id, wait string, err *errs.Err
 		}
 		s.Requests = append(s.Requests, Request{ID: id, Name: s.Invites[found].Name, SaidName: saidName, Address: address,
 			KeyHash: keyHash, WaitHash: hash(wait), BackInvite: backInvite, State: "waiting", Asked: now,
-			SessionHash: f.SessionHash, HubKey: f.HubKey, Check: checkCode(ourHubKey, h, keyHash, f.SessionHash, f.HubKey), Back: s.Invites[found].Back})
+			SessionHash: f.SessionHash, HubKey: f.HubKey, Check: checkCode(ourAddress, ourHubKey, h, keyHash, f.SessionHash, f.HubKey)})
 		s.dropInvites(s.Invites[found].Name) // all of them, or another would make a second connection of this name
 		return nil
 	}); e != nil {

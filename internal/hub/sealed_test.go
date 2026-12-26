@@ -40,7 +40,7 @@ func sessionOf(key string) string { return "session" + hash(key) }
 
 // filed is Ask with the parts of the form that most tests do not care about.
 func filed(b *Book, code, said, address, keyHash, back string) (id, wait string, e *errs.Error) {
-	return b.Ask(joinForm{code, said, address, keyHash, back, hash("session" + keyHash), someHubKey}, someHubKey)
+	return b.Ask(joinForm{code, said, address, keyHash, back, hash("session" + keyHash), someHubKey}, someHubKey, "")
 }
 
 // joinBody is the body of /connect for a key.
@@ -139,8 +139,8 @@ func TestCheckCode(t *testing.T) {
 	if ours != theirs || !regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){2}$`).MatchString(ours) {
 		t.Fatal(ours, theirs)
 	}
-	in := []string{"a", "b", "c", "d", "e"}
-	code := func(x []string) string { return checkCode(x[0], x[1], x[2], x[3], x[4]) }
+	in := []string{"a", "b", "c", "d", "e", "f"}
+	code := func(x []string) string { return checkCode(x[0], x[1], x[2], x[3], x[4], x[5]) }
 	for i := range in {
 		other := slices.Clone(in)
 		other[i] += "x"
@@ -209,7 +209,11 @@ func TestConnectWrongClock(t *testing.T) {
 	if code(e) != "clock" || e.Message != "your clock and theirs differ by 11 minutes" || e.Fix != "set the clock on both computers, then use the same link again" {
 		t.Fatal(e)
 	}
-	b.clock.add(-2 * time.Minute) // nine minutes are fine
+	b.clock.add(-22 * time.Minute) // and behind
+	if e := b.hub.Connect(link, "alice", false); code(e) != "clock" {
+		t.Fatal(e)
+	}
+	b.clock.add(20 * time.Minute) // nine minutes are fine
 	if e := b.hub.Connect(link, "alice", false); e != nil {
 		t.Fatal("the link was used up:", e)
 	}
@@ -276,26 +280,122 @@ func TestOldConnectionNeedsANewOne(t *testing.T) {
 	t.Parallel()
 	a, b := linkRig(t, "Alice"), linkRig(t, "Bob")
 	peersPut(t, b.dir, "alice", "http://127.0.0.1:1")
-	if e := b.hub.Connect(a.linkFor("bob"), "alice", false); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "forget alice first, then use the link again") {
+	if e := b.hub.Connect(a.linkFor("bob"), "alice", false); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "ask them to remove you and send a new link; forget alice on the page first") {
 		t.Error(e)
 	}
 }
 
-func TestBackInviteIsMarked(t *testing.T) {
+// Somebody changes only the address in a link on its way, and passes everything on.
+func TestRelayWithTheRealKeyHasAnotherCode(t *testing.T) {
+	t.Parallel()
+	a, b := newSide(t, "Alice", "api_work", "bob"), newSide(t, "Bob", "web_page", "alice")
+	relay := httptest.NewServer(a.front.Config.Handler) // the same hub, at an address that is not Alice's
+	defer relay.Close()
+	link := strings.Replace(a.linkFor("bob"), a.front.URL, relay.URL, 1)
+	if e := b.hub.Connect(link, "alice", false); e != nil {
+		t.Fatal(e)
+	}
+	if ours, theirs := a.request().Check, pendingShown(b.hub)[0].Check; ours == theirs || ours == "" {
+		t.Error("both see", ours, "although the link leads somewhere else")
+	}
+}
+
+// A link that was swapped takes the way back to a stranger, so that request needs its own comparison.
+func TestWayBackHasACodeToo(t *testing.T) {
 	t.Parallel()
 	a, b := linkRig(t, "Alice"), linkRig(t, "Bob")
 	if e := b.hub.Connect(a.linkFor("bob"), "alice", true); e != nil {
 		t.Fatal(e)
 	}
-	first := a.request()
-	if first.Back {
-		t.Error("the first request is no way back")
-	}
-	if e := a.hub.confirm(first.ID, nil, nil, 0, true); e != nil {
+	if e := a.hub.confirm(a.request().ID, nil, nil, 0, true); e != nil {
 		t.Fatal(e)
 	}
-	if !b.request().Back {
-		t.Error("the way back is not marked")
+	if ours, theirs := b.request().Check, pendingShown(a.hub)[0].Check; ours == "" || ours != theirs {
+		t.Error(ours, theirs)
+	}
+}
+
+// One of two connected hubs lost its key and made a new one. Nothing gets through, and nothing is lost: both sides
+// say what to do.
+func TestNewHubKey(t *testing.T) {
+	t.Parallel()
+	a, b := connected(t)
+	b.send(a, "hello")
+	b.allow("hello")
+	a.allow("hello")
+	a.gets("hello")
+	b.stop()
+	b.hub.seal = newSealKey(t)
+	b.run(t)
+	b.send(a, "to alice")
+	a.send(b, "to bob")
+	eventually(t, "both sides say it", func() bool { return a.hub.state().Connections[0].Again && b.hub.state().Reach[0].Again })
+	time.Sleep(100 * time.Millisecond)
+	for s, text := range map[*side]string{b: "to alice", a: "to bob"} {
+		if n, state := s.count(text); n != 1 || state != "waiting" {
+			t.Error(text, n, state)
+		}
+	}
+	if _, e := a.hub.invite(inviteForm{Name: "bob"}); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "remove bob") {
+		t.Error("a link that cannot work:", e)
+	}
+	reconnect(t, a, b)
+	a.tick(a.session)
+	b.tick(b.session)
+	eventually(t, "both see the other again", func() bool { return a.sees("web_page") && b.sees("api_work") })
+	b.send(a, "again")
+	b.allow("again")
+	a.allow("again")
+	a.gets("again")
+	if a.hub.state().Connections[0].Again || b.hub.state().Reach[0].Again {
+		t.Error("it still says connect again")
+	}
+}
+
+// reconnect does what the screens say: both remove each other, then a new link.
+func reconnect(t *testing.T, a, b *side) {
+	t.Helper()
+	if w := a.control("DELETE", "/api/connections/bob"); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	if w := b.control("DELETE", "/api/reach/alice"); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	join(t, a, b)
+}
+
+func TestReconnectAnOldConnection(t *testing.T) {
+	t.Parallel()
+	a, b := newSide(t, "Alice", "api_work", "bob"), newSide(t, "Bob", "web_page", "alice")
+	if e := a.hub.book.change(func(s *state, _ time.Time) *errs.Error {
+		s.Connections = append(s.Connections, Connection{Name: "bob", KeyHash: hash("k"), PerHour: 60, Allowed: []string{}})
+		return nil
+	}); e != nil {
+		t.Fatal(e)
+	}
+	peersPut(t, b.dir, "alice", a.front.URL)
+	if _, e := a.hub.invite(inviteForm{Name: "bob"}); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "remove bob on the page first (o opens it), then invite again") {
+		t.Error("a link that cannot work:", e)
+	}
+	reconnect(t, a, b)
+	if a.hub.state().Connections[0].Again || b.hub.state().Reach[0].Again {
+		t.Error("still old")
+	}
+}
+
+// The tunnel can say 429 itself. It may slow us, not silence us for an hour.
+func TestTunnelCannotSilenceUs(t *testing.T) {
+	t.Parallel()
+	d := linkRig(t, "Me")
+	tunnel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "3600")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer tunnel.Close()
+	var out any
+	got := d.hub.ask(t.Context(), peers.Reach{Name: "x", URL: tunnel.URL, HubKey: someHubKey, SessionKey: "k"}, fetchMethod, fetchForm{}, time.Second, &out)
+	if got.retry <= 0 || got.retry > time.Minute {
+		t.Error(got.retry)
 	}
 }
 
@@ -328,15 +428,15 @@ func TestAskChecksTheNewParts(t *testing.T) {
 	} {
 		bad := good
 		f(&bad)
-		if _, _, e := b.Ask(bad, someHubKey); code(e) != "validation_error" {
+		if _, _, e := b.Ask(bad, someHubKey, ""); code(e) != "validation_error" {
 			t.Error(what, e)
 		}
 	}
-	if _, _, e := b.Ask(good, someHubKey); e != nil {
+	if _, _, e := b.Ask(good, someHubKey, ""); e != nil {
 		t.Fatal(e)
 	}
 	again := joinForm{Invite: invited(t, b, "eli"), KeyHash: hash("k2"), SessionHash: hash("s"), HubKey: someHubKey}
-	if _, _, e := b.Ask(again, someHubKey); code(e) != "validation_error" {
+	if _, _, e := b.Ask(again, someHubKey, ""); code(e) != "validation_error" {
 		t.Error("a session key is used twice:", e)
 	}
 }

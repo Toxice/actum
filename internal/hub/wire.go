@@ -55,15 +55,15 @@ func messageOf(p Parcel, role, contextID string) wireMessage {
 		Extensions: []string{sessionsURI}, Meta: map[string]json.RawMessage{sessionsURI: meta}}
 }
 
-// parcel is what m carries from the hub with the key theirs to the one with the key ours. ok: it has the form, and its
-// contextId is that of the two sessions it names.
-func (m wireMessage) parcel(ours, theirs string) (p Parcel, ok bool) {
+// parcel is what m carries from the hub with the key theirs to the one with the key ours. ok: it has the form. fits: its
+// contextId is that of the two sessions it names; else one of the hubs has another key than when they connected.
+func (m wireMessage) parcel(ours, theirs string) (p Parcel, ok, fits bool) {
 	var meta wireMeta
 	if len(m.Parts) != 1 || !slices.Contains(m.Extensions, sessionsURI) || json.Unmarshal(m.Meta[sessionsURI], &meta) != nil {
-		return Parcel{ID: m.ID}, false
+		return Parcel{ID: m.ID}, false, false
 	}
 	p = Parcel{ID: m.ID, From: meta.From, To: meta.To, Text: m.Parts[0].Text, Person: meta.Person}
-	return p, m.ContextID == contextID(ours, p.To, theirs, p.From)
+	return p, m.ContextID != "", m.ContextID == contextID(ours, p.To, theirs, p.From)
 }
 
 // contextID names the conversation of two sessions. Both hubs compute the same, so neither has to tell the other.
@@ -97,7 +97,11 @@ func rpcFail(status int, id json.RawMessage, code int, reason, domain, message s
 }
 
 // our own refusals, in the range that A2A leaves free
-var ourCodes = map[string]int{"validation_error": -32602, "not_found": -32050, "talk_refused": -32051, "too_many_requests": -32052, "internal_error": -32053}
+var ourCodes = map[string]int{"validation_error": -32602, "not_found": -32050, "talk_refused": -32051, "too_many_requests": -32052, "internal_error": -32053, keyChanged: -32602}
+
+// keyChanged is for a message whose contextId is not the one of its sessions. It is not final: the message waits until
+// the two have connected again.
+const keyChanged = "connection_changed"
 
 const ourDomain = "actum"
 

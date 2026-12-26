@@ -316,7 +316,7 @@ func (d *door) join(form *joinForm) (id, code string, retry time.Duration, e *er
 	if form == nil {
 		e = errs.New("validation_error", "the request is not usable", "send a JSON object of at most 16 KB as application/json")
 	} else {
-		id, code, e = d.book.Ask(*form, d.seal.Public())
+		id, code, e = d.book.Ask(*form, d.seal.Public(), d.doorAddress())
 	}
 	if e != nil {
 		if retry = d.wait(); retry == 0 {

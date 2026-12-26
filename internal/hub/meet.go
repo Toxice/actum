@@ -103,9 +103,16 @@ func (d *door) message(c Connection, id, params json.RawMessage) sealedReply {
 	if f.Message.TaskID != "" {
 		return otherMethod("GetTask", id)
 	}
-	p, ok := f.Message.parcel(ours, c.HubKey)
+	if err == nil && slices.ContainsFunc(f.Message.Parts, func(p wirePart) bool { return p.Text == "" }) {
+		return a2aRefuse(id, -32005, "CONTENT_TYPE_NOT_SUPPORTED", "send one part of text")
+	}
+	p, ok, fits := f.Message.parcel(ours, c.HubKey)
 	if err != nil || !ok {
 		return rpcRefuse(http.StatusOK, id, "validation_error")
+	}
+	d.setChanged(conn, !fits)
+	if !fits {
+		return rpcRefuse(http.StatusOK, id, keyChanged)
 	}
 	busy := func(retry time.Duration) sealedReply {
 		r := rpcRefuse(http.StatusTooManyRequests, id, "too_many_requests")
@@ -254,8 +261,13 @@ func (h *Hub) ask(ctx context.Context, r peers.Reach, method string, params any,
 	}
 	switch {
 	case got.Error != nil:
-		if d := got.Error.Data; len(d) == 1 && d[0].Domain == ourDomain && final(d[0].Reason) {
-			s.code = d[0].Reason
+		if d := got.Error.Data; len(d) == 1 && d[0].Domain == ourDomain {
+			if final(d[0].Reason) {
+				s.code = d[0].Reason
+			}
+			if d[0].Reason == keyChanged {
+				h.setChanged(r.Name, true)
+			}
 		}
 	case len(got.Result) > 0 && string(got.Result) != "null":
 		s.ok = json.Unmarshal(got.Result, out) == nil
@@ -275,6 +287,26 @@ func (h *Hub) setClock(name string, minutes int) {
 		h.clocks = map[string]int{}
 	}
 	h.clocks[name] = minutes
+}
+
+// setChanged remembers that the messages of name's hub and ours do not fit each other, until one does.
+func (h *Hub) setChanged(name string, is bool) {
+	h.clockMu.Lock()
+	defer h.clockMu.Unlock()
+	if !is {
+		delete(h.strange, name)
+		return
+	}
+	if h.strange == nil {
+		h.strange = map[string]bool{}
+	}
+	h.strange[name] = true
+}
+
+func (h *Hub) changed(name string) bool {
+	h.clockMu.Lock()
+	defer h.clockMu.Unlock()
+	return h.strange[name]
 }
 
 func (h *Hub) clockOf(name string) int {
@@ -363,7 +395,14 @@ func (h *Hub) take(ctx context.Context, r peers.Reach, f fetched) (got []receipt
 			return got, true
 		}
 		var code string
-		p, ok := m.parcel(ours, r.HubKey)
+		p, ok, fits := m.parcel(ours, r.HubKey)
+		if ok {
+			h.setChanged(person, !fits)
+		}
+		if ok && !fits { // it is not lost: they give it out again
+			left = true
+			continue
+		}
 		if !ok {
 			code = "validation_error"
 		} else if e := h.talks.Receive(person, p); e != nil {

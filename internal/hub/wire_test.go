@@ -73,6 +73,7 @@ func TestA2AMethods(t *testing.T) {
 		{"an unknown method", "1.0", "x, " + sessionsURI, rpcBody("Nothing", nil), -32601, "METHOD_NOT_FOUND", "a2a-protocol.org"},
 		{"no message", "1.0", sessionsURI, rpcBody("SendMessage", nil), -32602, "validation_error", "actum"},
 		{"bad fetch", "1.0", sessionsURI, rpcBody("actum/fetch", []int{1}), -32602, "validation_error", "actum"},
+		{"a file", "1.0", sessionsURI, strings.Replace(send("api_work", "abcdefgh04"), `"text":"hi"`, `"url":"https://x.example/a.png"`, 1), -32005, "CONTENT_TYPE_NOT_SUPPORTED", "a2a-protocol.org"},
 		{"no such session", "1.0", sessionsURI, send("no_such", "abcdefgh01"), -32050, "not_found", "actum"},
 		{"not JSON", "1.0", sessionsURI, `{`, -32700, "PARSE_ERROR", "a2a-protocol.org"},
 		{"not JSON-RPC", "1.0", sessionsURI, `{"method":"SendMessage"}`, -32600, "INVALID_REQUEST", "a2a-protocol.org"},

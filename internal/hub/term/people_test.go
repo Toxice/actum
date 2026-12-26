@@ -552,18 +552,22 @@ func TestCheckCodeOnTheScreen(t *testing.T) {
 		has(t, m, shown)
 	}
 
+	// a name that plays a code stands below the real one, and is cut
 	s := mockup()
-	s.Requests[0].Check, s.Requests[0].Back = checkCode, true
-	m, _ := people(t, s, 100, 30)
-	has(t, m, "This answers your own request to Noa. No need to compare a code.")
-	if strings.Contains(shows(m), checkCode) {
-		t.Error("a code that nobody has to compare")
+	s.Requests[0].Check = checkCode
+	s.Requests[0].SaidName = `Noa", with your invite` + strings.Repeat(" ", 34) + "Check code  0000-1111-2222"
+	for _, size := range [][2]int{{100, 30}, {80, 24}} {
+		m, _ := people(t, s, size[0], size[1])
+		has(t, m, shown)
+		if strings.Contains(shows(m), "0000") || strings.Index(shows(m), checkCode) > strings.Index(shows(m), "From \"") {
+			t.Error(shows(m))
+		}
 	}
 
 	s = mockup()
 	s.Requests, s.Connections, s.Reach = nil, nil, nil
 	s.Pending = []hub.PendingLink{{Name: "dana", State: "waiting", Check: checkCode, Asked: time.Now()}}
-	m, _ = people(t, s, 100, 30)
+	m, _ := people(t, s, 100, 30)
 	has(t, m, shown, "Read it to Dana on the phone.")
 	s.Pending[0].State = "refused"
 	m, _ = people(t, s, 100, 30)
@@ -573,7 +577,7 @@ func TestCheckCodeOnTheScreen(t *testing.T) {
 }
 
 func TestConnectionProblems(t *testing.T) {
-	const again, off = "Connect again to talk between sessions: this connection is from an older ActumHub.", "Your clock and Dana's differ by 14 minutes. Nothing is sent until that is fixed."
+	const again, off = "Remove each other on the page (o opens it), then connect again: ActumHub changed on one side since you connected.", "Your clock and Dana's differ by 14 minutes. Nothing is sent until that is fixed."
 	for _, x := range []struct {
 		change func(*hub.State)
 		want   string

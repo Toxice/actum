@@ -212,9 +212,9 @@ func wrongClock(minutes int) *errs.Error {
 const checkLetters = "0123456789ABCDEFGHJKMNPQRSTVWXYZ" // Crockford's: none looks or sounds like another
 
 // checkCode is what both people see while a request waits: 60 bits of everything that the request ties together. With
-// a stolen link or a hub in between, the two codes differ.
-func checkCode(ownerHubKey, inviteHash, keyHash, sessionHash, friendHubKey string) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{"actum check v1", ownerHubKey, inviteHash, keyHash, sessionHash, friendHubKey}, "\n")))
+// a stolen link, a hub in between, or a link that leads to another address, the two codes differ.
+func checkCode(ownerAddress, ownerHubKey, inviteHash, keyHash, sessionHash, friendHubKey string) string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{"actum check v1", strings.ToLower(ownerAddress), ownerHubKey, inviteHash, keyHash, sessionHash, friendHubKey}, "\n")))
 	n := binary.BigEndian.Uint64(sum[:8])
 	var b strings.Builder
 	for i := range 12 {

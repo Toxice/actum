@@ -599,13 +599,10 @@ func (m *model) linkBox(room int) []string {
 
 // compare says how the user finds out whether a request comes from the person they invited.
 func compare(r hub.Waiting) []string {
-	switch who := show(r.Name); {
-	case r.Back:
-		return []string{"This answers your own request to " + who + ". No need to compare a code."}
-	case r.Check != "":
-		return []string{"Check code  " + look.Clean(r.Check), "Call " + who + ". Press y only if their screen shows the same code."}
+	if r.Check == "" {
+		return nil
 	}
-	return nil
+	return []string{"Check code  " + look.Clean(r.Check), "Call " + show(r.Name) + ". Press y only if their screen shows the same code."}
 }
 
 // confirmLines is the list to tick, moved so that the cursor is in sight.
@@ -747,7 +744,7 @@ func (m *model) people() (out []row) {
 			d = append(d, "You can reach them at "+look.Clean(p.reach.Address))
 		}
 		if p.conn != nil && p.conn.Again || p.reach != nil && p.reach.Again {
-			d = append(d, "Connect again to talk between sessions: this connection is from an older ActumHub.")
+			d = append(d, "Remove each other on the page (o opens it), then connect again: ActumHub changed on one side since you connected.")
 		}
 		if p.reach != nil && p.reach.Clock != 0 {
 			d = append(d, "Your clock and "+who+"'s differ by "+strconv.Itoa(p.reach.Clock)+" minutes. Nothing is sent until that is fixed.")

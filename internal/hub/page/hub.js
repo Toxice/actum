@@ -167,7 +167,6 @@ const offered = () => new Set(state.agents.flatMap(a => a.actions.map(x => a.nam
 // compare says how the user finds out whether a request comes from the person they invited
 function compare(r) {
   const who = pretty(r.name);
-  if (r.back) return [`This answers your own request to ${who}. No need to compare a code.`];
   return r.check ? ["Check code ", h("b", { class: "check", dir: "ltr" }, r.check), `. Call ${who}. Confirm only if their screen shows the same code.`] : [];
 }
 const myCheck = (p, who) => p.state === "waiting" && p.check && h("p", { class: "small" }, "Check code ", h("b", { class: "check", dir: "ltr" }, p.check), `. Read it to ${who} on the phone.`);
@@ -182,7 +181,8 @@ function render() {
   $("waiting").hidden = !asks;
   changed = put($("waiting-list"), state.requests.map(r => h("li", { "data-key": r.id },
     h("div", { class: "who" }, h("h3", {}, pretty(r.name) + " wants to connect"),
-      h("p", { class: "small" }, "From “", theirs(r.said_name, "bdi"), "”, with your invite, asked " + ago(r.asked)), h("p", { class: "small" }, ...compare(r))),
+      h("p", { class: "small" }, ...compare(r)),
+      h("p", { class: "small" }, "From “", theirs([...r.said_name].slice(0, 30).join(""), "bdi"), "”, with your invite, asked " + ago(r.asked))),
     button("Confirm…", "confirm:" + r.id, () => openConfirm(r.id), { cls: "main", name: "Confirm " + pretty(r.name) }),
     button("Refuse", "refuse:" + r.id, () => act("refuse:" + r.id, () => api("POST", `/api/requests/${encodeURIComponent(r.id)}/refuse`)), { name: "Refuse " + pretty(r.name) })
   ))) || changed;
@@ -227,7 +227,7 @@ function personCard({ name, conn, reach, pending }) {
       h("p", { class: "small uses" }, "Can use: " + (ticks.map(t => pretty(t.split("/")[1])).join(", ") || "nothing yet")));
     if (conn.other) card.append(soft("Not an Actum hub"));
   } else card.append(soft("Cannot reach you"));
-  if (conn?.again || reach?.again) card.append(soft("Connect again to talk between sessions: this connection is from an older ActumHub."));
+  if (conn?.again || reach?.again) card.append(soft("Remove each other, then connect again: ActumHub changed on one side since you connected."));
   if (reach?.clock_minutes) card.append(soft(`Your clock and ${who}'s differ by ${reach.clock_minutes} minutes. Nothing is sent until that is fixed.`));
   if (reach) card.append(offerLine(name, who));
   if (pending) card.append(soft({

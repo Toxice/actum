@@ -137,7 +137,7 @@ The one who invites needs `cloudflared`. You both keep ActumHub open and share a
 1. Press `x` on the People tab, or run `actum open` in another terminal.
 2. Press `i`, name your friend (here `dana`) and send them the link.
 3. Your friend presses `l` and pastes it, or runs `actum connect <link> --as <name>`.
-4. Press `y` on their request, tick your session with Space, and press `y` again.
+4. Both of you now see a check code, such as `K7QM-2XWP-9RTD`. Call your friend. If the codes are the same, press `y` on their request, tick your session with Space, and press `y` again. If they differ, press `n`: somebody else used the link or changed it.
 5. A few seconds later your friend sees your yes. They press Enter on your name, tick one of theirs with Space, then press `y`.
 6. Tell your agent: *"Ask dana/landing_page which color its sign-in button uses."* Each of you says yes once.
 
@@ -149,7 +149,9 @@ A message goes into an agent that can change your files. ActumHub lowers that ri
 
 - Each agent is told that another agent wrote the message, not you, and that it cannot approve anything.
 - ActumHub never answers an agent's permission questions. What each agent may do without asking is yours to set.
-- A session that skips permission questions gets no message without your yes. ActumHub sees this in Claude Code, but not in Antigravity, and says so on the screen.
+- A session that can act without asking you gets no message without your yes. In Claude Code that is every mode except `default` and `plan`. ActumHub cannot see the mode of Antigravity, so there each message to or from a friend waits, until you press `a` for that conversation.
+- Messages between two hubs are encrypted from hub to hub. The tunnel sees when you talk and how much, but it cannot read a message or write one. [How it works](docs/a2a-sessions.md).
+- This does not cover actions that you share from `.act` files. They go over plain HTTPS so that other programs can use them, and whoever runs the tunnel can read those calls and use that key.
 - A message that holds a value (8 characters or more) from the session folder's `.env` is not sent.
 - A friend's message goes into your agent. Connect only with people you trust, and tick only the session that is needed.
 

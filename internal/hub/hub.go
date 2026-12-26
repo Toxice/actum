@@ -66,7 +66,8 @@ type Hub struct {
 	badKey   time.Time // when a wrong key was last noted
 
 	clockMu sync.Mutex
-	clocks  map[string]int // minutes that the clock of a person's hub is off, when it is
+	clocks  map[string]int  // minutes that the clock of a person's hub is off, when it is
+	strange map[string]bool // people whose messages do not fit our connection: a hub has another key than before
 
 	stopping atomic.Bool // the control page takes no more changes
 
@@ -154,7 +155,7 @@ func Run(ctx context.Context, o Options) *errs.Error {
 	path := filepath.Join(dir, "hub_key.json")
 	sealKey, err := seal.LoadKey(path)
 	if err != nil {
-		return errs.New("internal_error", path+" cannot be used: "+err.Error(), "repair it; or delete it, and everyone needs a new link from you")
+		return errs.New("internal_error", path+" cannot be used: "+err.Error(), "repair it; or delete it, then remove everyone on both sides and connect again")
 	}
 	ctl, doorLn, e := listen(o.Port)
 	if e != nil {

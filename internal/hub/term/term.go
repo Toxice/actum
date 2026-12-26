@@ -466,8 +466,10 @@ func (m *model) rowsOf(tab int) (out []row) {
 		// who waits for a yes comes first
 		for _, r := range s.Requests {
 			name := show(r.Name)
-			d := []string{name + " wants to connect", `From "` + look.Clean(r.SaidName) + `", with your invite`, "Asked " + ago(r.Asked)}
-			d = append(d, compare(r)...)
+			d := append([]string{name + " wants to connect"}, compare(r)...)
+			// theirs, so it stands below the code, and is too short to play one beside it
+			said := []rune(strings.Join(strings.Fields(look.Clean(r.SaidName)), " "))
+			d = append(d, `From "`+string(said[:min(len(said), 30)])+`", with your invite`, "Asked "+ago(r.Asked))
 			if r.Address != "" {
 				d = append(d, "Address: "+look.Clean(r.Address))
 			}

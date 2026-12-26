@@ -129,8 +129,8 @@ func TestPageIds(t *testing.T) {
 func TestPageShowsTheCheckCode(t *testing.T) {
 	t.Parallel()
 	js := pageText(t, "hub.js")
-	for _, want := range []string{"Check code", "Confirm only if their screen shows the same code.", "No need to compare a code.", "on the phone.",
-		"Connect again to talk between sessions: this connection is from an older ActumHub.", "Nothing is sent until that is fixed.", "clock_minutes", ".again", ".check"} {
+	for _, want := range []string{"Check code", "Confirm only if their screen shows the same code.", "on the phone.",
+		"Remove each other, then connect again: ActumHub changed on one side since you connected.", "Nothing is sent until that is fixed.", "clock_minutes", ".again", ".check"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("hub.js lacks %q", want)
 		}
