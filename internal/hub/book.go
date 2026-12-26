@@ -467,6 +467,15 @@ func (b *Book) Remove(name string) *errs.Error {
 
 // Who is the connection that holds key, unless it is paused.
 func (b *Book) Who(key string) (Connection, bool) {
+	return b.who(key, func(c Connection) string { return c.KeyHash })
+}
+
+// WhoSession is Who for the key that opens the sessions, which goes in envelopes only.
+func (b *Book) WhoSession(key string) (Connection, bool) {
+	return b.who(key, func(c Connection) string { return c.SessionHash })
+}
+
+func (b *Book) who(key string, hashOf func(Connection) string) (Connection, bool) {
 	if key == "" { // someone could send the fingerprint of "" and open their connection to callers with no key
 		return Connection{}, false
 	}
@@ -474,7 +483,7 @@ func (b *Book) Who(key string) (Connection, bool) {
 	defer b.mu.Unlock()
 	found, h := -1, hash(key)
 	for i, c := range b.s.Connections {
-		if same(c.KeyHash, h) {
+		if same(hashOf(c), h) {
 			found = i
 		}
 	}

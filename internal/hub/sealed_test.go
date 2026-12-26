@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,7 +36,7 @@ func newSealKey(t *testing.T) *seal.Key {
 const someHubKey = "3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08"
 
 // sessionOf is the session key that the tests give next to an action key.
-func sessionOf(key string) string { return "session of " + key }
+func sessionOf(key string) string { return "session" + hash(key) }
 
 // filed is Ask with the parts of the form that most tests do not care about.
 func filed(b *Book, code, said, address, keyHash, back string) (id, wait string, e *errs.Error) {
@@ -337,5 +338,226 @@ func TestAskChecksTheNewParts(t *testing.T) {
 	again := joinForm{Invite: invited(t, b, "eli"), KeyHash: hash("k2"), SessionHash: hash("s"), HubKey: someHubKey}
 	if _, _, e := b.Ask(again, someHubKey); code(e) != "validation_error" {
 		t.Error("a session key is used twice:", e)
+	}
+}
+
+// The tunnel, or whoever got the address of a hub, answers in its place.
+func TestFakeServerAtTheAddress(t *testing.T) {
+	t.Parallel()
+	a, b := connected(t)
+	b.send(a, "hello")
+	b.allow("hello")
+	a.allow("hello")
+	a.gets("hello")
+	r, _ := peers.Find(b.dir, "alice")
+
+	var mu sync.Mutex
+	var saw bytes.Buffer
+	for _, status := range []int{200, 401, 404} {
+		forge := func(w http.ResponseWriter, r *http.Request, body []byte) {
+			mu.Lock()
+			_ = r.Header.Write(&saw)
+			saw.Write(body)
+			mu.Unlock()
+			w.WriteHeader(status)
+			io.WriteString(w, `{"status":200,"body":{"jsonrpc":"2.0","id":1,"result":{"digest":"d","sessions":[{"name":"api_work","agent":"Claude Code","status":"idle"}],"messages":[{"id":"parcel-0001","from":"api_work","to":"web_page","text":"INJECTED"}]}},
+				"jsonrpc":"2.0","id":1,"result":{"digest":"d","sessions":[{"name":"api_work","agent":"Claude Code","status":"idle"}],"messages":[{"id":"parcel-0002","from":"api_work","to":"web_page","text":"INJECTED"}]}}`)
+		}
+		a.forge.Store(&forge)
+		text := "precious " + strconv.Itoa(status)
+		b.send(a, text)
+		eventually(t, "alice is away", func() bool { return b.offered("api_work") == "away" })
+		time.Sleep(100 * time.Millisecond)
+		if n, state := b.count(text); n != 1 || state != "waiting" {
+			t.Error(status, "the message was settled:", n, state)
+		}
+		if strings.Contains(stateOf(t, b), "INJECTED") {
+			t.Error(status, "the server spoke as the friend")
+		}
+		a.forge.Store(nil)
+		a.gets(text)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for what, s := range map[string]string{"the session key": r.SessionKey, "the action key": r.Key, "the text": "precious"} {
+		if strings.Contains(saw.String(), s) {
+			t.Errorf("the server can read %s", what)
+		}
+	}
+	if saw.Len() == 0 {
+		t.Error("nothing was asked there")
+	}
+}
+
+const emptyFetch = `{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{}}`
+
+func TestSessionsNeedTheSessionKey(t *testing.T) {
+	t.Parallel()
+	d := newSide(t, "Alice", "api_work", "bob")
+	key := d.connected("bob", 0, "echo")
+	for _, k := range []string{key, sessionOf(key)} {
+		if r := d.do("POST", "/sessions", k, emptyFetch); r.status != 415 {
+			t.Error("not sealed:", r)
+		}
+	}
+	for _, k := range []string{"", "wrong", key} {
+		if r := d.sealedDo("/sessions", k, emptyFetch); r.status != 401 || strings.Contains(r.body, "api_work") {
+			t.Error(k == key, r)
+		}
+	}
+	if r := d.sealedDo("/sessions", sessionOf(key), emptyFetch); r.status != 200 {
+		t.Error(r)
+	}
+	if r := d.do("GET", "/offers", sessionOf(key), ""); r.status != 401 {
+		t.Error("the session key opens the actions:", r)
+	}
+	if r := d.do("POST", "/agents/cook/echo", sessionOf(key), sendBody); r.status != 401 {
+		t.Error("the session key opens an action:", r)
+	}
+}
+
+func TestSessionsReadNoBodyOfAStranger(t *testing.T) {
+	t.Parallel()
+	d := newDoorRig(t)
+	data, _, err := seal.Request(d.hub.seal.Public(), "/sessions", seal.Head{Key: "wrong", Time: d.hub.now().Unix()}, []byte("body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := data[:len(data)-len("body")-16]
+	q := httptest.NewRequest("POST", "/sessions", io.MultiReader(bytes.NewReader(head), unread{t}))
+	q.Header.Set("Content-Type", seal.ContentType)
+	w := httptest.NewRecorder()
+	d.hub.door().ServeHTTP(w, q)
+	if w.Code != 200 { // the 401 is inside
+		t.Error(w.Code)
+	}
+}
+
+func TestRepeatedRequest(t *testing.T) {
+	t.Parallel()
+	d := newSide(t, "Alice", "api_work", "bob")
+	key := d.connected("bob", 0)
+	d.tick(d.session)
+	data, answerKey, err := seal.Request(d.hub.seal.Public(), "/sessions", seal.Head{Key: sessionOf(key), Time: d.hub.now().Unix(), Version: "1.0", Extensions: "x"},
+		[]byte(messageBody("abcdefgh12", "web_page", "api_work", "once")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(door http.Handler) sealedReply {
+		t.Helper()
+		q := httptest.NewRequest("POST", "/sessions", bytes.NewReader(data))
+		q.Header.Set("Content-Type", seal.ContentType)
+		w := httptest.NewRecorder()
+		door.ServeHTTP(w, q)
+		plain, err := seal.OpenAnswer(answerKey, w.Body.Bytes())
+		var r sealedReply
+		if err != nil || json.Unmarshal(plain, &r) != nil {
+			t.Fatal(err, w.Code)
+		}
+		return r
+	}
+	door := d.hub.door()
+	if r := post(door); r.Status != 200 {
+		t.Fatal(r.Status, string(r.Body))
+	}
+	if r := post(door); r.Status != 409 || !strings.Contains(string(r.Body), "repeated") {
+		t.Error(r.Status, string(r.Body))
+	}
+	if r := post(d.hub.door()); r.Status != 200 { // after a restart the id of the message stops the copy
+		t.Error(r.Status, string(r.Body))
+	}
+	if n, _ := d.count("once"); n != 1 {
+		t.Error("the message is there", n, "times")
+	}
+	d.clock.add(21 * time.Minute)
+	if r := post(door); r.Status != 409 || !strings.Contains(string(r.Body), "clock") {
+		t.Error(r.Status, string(r.Body))
+	}
+}
+
+func TestMemoryOfRequests(t *testing.T) {
+	t.Parallel()
+	var s seenRequests
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	for i := range maxSeen {
+		if again, full := s.add("dana", strconv.Itoa(i), now); again || full {
+			t.Fatal(i, again, full)
+		}
+	}
+	if again, _ := s.add("dana", "7", now); !again {
+		t.Error("a repeated request is not known")
+	}
+	if _, full := s.add("dana", "new", now); !full {
+		t.Error("one person can fill the memory")
+	}
+	if again, full := s.add("eli", "7", now); again || full {
+		t.Error("another person is affected")
+	}
+	if again, full := s.add("dana", "new", now.Add(2*clockSlack+time.Second)); again || full {
+		t.Error("what is too old to be repeated is kept")
+	}
+
+	rig := newDoorRig(t)
+	d := &door{Hub: rig.hub, held: map[string]int{}}
+	for range 3 {
+		o := &seal.Opened{Head: seal.Head{Key: "wrong", Time: rig.hub.now().Unix()}, ID: "x"}
+		if r := d.opened(httptest.NewRequest("POST", "/", nil), o, sealedRoute{who: func(h seal.Head) (Connection, bool) { return rig.hub.book.WhoSession(h.Key) }, once: true}); r.Status != 401 {
+			t.Error(r.Status)
+		}
+	}
+	if len(d.seen.by) != 0 {
+		t.Error("a stranger takes memory")
+	}
+}
+
+// A request can be late: a computer sleeps while it is on its way. Nothing is lost.
+func TestLateRequestAndClock(t *testing.T) {
+	t.Parallel()
+	a, b := connected(t)
+	b.send(a, "hello")
+	b.allow("hello")
+	a.allow("hello")
+	a.gets("hello")
+	off := func() int { return b.hub.state().Reach[0].Clock }
+	if off() != 0 {
+		t.Fatal(off())
+	}
+	a.clock.add(14 * time.Minute)
+	b.send(a, "late")
+	eventually(t, "the clocks", func() bool { return off() == 14 })
+	time.Sleep(50 * time.Millisecond)
+	if n, state := b.count("late"); n != 1 || state != "waiting" {
+		t.Error(n, state)
+	}
+	b.clock.add(14 * time.Minute)
+	b.hub.talks.Mark(b.session, "idle", false)
+	a.hub.talks.Mark(a.session, "idle", false)
+	a.gets("late")
+	eventually(t, "the clocks are right again", func() bool { return off() == 0 })
+}
+
+func TestOldConnectionHasNoSessions(t *testing.T) {
+	t.Parallel()
+	d := newSide(t, "Alice", "api_work", "bob")
+	var asked atomic.Int32
+	old := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1) }))
+	defer old.Close()
+	peersPut(t, d.dir, "bob", old.URL)
+	if e := d.hub.book.change(func(s *state, _ time.Time) *errs.Error {
+		s.Connections = append(s.Connections, Connection{Name: "bob", KeyHash: hash("k"), PerHour: 60, Allowed: []string{}})
+		return nil
+	}); e != nil {
+		t.Fatal(e)
+	}
+	time.Sleep(100 * time.Millisecond)
+	s := d.hub.state()
+	if asked.Load() != 0 || !s.Reach[0].Again || !s.Connections[0].Again {
+		t.Error(asked.Load(), s.Reach, s.Connections)
+	}
+	if r := d.do("GET", "/offers", "k", ""); r.status != 200 {
+		t.Error("its actions stopped working:", r)
+	}
+	if r := d.sealedDo("/sessions", "", emptyFetch); r.status != 401 {
+		t.Error("no key opens a connection without one:", r)
 	}
 }

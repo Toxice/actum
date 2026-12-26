@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"maps"
 	"mime"
 	"net/http"
 	"strconv"
@@ -21,14 +22,19 @@ import (
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/seal"
+	"github.com/toxice/actum/internal/serve"
 )
 
-const clockSlack = 10 * time.Minute // how far two clocks may differ
+const (
+	clockSlack = 10 * time.Minute // how far two clocks may differ
+	maxSeen    = 5000             // requests of one person that are remembered; an ActumHub makes half of that at most
+)
 
 // sealedRoute is one route of the door that takes only sealed requests.
 type sealedRoute struct {
 	most  int64                              // bytes of the body
 	who   func(seal.Head) (Connection, bool) // nil: the body proves who asks
+	once  bool                               // refuse a copy of a request; needs who
 	serve func(*http.Request, *sealedCall) sealedReply
 }
 
@@ -46,6 +52,38 @@ type sealedReply struct {
 	Body   json.RawMessage `json:"body,omitempty"`
 }
 
+// seenRequests is the requests that could still be repeated, by person. It is in memory only: after a restart the id of
+// a message stops its copy.
+type seenRequests struct {
+	mu sync.Mutex
+	by map[string]map[string]time.Time
+}
+
+// add remembers a request of person. again: it was here before. full: they made too many.
+func (s *seenRequests) add(person, id string, now time.Time) (again, full bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.by[person]
+	if _, again = m[id]; again {
+		return true, false
+	}
+	if len(m) >= maxSeen/2 { // rarely, as it looks at all of them
+		maps.DeleteFunc(m, func(_ string, at time.Time) bool { return now.Sub(at) > 2*clockSlack })
+	}
+	if len(m) >= maxSeen {
+		return false, true
+	}
+	if m == nil {
+		m = map[string]time.Time{}
+		if s.by == nil {
+			s.by = map[string]map[string]time.Time{}
+		}
+		s.by[person] = m
+	}
+	m[id] = now
+	return false, false
+}
+
 func say(status int, v any) sealedReply {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -56,6 +94,12 @@ func say(status int, v any) sealedReply {
 
 func sayError(status int, code string) sealedReply {
 	return say(status, map[string]any{"error": map[string]string{"code": code}})
+}
+
+func sayBusy(retry time.Duration) sealedReply {
+	r := sayError(http.StatusTooManyRequests, "too_many_requests")
+	r.Retry = serve.Seconds(retry)
+	return r
 }
 
 // sealed serves path. Whoever cannot open envelopes for this hub learns only that it wants one; nobody makes it read
@@ -90,9 +134,7 @@ func (d *door) opened(r *http.Request, o *seal.Opened, s sealedRoute) sealedRepl
 			return sayError(http.StatusUnauthorized, "unauthorized")
 		}
 		if !d.enter(c.conn.Name) {
-			busy := sayError(http.StatusTooManyRequests, "too_many_requests")
-			busy.Retry = int(busyRetry / time.Second)
-			return busy
+			return sayBusy(busyRetry)
 		}
 		c.leave = sync.OnceFunc(func() { d.leave(c.conn.Name) })
 		defer c.leave()
@@ -100,6 +142,14 @@ func (d *door) opened(r *http.Request, o *seal.Opened, s sealedRoute) sealedRepl
 	now := d.now()
 	if off := now.Sub(time.Unix(o.Head.Time, 0)); off > clockSlack || off < -clockSlack {
 		return say(http.StatusConflict, map[string]any{"error": map[string]string{"code": "clock"}, "now": now.Unix()})
+	}
+	if s.once {
+		switch again, full := d.seen.add(c.conn.Name, o.ID, now); {
+		case again:
+			return sayError(http.StatusConflict, "repeated")
+		case full:
+			return sayBusy(time.Minute)
+		}
 	}
 	if body, err := o.Body(r.Body, s.most); err == nil {
 		c.body = append([]byte{}, body...)

@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httptrace"
 	"os"
 	"strconv"
 	"strings"
@@ -42,6 +41,7 @@ type side struct {
 	*doorRig
 	front   *httptest.Server
 	down    atomic.Bool
+	forge   atomic.Pointer[func(w http.ResponseWriter, r *http.Request, body []byte)] // answers in its place
 	lose    atomic.Pointer[func(asked, answered string) bool]
 	asked   atomic.Int32 // fetches that came in
 	rawMu   sync.Mutex
@@ -63,6 +63,10 @@ func newSide(t *testing.T, account, session, other string) *side {
 		body, _ := io.ReadAll(r.Body)
 		if s.down.Load() {
 			panic(http.ErrAbortHandler)
+		}
+		if forge := s.forge.Load(); forge != nil {
+			(*forge)(w, r, body)
+			return
 		}
 		plain, answerKey := s.inside(r.URL.Path, body)
 		if strings.Contains(plain, "actum/fetch") {
@@ -285,7 +289,14 @@ func rounds(t *testing.T, a, b *side) {
 	}
 }
 
-func (s *side) rpc(key, body string) reply { return s.do("POST", "/sessions", key, body) }
+// rpc is a request to the sessions, by the one whom connected gave key.
+func (s *side) rpc(key, body string) reply { return s.sealedDo("/sessions", sessionOf(key), body) }
+
+func messageBody(id, from, to, text string) string {
+	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "SendMessage",
+		"params": messageForm{wireMessage{id, "ROLE_USER", []wirePart{{text}}, &wireMeta{from, to, false}}}})
+	return string(b)
+}
 
 func TestNothingCrossesWithoutATick(t *testing.T) {
 	t.Parallel()
@@ -294,7 +305,7 @@ func TestNothingCrossesWithoutATick(t *testing.T) {
 		t.Fatal(e)
 	}
 	waiting, _ := b.hub.loadPending()
-	if got := a.rpc(waiting[0].Key, `{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{}}`); got.status != 401 {
+	if got := a.sealedDo("/sessions", waiting[0].SessionKey, emptyFetch); got.status != 401 {
 		t.Fatal("unconfirmed:", got.status, got.body)
 	}
 	if e := a.hub.confirm(a.request().ID, nil, nil, 0, false); e != nil {
@@ -323,7 +334,7 @@ func TestNothingCrossesWithoutATick(t *testing.T) {
 	}
 	list, _ := peers.List(b.dir)
 	message := func(to string) string {
-		return a.rpc(list[0].Key, `{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"abcdefgh12","role":"ROLE_USER","parts":[{"text":"secret-raw"}],"metadata":{"from":"web_page","to":"`+to+`"}}}}`).body
+		return a.sealedDo("/sessions", list[0].SessionKey, messageBody("abcdefgh12", "web_page", to, "secret-raw")).body
 	}
 	if one, two := message("hidden_one"), message("no_such_one"); one != two || !strings.Contains(one, "not_found") {
 		t.Fatal(one, two)
@@ -344,7 +355,7 @@ func TestNothingCrossesWithoutATick(t *testing.T) {
 	if strings.Contains(stateOf(t, b), "secret-") {
 		t.Fatal("paused:", stateOf(t, b))
 	}
-	if got := a.rpc(list[0].Key, `{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{}}`); got.status != 401 {
+	if got := a.sealedDo("/sessions", list[0].SessionKey, emptyFetch); got.status != 401 {
 		t.Fatal(got.status)
 	}
 
@@ -564,9 +575,9 @@ func TestHubStopsWithAHeldFetch(t *testing.T) { // not parallel: ACTUM_HUB_DIR
 	}
 	held := make(chan int, 1)
 	go func() {
-		var v json.RawMessage
-		status, _ := toHub(context.Background(), "POST", origin+"/sessions", key, []byte(`{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{"known":"`+digest([]RemoteSession{})+`"}}`), 200, linkAnswer, &v)
-		held <- status
+		got, _, _ := player.toLink(context.Background(), origin, "/sessions", hubKey, seal.Head{Key: sessionOf(key), Version: "1.0", Extensions: "x"},
+			[]byte(`{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{"known":"`+digest([]RemoteSession{})+`"}}`))
+		held <- got.Status
 	}()
 	time.Sleep(100 * time.Millisecond)
 	if len(held) != 0 {
@@ -609,21 +620,19 @@ func TestFetchTakesNoPlace(t *testing.T) {
 	key := d.connected("bob", 0)
 	var stalled []*io.PipeWriter
 	var wg sync.WaitGroup
-	// the hub says "continue" when it starts to read a body, which is after the request has its place
-	in := make(chan struct{}, heldPerConn)
-	ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{Got100Continue: func() { in <- struct{}{} }})
 	for range heldPerConn {
 		r, w := io.Pipe()
 		stalled = append(stalled, w)
-		q, _ := http.NewRequestWithContext(ctx, "POST", d.s.URL+"/sessions", r)
-		q.Header.Set("Expect", "100-continue")
-		q.Header.Set("Authorization", "Bearer "+key)
-		q.Header.Set("Content-Type", "application/json")
+		data, _, err := seal.Request(d.hub.seal.Public(), "/sessions", seal.Head{Key: sessionOf(key), Time: d.hub.now().Unix()}, []byte("body"))
+		if err != nil {
+			t.Fatal(err)
+		}
 		wg.Go(func() {
-			if resp, err := http.DefaultClient.Do(q); err == nil {
+			if resp, err := http.Post(d.s.URL+"/sessions", seal.ContentType, r); err == nil {
 				resp.Body.Close()
 			}
 		})
+		wg.Go(func() { w.Write(data[:len(data)-4]) }) // the end of the body does not come
 	}
 	defer func() {
 		for _, w := range stalled {
@@ -631,16 +640,7 @@ func TestFetchTakesNoPlace(t *testing.T) {
 		}
 		wg.Wait()
 	}()
-	for range heldPerConn {
-		select {
-		case <-in:
-		case <-time.After(5 * time.Second):
-			t.Fatal("a request did not get in")
-		}
-	}
-	if r := d.do("GET", "/offers", key, ""); r.status != 429 {
-		t.Fatal("a body that is being read takes a place:", r.status)
-	}
+	eventually(t, "a body that is being read takes a place", func() bool { return d.do("GET", "/offers", key, "").status == 429 })
 	stalled[0].Close()
 	eventually(t, "one free", func() bool { return d.do("GET", "/offers", key, "").status == 200 })
 	got := make(chan reply, 1)
@@ -658,12 +658,12 @@ func TestDoorSessionsNeedAKey(t *testing.T) {
 	t.Parallel()
 	d := newSide(t, "Alice", "api_work", "bob")
 	for _, key := range []string{"", "wrong"} {
-		if r := d.rpc(key, `{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{}}`); r.status != 401 {
+		if r := d.sealedDo("/sessions", key, emptyFetch); r.status != 401 {
 			t.Error(r.status, r.body)
 		}
 	}
 	key := d.connected("bob", 1)
-	send := `{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"abcdefgh12","role":"ROLE_USER","parts":[{"text":"x"}],"metadata":{"from":"a","to":"b"}}}}`
+	send := messageBody("abcdefgh12", "a", "b", "x")
 	if r := d.rpc(key, send); r.status != 200 {
 		t.Fatal(r.status, r.body)
 	}
@@ -699,8 +699,22 @@ func TestHostileHub(t *testing.T) {
 	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere.Add(1) }))
 	t.Cleanup(other.Close)
 	const offer = `"sessions":[{"name":"x","agent":"Codex","status":"idle"},{"name":"EVIL NAME","agent":"EVIL","status":"idle"}]`
-	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+	evilKey := newSealKey(t) // it is the friend's hub, so its answers are opened
+	evil := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		o, err := evilKey.Open(r.URL.Path, r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		body, _ := o.Body(r.Body, 8<<20)
+		if mode.Load() == "redirect" {
+			http.Redirect(rw, r, other.URL, http.StatusTemporaryRedirect)
+			return
+		}
+		w := &bytes.Buffer{}
+		defer func() {
+			rw.Write(seal.Answer(o.AnswerKey, []byte(`{"status":200,"body":`+w.String()+`}`)))
+		}()
 		fetch := strings.Contains(string(body), "actum/fetch")
 		if fetch {
 			fetches.Add(1)
@@ -708,18 +722,12 @@ func TestHostileHub(t *testing.T) {
 			sends.Add(1)
 		}
 		switch m := mode.Load().(string); {
-		case m == "redirect":
-			http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
 		case !fetch:
 			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"\u001b[31mEVIL"}}`)
 		case m == "huge":
 			io.WriteString(w, `{"result":{"digest":"d",`+offer+`,"messages":[{"text":"`)
-			junk := bytes.Repeat([]byte("EVIL"), 1<<18)
-			for range 100 {
-				if _, err := w.Write(junk); err != nil {
-					return
-				}
-			}
+			w.Write(bytes.Repeat([]byte("EVIL"), 9<<18)) // 9 MB
+			io.WriteString(w, `"}]}}`)
 		case m == "many":
 			var list []string
 			for i := range 10000 {
@@ -739,7 +747,7 @@ func TestHostileHub(t *testing.T) {
 	t.Cleanup(evil.Close)
 
 	d := newSide(t, "Me", "api_work", "evil")
-	if err := peers.Put(d.dir, peers.Reach{Name: "evil", URL: evil.URL, Key: token()}); err != nil {
+	if err := peers.Put(d.dir, peers.Reach{Name: "evil", URL: evil.URL, Key: token(), HubKey: evilKey.Public(), SessionKey: token()}); err != nil {
 		t.Fatal(err)
 	}
 	d.tick(d.session)
@@ -906,7 +914,7 @@ func TestOtherAgentsStartCleanAndStayOut(t *testing.T) {
 		t.Fatal(sessions[0].People)
 	}
 	d.tick(d.session)
-	if r := d.rpc(got.Key, `{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{}}`); r.status != 404 || strings.Contains(r.body, "api_work") {
+	if r := d.sealedDo("/sessions", got.Key, emptyFetch); r.status != 401 || strings.Contains(r.body, "api_work") {
 		t.Fatal(r.status, r.body)
 	}
 	// and what an invite refuses leaves the ticks of the one who has the name
@@ -953,7 +961,7 @@ func TestLostForgotten(t *testing.T) {
 		w.WriteHeader(500)
 	}))
 	t.Cleanup(other.Close)
-	if err := peers.Put(d.dir, peers.Reach{Name: "gone", URL: other.URL, Key: token()}); err != nil {
+	if err := peers.Put(d.dir, peers.Reach{Name: "gone", URL: other.URL, Key: token(), HubKey: someHubKey, SessionKey: token()}); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "a fetch", func() bool { return fetches.Load() > 0 })
@@ -990,12 +998,12 @@ func TestPostingLooksAtReach(t *testing.T) {
 	}
 	d.allow("mine")
 	// the entry is now another one than the loop started with
-	if err := peers.Put(d.dir, peers.Reach{Name: "dana", URL: old.URL, Key: token()}); err != nil {
+	if err := peers.Put(d.dir, peers.Reach{Name: "dana", URL: old.URL, Key: token(), HubKey: someHubKey, SessionKey: token()}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
-	d.hub.posting(ctx, peers.Reach{Name: "dana", URL: old.URL, Key: "the old one"})
+	d.hub.posting(ctx, peers.Reach{Name: "dana", URL: old.URL, Key: "the old one", HubKey: someHubKey, SessionKey: "the old one"})
 	if asked.Load() != 0 {
 		t.Fatal("posted with what is no longer in reach.json")
 	}

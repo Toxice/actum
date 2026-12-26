@@ -4,20 +4,17 @@ package hub
 // and fetches what the other has for it, with a request that is held. Whatever either side says is hostile.
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
-	"mime"
 	"net/http"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
 	"github.com/toxice/actum/internal/a2a"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/peers"
+	"github.com/toxice/actum/internal/seal"
 	"github.com/toxice/actum/internal/serve"
 )
 
@@ -34,7 +31,7 @@ var (
 	meetGap    = 500 * time.Millisecond
 	meetStep   = time.Second // after an error: then twice as long each time, up to meetMax
 	meetMax    = time.Minute
-	meetDenied = time.Minute // after 401 or 404
+	meetDenied = time.Minute // after 401
 )
 
 // receipt says what became of a parcel: code "" means it is stored.
@@ -81,126 +78,104 @@ type fetched struct {
 	Digest   string          `json:"digest"`
 }
 
-func rpcAnswer(w http.ResponseWriter, status int, id json.RawMessage, key string, v any) {
-	answer(w, status, map[string]any{"jsonrpc": "2.0", "id": id, key: v})
+func rpcAnswer(status int, id json.RawMessage, key string, v any) sealedReply {
+	return say(status, map[string]any{"jsonrpc": "2.0", "id": id, key: v})
 }
 
 // rpcRefuse sends one of our codes and nothing else.
-func rpcRefuse(w http.ResponseWriter, status int, id json.RawMessage, code string) {
-	rpcAnswer(w, status, id, "error", map[string]any{"code": -32000, "message": code})
+func rpcRefuse(status int, id json.RawMessage, code string) sealedReply {
+	return rpcAnswer(status, id, "error", map[string]any{"code": -32000, "message": code})
 }
 
-// sessions is POST /sessions. Reading the body takes a place among the requests in progress; a held fetch takes none.
-func (d *door) sessions(w http.ResponseWriter, r *http.Request) {
-	key := serve.Bearer(r)
-	c, ok := d.book.Who(key)
-	if !ok {
-		d.badKeyGiven(key)
-		unauthorized(w)
-		return
-	}
-	if c.Other { // not a person's hub: it has actions, and no sessions
-		notFound(w)
-		return
-	}
-	if !d.enter(c.Name) {
-		tooMany(w, busyRetry, "too many requests are in progress")
-		return
-	}
-	leave := sync.OnceFunc(func() { d.leave(c.Name) })
-	defer leave()
+// sessions is POST /sessions, sealed. Reading the body takes a place among the requests in progress; a held fetch
+// takes none.
+func (d *door) sessions(r *http.Request, c *sealedCall) sealedReply {
 	var f struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
 		Params json.RawMessage `json:"params"`
 	}
-	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, callBody))
-	if ct != "application/json" || err != nil || !json.Valid(raw) || !a2a.OneReading(raw) || json.Unmarshal(raw, &f) != nil {
-		rpcRefuse(w, http.StatusBadRequest, nil, "validation_error")
-		return
+	if !json.Valid(c.body) || !a2a.OneReading(c.body) || json.Unmarshal(c.body, &f) != nil {
+		return rpcRefuse(http.StatusBadRequest, nil, "validation_error")
 	}
 	// the body may take long to arrive, so the key is looked at again
-	if !d.stillHolds(key, c.Name) {
-		unauthorized(w)
-		return
+	if !d.stillHolds(c) {
+		return sayError(http.StatusUnauthorized, "unauthorized")
 	}
 	switch f.Method {
 	case "SendMessage":
-		d.message(w, c.Name, f.ID, f.Params)
+		return d.message(c.conn.Name, f.ID, f.Params)
 	case "actum/fetch":
-		d.fetch(w, r, c.Name, key, f.ID, f.Params, leave)
+		return d.fetch(r, c, f.ID, f.Params)
 	default:
-		rpcRefuse(w, http.StatusOK, f.ID, "validation_error")
+		return rpcRefuse(http.StatusOK, f.ID, "validation_error")
 	}
 }
 
-func (d *door) stillHolds(key, conn string) bool {
-	now, ok := d.book.Who(key)
-	return ok && now.Name == conn
+func (d *door) stillHolds(c *sealedCall) bool {
+	now, ok := d.book.WhoSession(c.head.Key)
+	return ok && now.Name == c.conn.Name
 }
 
 // message takes one message, and one call of the hour.
-func (d *door) message(w http.ResponseWriter, conn string, id, params json.RawMessage) {
+func (d *door) message(conn string, id, params json.RawMessage) sealedReply {
 	var f messageForm
 	if json.Unmarshal(params, &f) != nil || len(f.Message.Parts) != 1 || f.Message.Meta == nil {
-		rpcRefuse(w, http.StatusOK, id, "validation_error")
-		return
+		return rpcRefuse(http.StatusOK, id, "validation_error")
+	}
+	busy := func(retry time.Duration) sealedReply {
+		r := rpcRefuse(http.StatusTooManyRequests, id, "too_many_requests")
+		r.Retry = serve.Seconds(retry)
+		return r
 	}
 	if _, retry, ok := d.book.Take(conn); !ok {
 		if retry <= 0 { // removed or paused a moment ago
-			unauthorized(w)
-			return
+			return sayError(http.StatusUnauthorized, "unauthorized")
 		}
-		serve.SetRetryAfter(w, retry)
-		rpcRefuse(w, http.StatusTooManyRequests, id, "too_many_requests")
-		return
+		return busy(retry)
 	}
 	m := f.Message
 	e := d.talks.Receive(conn, Parcel{ID: m.ID, From: m.Meta.From, To: m.Meta.To, Text: m.Parts[0].Text, Person: m.Meta.Person})
 	switch {
 	case e == nil:
-		rpcAnswer(w, http.StatusOK, id, "result", messageForm{wireMessage{ID: m.ID, Role: "ROLE_AGENT", Parts: []wirePart{{"received"}}}})
+		return rpcAnswer(http.StatusOK, id, "result", messageForm{wireMessage{ID: m.ID, Role: "ROLE_AGENT", Parts: []wirePart{{"received"}}}})
 	case final(e.Code):
-		rpcRefuse(w, http.StatusOK, id, e.Code)
+		return rpcRefuse(http.StatusOK, id, e.Code)
 	case e.Code == "too_many_requests": // of the conversation: its retries must not use up the hour
 		d.book.GiveBack(conn)
-		serve.SetRetryAfter(w, hourRetry)
-		rpcRefuse(w, http.StatusTooManyRequests, id, e.Code)
+		return busy(hourRetry)
 	default:
 		d.book.GiveBack(conn)
-		rpcRefuse(w, http.StatusInternalServerError, id, "internal_error")
+		return rpcRefuse(http.StatusInternalServerError, id, "internal_error")
 	}
 }
 
 // fetch takes what they stored and what they share, then holds until there is something for them.
-func (d *door) fetch(w http.ResponseWriter, r *http.Request, conn, key string, id, params json.RawMessage, leave func()) {
+func (d *door) fetch(r *http.Request, c *sealedCall, id, params json.RawMessage) sealedReply {
+	conn := c.conn.Name
 	var f fetchForm
 	if len(params) > 0 && json.Unmarshal(params, &f) != nil {
-		rpcRefuse(w, http.StatusOK, id, "validation_error")
-		return
+		return rpcRefuse(http.StatusOK, id, "validation_error")
 	}
 	d.talks.SetRemote(conn, f.Sessions)
 	got := slices.DeleteFunc(f.Got[:min(len(f.Got), maxParcels)], func(g receipt) bool { return g.Code != "" && !final(g.Code) })
 	if len(got) > 0 {
 		_ = d.talks.Delivered(conn, got) // not saved: they are handed out again, and the other hub drops the copies
 	}
-	leave() // the held request takes no place
+	c.leave() // the held request takes no place
 	ctx, cancel := context.WithTimeout(r.Context(), fetchWait)
 	defer cancel()
 	out, offered, sum := d.talks.Fetch(ctx, conn, f.Known)
 	if d.stopping.Load() {
-		refuse(w, http.StatusServiceUnavailable, "hub_stopping", "the hub is stopping", "try again later")
-		return
+		return sayError(http.StatusServiceUnavailable, "hub_stopping")
 	}
-	if !d.stillHolds(key, conn) { // paused or removed while it was held
-		unauthorized(w)
-		return
+	if !d.stillHolds(c) { // paused or removed while it was held
+		return sayError(http.StatusUnauthorized, "unauthorized")
 	}
 	if out == nil {
 		out = []Parcel{}
 	}
-	rpcAnswer(w, http.StatusOK, id, "result", fetched{out, offered, sum})
+	return rpcAnswer(http.StatusOK, id, "result", fetched{out, offered, sum})
 }
 
 // meet keeps one loop for each entry of reach.json, until ctx ends.
@@ -221,7 +196,7 @@ func (h *Hub) meet(ctx context.Context) {
 				}
 			}
 			for _, r := range list {
-				if _, ok := running[r.Name]; !ok && goodName(r.Name) {
+				if _, ok := running[r.Name]; !ok && goodName(r.Name) && r.SessionKey != "" { // without one it is from before 0.4
 					child, stop := context.WithCancel(ctx)
 					running[r.Name] = loop{r, stop}
 					wg.Go(func() { h.fetching(child, r) })
@@ -259,35 +234,37 @@ type heardBack struct {
 	retry  time.Duration
 }
 
-// ask sends one request to the hub of r. Its texts are never shown or kept.
-func ask(ctx context.Context, r peers.Reach, method string, params any, wait time.Duration, out any) (s heardBack) {
+// ask sends one sealed request to the hub of r. What that hub did not seal itself says nothing: not that a message
+// came or was refused, and not that we are unknown there. Its texts are never shown or kept.
+func (h *Hub) ask(ctx context.Context, r peers.Reach, method string, params any, wait time.Duration, out any) (s heardBack) {
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	if err != nil {
 		return s
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "POST", r.URL+"/sessions", bytes.NewReader(body))
+	reply, sealed, err := h.toSealed(ctx, a2a.NoRedirect, r.URL, "/sessions", r.HubKey, seal.Head{Key: r.SessionKey}, body, meetAnswer)
 	if err != nil {
 		return s
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+r.Key)
-	resp, err := a2a.NoRedirect.Do(req)
-	if err != nil {
+	retry, most := reply.Retry, 3600
+	if !sealed {
+		most = 60
+	}
+	if reply.Status == http.StatusTooManyRequests {
+		s.retry = time.Duration(min(max(retry, 0), most)) * time.Second
+	}
+	if !sealed {
 		return s
 	}
-	defer resp.Body.Close()
-	s.status = resp.StatusCode
-	if s.status == http.StatusTooManyRequests {
-		seconds, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
-		s.retry = time.Duration(min(max(seconds, 0), 3600)) * time.Second
-	}
+	s.status = reply.Status
+	minutes, _ := h.clockOff(reply)
+	h.setClock(r.Name, minutes)
 	var got struct {
 		Result json.RawMessage
 		Error  *struct{ Message string }
 	}
-	if s.status != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, meetAnswer)).Decode(&got) != nil {
+	if s.status != http.StatusOK || json.Unmarshal(reply.Body, &got) != nil {
 		return s
 	}
 	switch {
@@ -301,12 +278,32 @@ func ask(ctx context.Context, r peers.Reach, method string, params any, wait tim
 	return s
 }
 
+// setClock remembers by how many minutes the clock of name's hub differs from ours; 0 is well.
+func (h *Hub) setClock(name string, minutes int) {
+	h.clockMu.Lock()
+	defer h.clockMu.Unlock()
+	if minutes == 0 {
+		delete(h.clocks, name)
+		return
+	}
+	if h.clocks == nil {
+		h.clocks = map[string]int{}
+	}
+	h.clocks[name] = minutes
+}
+
+func (h *Hub) clockOf(name string) int {
+	h.clockMu.Lock()
+	defer h.clockMu.Unlock()
+	return h.clocks[name]
+}
+
 // backoff is how long the last pause after an error was.
 type backoff time.Duration
 
 func (b *backoff) after(s heardBack) time.Duration {
 	switch {
-	case s.status == http.StatusUnauthorized || s.status == http.StatusNotFound: // or they run an older ActumHub
+	case s.status == http.StatusUnauthorized: // removed or paused
 		return meetDenied
 	case s.retry > 0:
 		return s.retry
@@ -341,7 +338,7 @@ func (h *Hub) fetching(ctx context.Context, r peers.Reach) {
 			cancel()
 		}()
 		var f fetched
-		s := ask(held, r, "actum/fetch", fetchForm{got, known, offer}, fetchWait+linkWait, &f)
+		s := h.ask(held, r, "actum/fetch", fetchForm{got, known, offer}, fetchWait+linkWait, &f)
 		ours := !s.ok && held.Err() != nil
 		cancel()
 		done()
@@ -420,7 +417,7 @@ func (h *Hub) posting(ctx context.Context, r peers.Reach) {
 		}
 		p := list[0]
 		var result json.RawMessage
-		s := ask(ctx, r, "SendMessage", messageForm{wireMessage{p.ID, "ROLE_USER", []wirePart{{p.Text}}, &wireMeta{p.From, p.To, p.Person}}}, linkWait, &result)
+		s := h.ask(ctx, r, "SendMessage", messageForm{wireMessage{p.ID, "ROLE_USER", []wirePart{{p.Text}}, &wireMeta{p.From, p.To, p.Person}}}, linkWait, &result)
 		var e *errs.Error
 		if s.ok || s.code != "" {
 			e = h.talks.Delivered(r.Name, []receipt{{p.ID, s.code}})

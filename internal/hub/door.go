@@ -17,6 +17,7 @@ import (
 	"github.com/toxice/actum/internal/a2a"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/interp"
+	"github.com/toxice/actum/internal/seal"
 	"github.com/toxice/actum/internal/serve"
 )
 
@@ -43,6 +44,7 @@ type door struct {
 	total  int
 	joins  sync.Mutex // one /connect is answered at a time, so the limit is exact
 	failed []time.Time
+	seen   seenRequests
 }
 
 // keyed is a route behind a key: c holds it.
@@ -58,7 +60,8 @@ func (h *Hub) door() http.Handler {
 	}
 	mux.HandleFunc("GET /hello", d.hello)
 	mux.HandleFunc("GET /offers", d.withKey(d.offers))
-	mux.HandleFunc("POST /sessions", d.sessions)
+	mux.HandleFunc("POST /sessions", d.sealed("/sessions", sealedRoute{most: callBody, once: true, serve: d.sessions,
+		who: func(head seal.Head) (Connection, bool) { return d.book.WhoSession(head.Key) }}))
 	mux.HandleFunc("GET "+actionRoute+"/.well-known/agent-card.json", address(d.card))
 	mux.HandleFunc(actionRoute, address(d.withKey(d.call)))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { notFound(w) })
@@ -342,9 +345,7 @@ func (d *door) connect(_ *http.Request, c *sealedCall) sealedReply {
 func joinRefused(e *errs.Error, retry time.Duration, what string) sealedReply {
 	switch {
 	case retry > 0:
-		r := sayError(http.StatusTooManyRequests, "too_many_requests")
-		r.Retry = serve.Seconds(retry)
-		return r
+		return sayBusy(retry)
 	case e.Code == "validation_error":
 		return sayError(http.StatusBadRequest, e.Code)
 	case e.Code == "bad_invite":

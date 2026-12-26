@@ -65,6 +65,9 @@ type Hub struct {
 	badKeyMu sync.Mutex
 	badKey   time.Time // when a wrong key was last noted
 
+	clockMu sync.Mutex
+	clocks  map[string]int // minutes that the clock of a person's hub is off, when it is
+
 	stopping atomic.Bool // the control page takes no more changes
 
 	outside sync.Mutex

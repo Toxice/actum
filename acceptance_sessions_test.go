@@ -259,7 +259,7 @@ func TestTwoComputers(t *testing.T) {
 	a, b := newSide(t), newSide(t)
 	got, hubEnv := fakeAgy(t)
 	noFiles := func(int) []string { return nil }
-	startHub(t, a.dir, nil, noFiles)
+	hubA := startHub(t, a.dir, nil, noFiles)
 	startHub(t, b.dir, hubEnv, noFiles)
 	claude, google := a.claude("c1"), b.google()
 	const claudeIn = `{"session_id":"c1","permission_mode":"default"}`
@@ -356,6 +356,24 @@ func TestTwoComputers(t *testing.T) {
 	until(t, "A to see B's session idle", func() bool { return lists(a, claude, "sam/landing_page  Antigravity  idle") })
 	a.says(claude, "Sent to sam/landing_page.", "send", "sam/landing_page", "And the corners?")
 	until(t, "the second question, with no yes", func() bool { return strings.Contains(pushed(), "And the corners?") })
+
+	// A's hub restarts: B goes on without a new link, and without a new yes
+	hubA.stop()
+	if _, out, ok := launch(t, hubA.port, a.dir, nil, nil); !ok {
+		t.Fatalf("A's hub did not start again\n%s", out)
+	}
+	b.says(google, "Sent", "send", "dana/api_work", "AFTER-RESTART")
+	until(t, "the message after the restart", func() bool {
+		for _, k := range a.state().Talks {
+			if slices.ContainsFunc(k.Messages, func(m hub.Message) bool { return m.Text == "AFTER-RESTART" && m.State == "waiting" }) {
+				return true
+			}
+		}
+		return false
+	})
+	until(t, "each side to see the other again", func() bool {
+		return lists(a, claude, "sam/landing_page") && lists(b, google, "dana/api_work")
+	})
 
 	// A unticks: what B writes stays at B until the tick is back
 	tick(a, "sam")

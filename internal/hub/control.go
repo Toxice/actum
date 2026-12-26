@@ -93,6 +93,7 @@ type Connected struct {
 	Used    int       `json:"used"` // calls in the last hour
 	Paused  bool      `json:"paused"`
 	Since   time.Time `json:"since"`
+	Again   bool      `json:"again,omitempty"` // from before 0.4: it has to be made again for sessions
 }
 
 type Waiting struct {
@@ -115,6 +116,8 @@ type PendingLink struct {
 type Reachable struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`
+	Clock   int    `json:"clock_minutes,omitempty"` // their clock and ours differ by so many minutes: nothing gets through
+	Again   bool   `json:"again,omitempty"`         // as in Connected
 }
 
 // Invitation is what POST /api/invites answers: a link, or for an agent that is not Actum a key and where to use it.
@@ -496,7 +499,7 @@ func (h *Hub) state() State {
 	}
 	conns, requests, used := h.book.Snapshot()
 	for _, c := range conns {
-		s.Connections = append(s.Connections, Connected{c.Name, c.Address, c.Other, append([]string{}, c.Allowed...), c.PerHour, used[c.Name], c.Paused, c.Since})
+		s.Connections = append(s.Connections, Connected{c.Name, c.Address, c.Other, append([]string{}, c.Allowed...), c.PerHour, used[c.Name], c.Paused, c.Since, !c.Other && c.SessionHash == ""})
 	}
 	for _, r := range requests {
 		if r.State == "waiting" {
@@ -516,7 +519,7 @@ func (h *Hub) state() State {
 		reach = nil
 	}
 	for _, r := range reach {
-		s.Reach = append(s.Reach, Reachable{r.Name, r.URL})
+		s.Reach = append(s.Reach, Reachable{r.Name, r.URL, h.clockOf(r.Name), r.SessionKey == ""})
 	}
 	return s
 }
