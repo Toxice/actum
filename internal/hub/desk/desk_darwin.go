@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const appName = "ActumHub.app"
+const appName = "Actum.app"
 
 func system() (f Folders, err error) {
 	if f.Home, err = os.UserHomeDir(); err != nil {
@@ -45,11 +45,11 @@ func items(f Folders) []item {
 	agent := filepath.Join(f.Login, "com.actum.hub.plist")
 	return []item{
 		file(filepath.Join(app, "Contents", "Info.plist"), menu, 0o644, func(Options) string {
-			return header + "<key>CFBundleExecutable</key><string>ActumHub</string>\n<key>CFBundleIdentifier</key><string>com.actum.hub.app</string>\n" +
-				"<key>CFBundleName</key><string>ActumHub</string>\n<key>CFBundlePackageType</key><string>APPL</string>\n</dict>\n</plist>\n"
+			return header + "<key>CFBundleExecutable</key><string>Actum</string>\n<key>CFBundleIdentifier</key><string>com.actum.hub.app</string>\n" +
+				"<key>CFBundleName</key><string>Actum</string>\n<key>CFBundlePackageType</key><string>APPL</string>\n</dict>\n</plist>\n"
 		}),
 		// an app has no terminal of its own, and the user needs one to stop the hub
-		file(filepath.Join(app, "Contents", "MacOS", "ActumHub"), menu, 0o755, func(Options) string {
+		file(filepath.Join(app, "Contents", "MacOS", "Actum"), menu, 0o755, func(Options) string {
 			return "#!/bin/sh\nexec open -a Terminal \"$(dirname \"$0\")/../Resources/hub.command\"\n"
 		}),
 		file(filepath.Join(app, "Contents", "Resources", "hub.command"), menu, 0o755, func(o Options) string {

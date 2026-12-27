@@ -200,7 +200,7 @@ func TestSessionCard(t *testing.T) {
 	if resp.StatusCode != 200 || json.Unmarshal(raw, &c) != nil {
 		t.Fatal(resp.StatusCode, string(raw))
 	}
-	if c.Name != "ActumHub" || c.Description == "" || c.Version == "" || len(c.DefaultInputModes) != 1 || len(c.DefaultOutputModes) != 1 ||
+	if c.Name != "Actum" || c.Description == "" || c.Version == "" || len(c.DefaultInputModes) != 1 || len(c.DefaultOutputModes) != 1 ||
 		len(c.Skills) != 1 || c.Skills[0].ID == "" || c.Skills[0].Name == "" || c.Skills[0].Description == "" || len(c.Skills[0].Tags) == 0 {
 		t.Errorf("a required field is missing: %s", raw)
 	}

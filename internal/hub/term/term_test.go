@@ -185,7 +185,22 @@ func TestRequestGone(t *testing.T) {
 func TestAgents(t *testing.T) {
 	m, f := newTest(false)
 	send(t, m, "tab", "tab")
-	has(t, m, "Agents 3", "◆ 2 wait for you", "Notes", "running", "Read note", "q leaves, the hub stays on", "more on the page: o opens it")
+	has(t, m, "Agents 3", "◆ 2 pending", "Notes", "running", "Read note", "shared with Avi", "o web UI", "q detach")
+	if strings.Contains(shows(m), "> Notes") || strings.Contains(shows(m), " │ ") {
+		t.Errorf("Agents tab should use unified ┃ + top/bottom layout, not raw > / │:\n%s", shows(m))
+	}
+	if !strings.Contains(m.View().Content, "48;2;27;31;59") {
+		t.Errorf("Agents tab missing l.Selected row background")
+	}
+	// Verify hanging indent on wrapped action descriptions at 64 cols.
+	mNarrow, _ := newTest(false)
+	mNarrow.w = 64
+	send(t, mNarrow, "tab", "tab")
+	for _, ln := range strings.Split(shows(mNarrow), "\n") {
+		if strings.Contains(ln, "Read one note") && !strings.HasPrefix(ln, "    ") {
+			t.Errorf("action description missing 4-space hanging indent: %q", ln)
+		}
+	}
 	send(t, m, "s", "r", "down", "s", "r", "down", "s")
 	called(t, f, "stop notes", "reload notes", "start planner")
 	has(t, m, "has an error")
@@ -208,7 +223,7 @@ func TestBusy(t *testing.T) {
 func TestConnectionsAndActivity(t *testing.T) {
 	m, f := newTest(false)
 	send(t, m, "tab")
-	has(t, m, "Waits for you", "Dana wants to connect", "y confirms, n refuses")
+	has(t, m, "Approval required", "Dana wants to connect", "y confirms, n refuses")
 	send(t, m, "down", "down")
 	has(t, m, "Avi", "Bob lee", "Carol", "3 of 60 calls", "Read note", "You can reach them")
 	send(t, m, "p", "down", "p")
@@ -239,13 +254,13 @@ func TestForeignTextInState(t *testing.T) {
 func TestQuit(t *testing.T) {
 	for _, stops := range []bool{false, true} {
 		m, f := newTest(stops)
-		want := [2]string{"q leave", "q leaves, the hub stays on"}
+		want := "q detach"
 		if stops {
-			want = [2]string{"q stop the hub", "q stops the hub"}
+			want = "q quit"
 		}
-		has(t, m, want[0])
+		has(t, m, want)
 		send(t, m, "tab", "tab")
-		has(t, m, want[1])
+		has(t, m, want)
 		for _, k := range []tea.KeyPressMsg{key("q"), {Code: 'c', Mod: tea.ModCtrl}} {
 			_, cmd := m.Update(k)
 			if cmd == nil || cmd() != tea.Quit() {
@@ -253,6 +268,20 @@ func TestQuit(t *testing.T) {
 			}
 		}
 		called(t, f)
+	}
+}
+
+func TestSemanticFooterAlerts(t *testing.T) {
+	m, _ := newTest(false)
+	send(t, m, "tab", "n")
+	if !strings.Contains(shows(m), "? Refuse Dana? y/n") {
+		t.Errorf("confirm alert missing ? prefix:\n%s", shows(m))
+	}
+	m, f := newTest(false)
+	f.state.Problems = []hub.Problem{{Message: "hub file broken", Fix: "fix it"}}
+	load(m, f)
+	if !strings.Contains(shows(m), "✗ Problem: hub file broken") {
+		t.Errorf("error alert missing ✗ prefix:\n%s", shows(m))
 	}
 }
 
@@ -272,7 +301,7 @@ func TestHubGoneAndBack(t *testing.T) {
 	f.err = errs.New("hub_not_running", "the hub does not answer", "start it again: actum hub")
 	_, cmd := m.Update(tickMsg{})
 	m.Update(cmd())
-	has(t, m, "ActumHub is not running")
+	has(t, m, "Actum is not running")
 	if m.ask != nil {
 		t.Error("the question stays open")
 	}
@@ -341,7 +370,7 @@ func TestSizes(t *testing.T) {
 		send(t, m, "down")
 	}
 	send(t, m, "space")
-	has(t, m, "> [x]", "Ticked: 1")
+	has(t, m, "┃ [x]", "Ticked: 1")
 }
 
 func TestNoColor(t *testing.T) {
@@ -352,11 +381,7 @@ func TestNoColor(t *testing.T) {
 	}
 	m.color = false
 	for range 4 {
-		mark := "> "
-		if m.tab == sessionsTab || m.tab == peopleTab {
-			mark = "┃"
-		}
-		if s := m.View().Content; strings.Contains(s, "\x1b[3") || strings.Contains(s, "\x1b[4") || !strings.Contains(shows(m), mark) && len(m.rows()) > 0 {
+		if s := m.View().Content; strings.Contains(s, "\x1b[3") || strings.Contains(s, "\x1b[4") || !strings.Contains(shows(m), "┃") && len(m.rows()) > 0 {
 			t.Errorf("%q", s)
 		}
 		send(t, m, "tab")
@@ -367,5 +392,5 @@ func TestNoColor(t *testing.T) {
 	if s := m.View().Content; strings.Contains(s, "\x1b[3") || strings.Contains(s, "\x1b[4") {
 		t.Errorf("%q", s)
 	}
-	has(t, m, "[Sessions 4]", "● Api tests", "○ Database sc", "waits", "◆ 2 wait for you")
+	has(t, m, "[Sessions 4]", "● Api tests", "○ Database sc", "waits", "◆ 2 pending")
 }

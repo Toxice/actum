@@ -8,6 +8,7 @@ import (
 
 	"github.com/toxice/actum/internal/check"
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/hub/look"
 	"github.com/toxice/actum/internal/program"
 )
 
@@ -26,7 +27,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if len(pos) != 1 {
-		return usageErr(stderr, "check needs one file")
+		return usageErr(stderr, "usage: actum check <file.act> [--json]")
 	}
 	p, list := program.Load(pos[0])
 	tools := []toolInfo{}
@@ -45,7 +46,11 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	} else {
 		printErrs(stdout, list, nil, false)
 		if len(list) == 0 {
-			fmt.Fprintln(stdout, "ok")
+			if l, print, ok := look.Of(stdout); ok {
+				print(l.Good.Bold(true).Render("✓ ok") + "\n")
+			} else {
+				fmt.Fprintln(stdout, "ok")
+			}
 		}
 	}
 	if hasErrors(list) {

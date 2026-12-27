@@ -10,7 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const linkName = "ActumHub.lnk"
+const linkName = "Actum.lnk"
 
 // system asks Windows for the folders, as the desktop may live in OneDrive.
 func system() (f Folders, err error) {

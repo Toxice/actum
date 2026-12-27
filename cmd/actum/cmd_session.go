@@ -71,7 +71,7 @@ func sessionArgs(name, use string, want int, args []string, stderr io.Writer) (p
 		return nil, nil, "", code
 	}
 	if len(pos) != want {
-		return nil, nil, "", usageErr(stderr, "use: "+use)
+		return nil, nil, "", usageErr(stderr, "usage: "+use)
 	}
 	a, id, e := bridge.Detect(os.Getenv)
 	if e != nil {
@@ -108,7 +108,7 @@ func cmdShare(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if len(pos) != 1 || (*tmuxTarget != "" && !*useTmux) {
-		return usageErr(stderr, "use: actum share [--tmux [--target <pane>]] <name>")
+		return usageErr(stderr, "usage: actum share [--tmux [--target <pane>]] <name>")
 	}
 	folder, err := os.Getwd()
 	if err != nil {
@@ -159,12 +159,12 @@ func cmdShare(args []string, stdout, stderr io.Writer) int {
 	if e != nil {
 		return sessionFailed(e, stderr)
 	}
-	fmt.Fprintf(stdout, "Shared as %q. Your user sees it in ActumHub. Nobody can write to it until your user allows the conversation.\n", s.Name)
+	fmt.Fprintf(stdout, "Shared as %q. Your user sees it in Actum. Nobody can write to it until your user allows the conversation.\n", s.Name)
 	if shareNote != "" {
 		fmt.Fprintln(stdout, shareNote)
 	}
 	if strings.HasPrefix(s.ID, "claude:") && claudeHookBypass(os.Getenv) {
-		fmt.Fprintln(stderr, "warning: Claude Code appears to be running in a hook-bypass mode (--bare or -p); ActumHub status and auto-wake hooks will not fire automatically.")
+		fmt.Fprintln(stderr, "warning: Claude Code appears to be running in a hook-bypass mode (--bare or -p); Actum status and auto-wake hooks will not fire automatically.")
 	}
 	return 0
 }
@@ -186,7 +186,7 @@ func cmdUnshare(args []string, stdout, stderr io.Writer) int {
 	if e != nil {
 		return sessionFailed(e, stderr)
 	}
-	fmt.Fprintln(stdout, "This session is not shared any more.")
+	fmt.Fprintln(stdout, "Session unshared.")
 	return 0
 }
 
@@ -221,7 +221,7 @@ func cmdPeople(args []string, stdout, stderr io.Writer) int {
 // cmdSend takes no flags, so that a text may hold anything.
 func cmdSend(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return usageErr(stderr, "use: actum send <name> [text]")
+		return usageErr(stderr, "usage: actum send <name> [text]")
 	}
 	id, _, e := bridge.Me(os.Getenv)
 	if e != nil {
@@ -249,7 +249,7 @@ func cmdSend(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	switch got.State {
 	case "held":
-		fmt.Fprintln(stdout, "Sent. It waits until your user allows this conversation in ActumHub.")
+		fmt.Fprintln(stdout, "Sent. Waiting for your user to allow this conversation in Actum.")
 	case "away":
 		fmt.Fprintf(stdout, "Sent. %s is away and has not read it yet.\n", to)
 	default:
@@ -337,9 +337,9 @@ func cmdRead(args []string, stdout, stderr io.Writer) int {
 	}
 	more := ""
 	if rest := len(list) - n; rest == 1 {
-		more = "\n1 more message waits. Run actum read again."
+		more = "\n1 unread message left. Run actum read again."
 	} else if rest > 1 {
-		more = fmt.Sprintf("\n%d more messages wait. Run actum read again.", rest)
+		more = fmt.Sprintf("\n%d unread messages left. Run actum read again.", rest)
 	}
 	list = list[:n]
 	// acked only once written: a message that was not printed stays

@@ -6,7 +6,7 @@ import (
 	"unicode"
 )
 
-const notEnglish = "(not in English, read it on the page)"
+const rtlNotice = "(contains right-to-left text; open the web UI to read it)"
 
 // escapes is every whole escape sequence: CSI, OSC and the other strings, then what is left of ESC with its byte.
 var escapes = regexp.MustCompile(`(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]` +
@@ -17,15 +17,15 @@ var escapes = regexp.MustCompile(`(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]` +
 var breaks = regexp.MustCompile(`[\t\n\v\f\r\x{85}\x{2028}\x{2029}]+`)
 
 // Clean makes a text of someone else safe to draw: no escape sequence, control or invisible character, and one
-// line. A text with letters of another script is replaced as a whole, as terminals draw Hebrew backwards.
+// line. Text containing right-to-left scripts is replaced as a whole because terminals misorder bidi runs.
 func Clean(s string) string {
 	s = escapes.ReplaceAllString(strings.ToValidUTF8(s, ""), "")
 	in := []rune(breaks.ReplaceAllString(s, " "))
 	out := make([]rune, 0, len(in))
 	for i, r := range in {
 		switch {
-		case unicode.Is(unicode.Hebrew, r), unicode.IsLetter(r) && !unicode.In(r, unicode.Latin, unicode.Common):
-			return notEnglish
+		case isRTL(r):
+			return rtlNotice
 		case r == '\u200d' && i > 0 && i+1 < len(in) && emoji(in[i-1]) && emoji(in[i+1]):
 		case unicode.IsControl(r), unicode.Is(unicode.Cf, r):
 			continue
@@ -33,6 +33,20 @@ func Clean(s string) string {
 		out = append(out, r)
 	}
 	return string(out)
+}
+
+// isRTL reports whether r belongs to a right-to-left script that terminals do not reliably shape or reorder.
+func isRTL(r rune) bool {
+	return unicode.In(r,
+		unicode.Hebrew,
+		unicode.Arabic,
+		unicode.Syriac,
+		unicode.Thaana,
+		unicode.Nko,
+		unicode.Mandaic,
+		unicode.Samaritan,
+		unicode.Adlam,
+	)
 }
 
 // emoji says whether r can stand beside the joiner of an emoji: a picture, a skin tone or U+FE0F.

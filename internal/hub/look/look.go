@@ -1,6 +1,5 @@
-// Package look is how ActumHub looks in a terminal: colors, the logo and a few shapes. The colors and characters
-// are those of the approved mockup. Every width is in cells; what is too long is cut, never wrapped. A text of
-// someone else goes through Clean first.
+// Package look is how Actum looks in a terminal: colors, the Dialogue mark and a few shapes. Every width is in cells;
+// what is too long is cut, never wrapped. A text of someone else goes through Clean first.
 package look
 
 import (
@@ -13,12 +12,12 @@ import (
 	"github.com/charmbracelet/x/term"
 )
 
-// Look holds the styles. Amber (Waits) means "waits for you" and nothing else, but for the logo's stroke.
+// Look holds the styles. Amber (Waits) means pending human approval and nothing else, plus the Dialogue mark's second chevron.
 type Look struct {
 	Bold, Dim, Faint, Accent, Good, Bad, Waits, Selected lipgloss.Style
 
 	line lipgloss.Style
-	logo [4]lipgloss.Style // one for each line
+	mark lipgloss.Style
 }
 
 // New is the look with or without color, on a dark or a light background. Without color only bold and underline
@@ -36,20 +35,20 @@ func New(color, dark bool) Look {
 	}
 	l := Look{
 		Bold:     lipgloss.NewStyle().Bold(true),
-		Dim:      pick("#a1a0ab", "#5d5a6b"),
-		Faint:    pick("#868593", "#6f6c7d"),
-		Accent:   pick("#b07cec", "#6f2dbd"),
+		Dim:      pick("#9ca3bf", "#545b7a"),
+		Faint:    pick("#636a87", "#7d84a3"),
+		Accent:   pick("#7c93f5", "#3b4ba8"),
 		Good:     pick("#4fb286", "#1c7450"),
-		Bad:      pick("#ff8a94", "#b3263a"),
-		Waits:    pick("#f5a524", "#8f5200"),
+		Bad:      pick("#ff7a88", "#b3263a"),
+		Waits:    pick("#f5a524", "#9a5b00"),
 		Selected: lipgloss.NewStyle(),
-		line:     pick("#33323e", "#d5d2de"),
-		logo:     [4]lipgloss.Style{pick("#853bce", "#853bce"), pick("#a667e4", "#a667e4"), pick("#c9a3f2", "#7d4bb8"), pick("#f7f7f8", "#1b1926")},
+		line:     pick("#2e3454", "#cdd3e6"),
+		mark:     pick("#f7f8fc", "#1b1f3b"),
 	}
 	if color {
-		bg := "#24222e"
+		bg := "#1b1f3b"
 		if !dark {
-			bg = "#ece7f5"
+			bg = "#e8ecf8"
 		}
 		l.Selected = l.Selected.Background(lipgloss.Color(bg))
 	}
@@ -71,10 +70,19 @@ var Of = func(w io.Writer) (l Look, print func(string), ok bool) {
 	return New(color, dark), func(s string) { _, _ = lipgloss.Fprint(f, s) }, true
 }
 
-// two rows of dots for each line of text; o is the arrow, x the amber stroke
-var bitmap = [8]string{"ooo...........", ".ooo..........", "..ooo.........", "...ooo........", "...ooo.....xx.", "..ooo.....xx..", ".ooo..xxxxx...", "ooo...xxxx...."}
+// two rows of dots for each line of text; o is the upper-left chevron (>), x the amber lower-right chevron (<)
+var bitmap = [8]string{
+	"..oo..........",
+	"...oo.........",
+	"....oo....xx..",
+	"....oo...xx...",
+	"...oo...xx....",
+	"..oo....xx....",
+	".........xx...",
+	"..........xx..",
+}
 
-// Logo is the block logo: 4 lines of 14 cells.
+// Logo is the Dialogue block logo: 4 lines of 14 cells.
 func (l Look) Logo() []string {
 	out := make([]string, 4)
 	for i := range out {
@@ -90,7 +98,7 @@ func (l Look) Logo() []string {
 			case !a:
 				cell = "▄"
 			}
-			style := l.logo[i]
+			style := l.mark
 			if top[c] == 'x' || bottom[c] == 'x' {
 				style = l.Waits
 			}
@@ -100,9 +108,9 @@ func (l Look) Logo() []string {
 	return out
 }
 
-// Mark is the logo on one line, for a small window.
+// Mark is the Dialogue logo on one line.
 func (l Look) Mark() string {
-	return l.Accent.Bold(true).Render("❯") + l.Waits.Bold(true).Render("_") + " " + l.Bold.Render("ActumHub")
+	return l.mark.Bold(true).Render("❯") + l.Waits.Bold(true).Render("❮") + " " + l.Bold.Render("Actum")
 }
 
 // Cut ends a text that is wider than width with an ellipsis.
@@ -149,13 +157,75 @@ func (l Look) Wire(width int, kind string) string {
 	return style.Render(strings.Repeat("╌", width))
 }
 
-// Keys is the line of key hints; each pair is a key and what it does.
+// Keys is the line of key hints; each pair is a key and what it does. When width is tight, lower-priority hints drop
+// cleanly instead of slicing a shortcut mid-word, while trailing "?" and "q" hints stay pinned if they fit.
 func (l Look) Keys(width int, pairs ...[2]string) string {
-	hints := make([]string, len(pairs))
-	for i, p := range pairs {
-		hints[i] = l.Bold.Render(p[0]) + l.Dim.Render(" "+p[1])
+	if width <= 0 || len(pairs) == 0 {
+		return strings.Repeat(" ", max(width, 0))
 	}
-	return fit(strings.Join(hints, "  "), width)
+	render := func(p [2]string) (string, int) {
+		s := l.Bold.Render(p[0])
+		if p[1] != "" {
+			s += l.Dim.Render(" " + p[1])
+		}
+		return s, ansi.StringWidth(s)
+	}
+	hints := make([]string, len(pairs))
+	widths := make([]int, len(pairs))
+	total := 0
+	for i, p := range pairs {
+		hints[i], widths[i] = render(p)
+		if i > 0 {
+			total += 2
+		}
+		total += widths[i]
+	}
+	if total <= width {
+		joined := strings.Join(hints, "  ")
+		return joined + strings.Repeat(" ", width-total)
+	}
+
+	// Pin trailing "?" and "q" hints so navigation/exit stay reachable when narrowing.
+	split := len(pairs)
+	for split > 0 && (pairs[split-1][0] == "q" || pairs[split-1][0] == "?") {
+		split--
+	}
+	var tail []string
+	tailW := 0
+	for i := split; i < len(pairs); i++ {
+		add := widths[i]
+		if len(tail) > 0 {
+			add += 2
+		}
+		if tailW+add <= width {
+			tail = append(tail, hints[i])
+			tailW += add
+		}
+	}
+	budget := width
+	if len(tail) > 0 {
+		budget = width - tailW - 2
+	}
+	var head []string
+	headW := 0
+	for i := 0; i < split; i++ {
+		add := widths[i]
+		if len(head) > 0 {
+			add += 2
+		}
+		if headW+add > budget {
+			break
+		}
+		head = append(head, hints[i])
+		headW += add
+	}
+	chosen := append(head, tail...)
+	if len(chosen) == 0 {
+		return fit(hints[0], width)
+	}
+	joined := strings.Join(chosen, "  ")
+	used := ansi.StringWidth(joined)
+	return joined + strings.Repeat(" ", max(width-used, 0))
 }
 
 // Box puts lines in a frame with a title; amber when it waits for you.
@@ -171,4 +241,20 @@ func (l Look) Box(width int, title string, lines []string, waits bool) string {
 		out = append(out, side+"  "+fit(line, width-4)+side)
 	}
 	return strings.Join(append(out, edge.Render("╰"+strings.Repeat("─", max(width-2, 0))+"╯")), "\n")
+}
+
+// Callout draws a left-accented callout with a titled top rule; amber when it waits for you.
+func (l Look) Callout(width int, title string, lines []string, waits bool) string {
+	edge := l.Accent
+	if waits {
+		edge = l.Waits
+	}
+	title = Cut(title, width-4)
+	dashes := max(width-3-ansi.StringWidth(title), 0)
+	out := []string{edge.Render("┃ ") + edge.Bold(true).Render(title+" ") + l.line.Render(strings.Repeat("─", dashes))}
+	rail := edge.Render("┃")
+	for _, line := range lines {
+		out = append(out, rail+" "+fit(line, width-2))
+	}
+	return strings.Join(out, "\n")
 }

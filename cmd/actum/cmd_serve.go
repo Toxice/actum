@@ -25,7 +25,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if len(pos) != 1 {
-		return usageErr(stderr, "serve needs one file")
+		return usageErr(stderr, "usage: actum serve <file.act> [--json] [--http ADDR]")
 	}
 	p, ok := loadChecked(pos[0], true, *asJSON, stderr)
 	if !ok {

@@ -11,35 +11,70 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/toxice/actum/internal/check"
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/hub/look"
 	"github.com/toxice/actum/internal/interp"
 	"github.com/toxice/actum/internal/program"
 )
 
 const version = "0.5.0"
 
-const usage = `usage: actum <command> [args]
-  check file.act [--json]
-  run file.act name [--args '{json}'] [key=value ...] [--json]
-  test file.act [--json]
-  types file.act [--mcp name] [--json]
-  types --a2a url [--json]
-  types [file.act] --grpc grpcs://host:port [--auth SECRET] [--refresh] [--json]
-  serve file.act [--json] [--http ADDR]
-  deploy file.act [--json]
-  hook file.act name            (reads the harness's event on stdin)
-  hooks print file.act [--target claude-code|gemini-cli|codex|cursor|antigravity]
-  guide [--full | --agents]
-  hub [file.act | folder ...] [--port N] [--no-browser] [--terminal]
-  hub --install [--desktop] [--at-login] [files] | --uninstall    the icon that starts it
-  connect <link> --as <name>    (needs a running hub)
-  open [--url https://...]      let a friend reach this hub until Ctrl+C (needs a running hub)
-  setup [--remove] [--yes] [--agent <id>]    plugins and skills for installed coding agents
-  share [--tmux [--target <pane>]] <name>    (in a coding-agent session or tmux pane)
-  unshare
-  people
-  send <name> [text]            (without text: reads standard input)
-  read                          (prints what waits for a pull-based session)
-  version`
+const usage = `Actum ` + version + ` - local hub for coding agents and sandboxed .act tools
+
+Hub & Sessions:
+  actum hub [file.act | folder ...] [--port N] [--no-browser] [--terminal]
+  actum hub --install [--desktop] [--at-login] [files] | --uninstall
+  actum setup [--remove] [--yes] [--agent <id>]    plugins and skills for coding agents
+  actum open [--url https://...]                   expose this hub until Ctrl+C
+  actum connect <link> --as <name>                 pair with a peer's hub
+
+Inside an Agent Session:
+  actum share [--tmux [--target <pane>]] <name>    share the current session
+  actum unshare                                    stop sharing the current session
+  actum people                                     list shared sessions and peers
+  actum send <name> [text]                         send a message (reads stdin if omitted)
+  actum read                                       print unread messages
+
+Actum Language (.act files):
+  actum check <file.act> [--json]                  validate syntax, types, permissions, secrets
+  actum test <file.act> [--json]                   run inline mock tests
+  actum run <file.act> <name> [--args '{json}'] [key=value ...] [--json]
+  actum serve <file.act> [--json] [--http ADDR]    serve as an MCP server
+  actum deploy <file.act> [--json]                 generate Railway deploy files
+  actum types <file.act> [--mcp name] [--json]     inspect tool, A2A, or gRPC schemas
+  actum types --a2a <url> [--json] | [file.act] --grpc <grpcs://host:port> [--auth SECRET] [--refresh]
+  actum hook <file.act> <name>                     run a hook on a harness event from stdin
+  actum hooks print <file.act> [--target claude-code|gemini-cli|codex|cursor|antigravity]
+  actum guide [--full | --agents]                  print the Actum language reference
+
+General:
+  actum version                                    print version (--version, -v)
+  actum help [command]                             show help (--help, -h)`
+
+func printUsage(w io.Writer) {
+	l, print, ok := look.Of(w)
+	if !ok {
+		fmt.Fprintln(w, usage)
+		return
+	}
+	var b strings.Builder
+	for i, line := range strings.Split(usage, "\n") {
+		switch {
+		case i == 0:
+			b.WriteString(l.Mark() + " " + l.Dim.Render(version+" - local hub for coding agents and sandboxed .act tools") + "\n")
+		case strings.HasSuffix(line, ":") && !strings.HasPrefix(line, " "):
+			b.WriteString(l.Accent.Bold(true).Render(line) + "\n")
+		case strings.HasPrefix(line, "  actum "):
+			if cmd, desc, split := strings.Cut(line, "    "); split {
+				b.WriteString(l.Bold.Render(cmd) + l.Dim.Render("    "+desc) + "\n")
+			} else {
+				b.WriteString(l.Bold.Render(line) + "\n")
+			}
+		default:
+			b.WriteString(line + "\n")
+		}
+	}
+	print(b.String())
+}
 
 func main() { os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -47,11 +82,17 @@ func main() { os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr)) }
 // so their deferred Close calls (stdio MCP child processes!) always run.
 func realMain(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, usage)
+		printUsage(stderr)
 		return 2
 	}
 	rest := args[1:]
 	switch args[0] {
+	case "help", "-h", "--help":
+		if args[0] == "help" && len(rest) == 1 && rest[0] != "help" && rest[0] != "version" && rest[0] != "session-hook" && !strings.HasPrefix(rest[0], "-") {
+			return realMain([]string{rest[0], "--help"}, stdout, stderr)
+		}
+		printUsage(stdout)
+		return 0
 	case "check":
 		return cmdCheck(rest, stdout, stderr)
 	case "run":
@@ -94,11 +135,12 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 		return cmdRead(rest, stdout, stderr)
 	case "guide":
 		return cmdGuide(rest, stdout, stderr)
-	case "version":
+	case "version", "-v", "--version":
 		fmt.Fprintln(stdout, "actum "+version)
 		return 0
 	}
-	fmt.Fprintf(stderr, "unknown command %q\n%s\n", args[0], usage)
+	fmt.Fprintf(stderr, "unknown command %q\n\n", args[0])
+	printUsage(stderr)
 	return 2
 }
 
@@ -161,6 +203,21 @@ func humanErr(e *errs.Error) string {
 	return line
 }
 
+func styledErr(l look.Look, e *errs.Error, scrub func(string) string) string {
+	sev := l.Bad.Bold(true).Render("error")
+	if e.Warning {
+		sev = l.Waits.Bold(true).Render("warning")
+	}
+	line := sev + " " + l.Bold.Render(scrub(e.Code)) + ": " + scrub(e.Message)
+	if e.Where != "" {
+		line = l.Dim.Render(scrub(e.Where)) + " " + line
+	}
+	if e.Fix != "" {
+		line += " " + l.Dim.Render("(fix: "+scrub(e.Fix)+")")
+	}
+	return line
+}
+
 // printErrs writes errors through scrub (nil means no secrets): a JSON array when asJSON, else one line each.
 func printErrs(w io.Writer, list []*errs.Error, scrub func(string) string, asJSON bool) {
 	if scrub == nil {
@@ -169,6 +226,12 @@ func printErrs(w io.Writer, list []*errs.Error, scrub func(string) string, asJSO
 	if asJSON {
 		b, _ := json.Marshal(append([]*errs.Error{}, list...))
 		fmt.Fprintln(w, scrub(string(b)))
+		return
+	}
+	if l, print, ok := look.Of(w); ok {
+		for _, e := range list {
+			print(styledErr(l, e, scrub) + "\n")
+		}
 		return
 	}
 	for _, e := range list {

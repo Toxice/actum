@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-const fileName = "actumhub.desktop"
+const fileName = "actum.desktop"
 
 // system follows the XDG rules, which ignore a relative path.
 func system() (f Folders, err error) {
@@ -56,7 +56,7 @@ func command(args []string) string {
 }
 
 func items(f Folders) []item {
-	picturePath := filepath.Join(f.Icons, "actumhub.svg")
+	picturePath := filepath.Join(f.Icons, "actum.svg")
 	one := func(folder string, kind int) item {
 		path := filepath.Join(folder, fileName)
 		return item{path: path, kind: kind, write: func(o Options) error {
@@ -65,7 +65,7 @@ func items(f Folders) []item {
 				args = append(args, "--no-browser")
 			}
 			// a terminal, so that the user can stop the hub; executable, as a desktop asks of its icons
-			return os.WriteFile(path, []byte("[Desktop Entry]\nType=Application\nName=ActumHub\nComment=Your agents and their control page\n"+
+			return os.WriteFile(path, []byte("[Desktop Entry]\nType=Application\nName=Actum\nComment=Your agents and their control page\n"+
 				"Exec="+command(append(args, o.Files...))+"\nPath="+value(f.Home)+"\nIcon="+value(picturePath)+"\nTerminal=true\n"), 0o755)
 		}}
 	}

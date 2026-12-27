@@ -95,11 +95,11 @@ func (h *Hub) newAddress(link string, old peers.Reach) *errs.Error {
 		return e
 	}
 	if old.HubKey == "" {
-		return errs.New("duplicate_name", "the connection to "+strconv.Quote(old.Name)+" is from an older ActumHub",
+		return errs.New("duplicate_name", "the connection to "+strconv.Quote(old.Name)+" is from an older version of Actum",
 			"ask them to remove you and send a new link; forget "+old.Name+" on the page first (o opens it), then use that link")
 	}
 	if hubKey != old.HubKey { // nothing is asked there, as only the hub with the old key can be theirs
-		return errs.New("a2a_error", "this link is not from the hub of "+old.Name, "nothing was sent. If it is someone new, choose another name. If "+old.Name+" set up ActumHub anew, forget "+old.Name+" on the page first (o opens it), then use the link again")
+		return errs.New("a2a_error", "this link is not from the hub of "+old.Name, "nothing was sent. If it is someone new, choose another name. If "+old.Name+" set up Actum anew, forget "+old.Name+" on the page first (o opens it), then use the link again")
 	}
 	nonce := token()
 	body, err := json.Marshal(movedForm{code, nonce})

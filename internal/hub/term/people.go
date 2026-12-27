@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/toxice/actum/internal/errs"
@@ -99,7 +100,7 @@ func (m *model) peopleKey(k string, at row) (cmd tea.Cmd, done bool) {
 	case "x":
 		switch {
 		case m.opening != 0 || strings.HasPrefix(m.state.Door, "https://"):
-			c, ran := m.c, "ActumHub is closed to other computers."
+			c, ran := m.c, "Actum is closed to other computers."
 			// shortcut: an own quick tunnel of Cloudflare passes for ours; have the hub say it if that is seen
 			if d := m.state.Door; strings.HasPrefix(d, "https://") && !strings.HasSuffix(d, ".trycloudflare.com") {
 				ran += " Your own tunnel may still lead here; end it too."
@@ -117,7 +118,7 @@ func (m *model) peopleKey(k string, at row) (cmd tea.Cmd, done bool) {
 	return nil, true
 }
 
-// openAnswer is a key while "Open ActumHub?" is asked. Opening takes long, so it does not hold up other changes.
+// openAnswer is a key while "Open Actum?" is asked. Opening takes long, so it does not hold up other changes.
 func (m *model) openAnswer(k string) tea.Cmd {
 	switch k {
 	case "n", "esc":
@@ -228,7 +229,7 @@ func (m *model) answer(k string) tea.Cmd {
 	if k == "y" && !q.refuse {
 		switch {
 		case !q.whole:
-			m.note = "Make the window bigger to see who this is about."
+			m.note = "Widen the terminal to view peer details."
 			return nil
 		case m.clock().Sub(q.since) < boxTime: // a key that is held down starts the second again each time
 			q.since, m.note = m.clock(), "Read the list first, then press y."
@@ -331,14 +332,14 @@ func (m *model) askName(at row) {
 func (m *model) entryHint() string {
 	switch m.writing {
 	case "@link":
-		return "Paste the link you got."
+		return "Paste the invite link."
 	case "@name":
-		return "What do you call the one who sent it?"
+		return "Name for this peer:"
 	}
 	if m.linkFor != "" {
-		return "Who is it for? Enter alone makes a new link for " + show(m.linkFor) + "."
+		return "Invite name (Enter alone creates a new link for " + show(m.linkFor) + "):"
 	}
-	return "Who is it for? Type a name for them."
+	return "Name for this peer:"
 }
 
 // leave is Esc on a name or link: one step back.
@@ -394,10 +395,10 @@ func (m *model) entered() tea.Cmd {
 }
 
 func (m *model) gotLink(msg invitedMsg) {
-	m.busy, m.note = false, ""
+	m.busy, m.note, m.noteKind = false, "", alertHint
 	switch {
 	case msg.e != nil:
-		m.note = says(msg.e)
+		m.note, m.noteKind = says(msg.e), alertError
 	case m.writing == "@invite": // else the user left, and no one is shown the link
 		delete(m.draft, m.writing)
 		m.writing, m.tab, m.detail, m.invited = "", peopleTab, false, &msg.invitation
@@ -408,9 +409,9 @@ func (m *model) gotLink(msg invitedMsg) {
 func (m *model) linkKey(k string) tea.Cmd {
 	switch k {
 	case "esc":
-		m.invited, m.note = nil, ""
+		m.invited, m.note, m.noteKind = nil, "", alertHint
 	case "c":
-		m.note = "Copied. If it did not arrive, select the link above."
+		m.note, m.noteKind = "Copied. If it did not arrive, select the link above.", alertSuccess
 		return tea.SetClipboard(m.invited.link)
 	}
 	return nil
@@ -420,18 +421,18 @@ func (m *model) linkKey(k string) tea.Cmd {
 
 // peopleKeys are the hints below the People tab.
 func (m *model) peopleKeys() [][2]string {
-	leave := "leave"
+	leave := "detach"
 	if m.stops {
-		leave = "stop the hub"
+		leave = "quit"
 	}
 	if m.invited != nil {
-		return [][2]string{{"c", "copy the link"}, {"Esc", "close"}, {"q", leave}}
+		return [][2]string{{"c", "copy link"}, {"Esc", "close"}, {"q", leave}}
 	}
 	door := "open"
 	if m.opening != 0 || strings.HasPrefix(m.state.Door, "https://") {
 		door = "close"
 	}
-	link := "I got a link"
+	link := "paste link"
 	if m.w < wide {
 		link = "link"
 	}
@@ -443,7 +444,7 @@ func (m *model) peopleKeys() [][2]string {
 	if m.isRequest(at.key) {
 		keys = append(keys, [2]string{"y", "confirm"}, [2]string{"n", "refuse"})
 	} else {
-		keys = append(keys, [2]string{"Enter", "change"})
+		keys = append(keys, [2]string{"Enter", "edit"})
 		pause := "pause"
 		if c := m.connection(at.key); c != nil && c.Paused {
 			pause = "resume"
@@ -451,7 +452,7 @@ func (m *model) peopleKeys() [][2]string {
 		keys = append(keys, [2]string{"p", pause})
 	}
 	if m.w >= wide {
-		keys = append(keys, [2]string{"↑↓", "choose"})
+		keys = append(keys, [2]string{"↑↓", "select"})
 	}
 	if m.w >= narrow {
 		keys = append(keys, [2]string{"Tab", "next"})
@@ -462,13 +463,21 @@ func (m *model) peopleKeys() [][2]string {
 // personLine is one row of the list: the name, what they may reach, and at the end the count.
 func (m *model) personLine(r row, sel bool) string {
 	l := m.look()
+	on := func(s lipgloss.Style) lipgloss.Style {
+		if sel && m.color {
+			return s.Background(l.Selected.GetBackground())
+		}
+		return s
+	}
+	plain := on(lipgloss.NewStyle())
+	sp := func(n int) string { return plain.Render(strings.Repeat(" ", max(0, n))) }
 	mid, tail := l.Dim, l.Faint
 	if m.isRequest(r.key) {
 		mid = l.Waits
 	}
-	name, mark := l.Bold, " "
+	name, mark := l.Bold, sp(1)
 	if sel {
-		mark = l.Accent.Render("┃")
+		mark = on(l.Accent).Render("┃")
 		name = l.Accent.Bold(true)
 	}
 	end := r.tail
@@ -477,13 +486,15 @@ func (m *model) personLine(r row, sel bool) string {
 	}
 	room := max(0, m.w-5-ansi.StringWidth(end))
 	text, may := r.mid, strings.HasPrefix(r.mid, "may reach ")
-	line := " " + name.Render(pad(r.name, 9)) + " "
+	nameCell := look.Cut(r.name, 9)
+	line := sp(1) + on(name).Render(nameCell) + sp(9-ansi.StringWidth(nameCell)) + sp(1)
 	if may {
-		line += mid.Render("may reach  ") + strings.TrimPrefix(text, "may reach ")
+		line += on(mid).Render("may reach  ") + plain.Render(strings.TrimPrefix(text, "may reach "))
 	} else {
-		line += mid.Render(text)
+		line += on(mid).Render(text)
 	}
-	return " " + mark + pad(line, room) + " " + tail.Render(end)
+	line = look.Cut(line, room)
+	return " " + mark + line + sp(room-ansi.StringWidth(line)) + sp(1) + on(tail).Render(end) + sp(1)
 }
 
 // peopleLines is the rows, and below them the details of the chosen one, or the box with a link.
@@ -510,7 +521,7 @@ func (m *model) peopleLines(room int) []string {
 		return append(out, box...)
 	}
 	if len(rows) == 0 {
-		return wrap([]string{"", "  No connections yet.", "", "  i invites someone. l follows a link that you got."}, m.w)
+		return wrap([]string{"", "  No connected peers.", "", "  Press i to invite someone, or l to paste an invite link."}, m.w)
 	}
 	out := list(max(3, room-9))
 	out = append(out, "")
@@ -518,7 +529,7 @@ func (m *model) peopleLines(room int) []string {
 	var d []string
 	if r := rows[at]; m.isRequest(r.key) && m.w >= 20 {
 		w := min(70, m.w)
-		d = m.boxed("Waits for you", wrap(r.detail, w-6), true)
+		d = m.callout("Approval required", wrap(r.detail, w-6), true)
 	} else {
 		d = []string{"  " + m.look().Rule(max(0, m.w-4), r.name, "")}
 		for _, x := range wrap(r.detail, m.w-5) {
@@ -539,7 +550,7 @@ func (m *model) linkBox(room int) []string {
 	in := m.invited
 	w := min(78, m.w)
 	who := show(in.name)
-	small := wrap([]string{"Make the window bigger to see the link. c copies it, Esc closes."}, m.w)
+	small := wrap([]string{"Widen the terminal to view the link. Press c to copy, Esc to close."}, m.w)
 	if w < 20 {
 		return small
 	}
@@ -560,7 +571,7 @@ func (m *model) linkBox(room int) []string {
 	}
 	var closed []string
 	if !strings.HasPrefix(in.link, "https://") {
-		closed = wrap([]string{"ActumHub is closed, so this link works on this computer only. Press x on People to open it, then invite again."}, tw)
+		closed = wrap([]string{"Actum is closed, so this link works on this computer only. Press x on People to open it, then invite again."}, tw)
 	}
 	key := l.Selected.Bold(true)
 	buttons := []string{key.Render(" c ") + " Copy the link   " + key.Render(" Esc ") + " Close"}
@@ -644,15 +655,21 @@ func (m *model) confirmLines(body int) []string {
 		}
 		line := box + o.label
 		if i == at {
-			mark, cursor = "> ", len(list)
-			line = m.look().Accent.Render(mark + line)
+			cursor = len(list)
+			l := m.look()
+			bar := l.Accent.Render("┃ ")
+			if m.color {
+				line = bar + l.Selected.Foreground(l.Accent.GetForeground()).Bold(true).Render(line)
+			} else {
+				line = bar + l.Bold.Render(line)
+			}
 		} else {
 			line = mark + line
 		}
 		list = append(list, line)
 	}
 	if len(offered) == 0 {
-		list = []string{"Your agents offer nothing to use right now."}
+		list = []string{"No agent actions available."}
 	}
 	top = append(wrap(top, m.w-4), "Ticked: "+strconv.Itoa(n)+" of "+strconv.Itoa(len(offered)), "")
 	warn := wrap(m.warnings(ticked...), m.w-4)
@@ -744,7 +761,7 @@ func (m *model) people() (out []row) {
 			d = append(d, "You can reach them at "+look.Clean(p.reach.Address))
 		}
 		if p.conn != nil && p.conn.Again || p.reach != nil && p.reach.Again {
-			d = append(d, "Remove each other on the page (o opens it), then connect again: ActumHub changed on one side since you connected.")
+			d = append(d, "Remove each other on the page (o opens it), then connect again: Actum changed on one side since you connected.")
 		}
 		if p.reach != nil && p.reach.Clock != 0 {
 			d = append(d, "Your clock and "+who+"'s differ by "+strconv.Itoa(p.reach.Clock)+" minutes. Nothing is sent until that is fixed.")
@@ -757,10 +774,10 @@ func (m *model) people() (out []row) {
 			tail = strings.TrimSpace("not online  " + tail)
 		}
 		if a := p.pending; a != nil {
-			words := map[string]string{"waiting": "You asked to reach them " + ago(a.Asked) + ". Waiting for their yes.",
-				"refused": "They said no to your request.", "failed": "Your request to reach them did not go through."}[a.State]
+			words := map[string]string{"waiting": "You requested to connect " + ago(a.Asked) + ". Waiting for approval.",
+				"refused": "They refused your request.", "failed": "Your connection request did not go through."}[a.State]
 			if p.conn == nil && p.reach == nil {
-				mid = map[string]string{"waiting": "asked, waiting for their yes", "refused": "said no", "failed": "not connected"}[a.State]
+				mid = map[string]string{"waiting": "asked, waiting for approval", "refused": "refused", "failed": "not connected"}[a.State]
 			}
 			d = append(d, words)
 			if a.State == "waiting" && a.Check != "" {

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,8 +14,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/toxice/actum/internal/bridge"
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/hub/look"
 )
 
 var bin string
@@ -550,5 +553,86 @@ func TestHookFixDoesNotAskForAllow(t *testing.T) {
 	out, stderr, code := run(t, nil, "check", f)
 	if all := out + stderr; code != 1 || strings.Contains(all, "add: allow") || !strings.Contains(all, "script") {
 		t.Fatalf("exit %d %s", code, all)
+	}
+}
+
+func TestRootHelpAndVersion(t *testing.T) {
+	for _, flag := range []string{"--help", "-h", "help"} {
+		out, errOut, code := run(t, nil, flag)
+		if code != 0 || errOut != "" {
+			t.Fatalf("%s: exit %d stderr %q", flag, code, errOut)
+		}
+		for _, want := range []string{"Hub & Sessions:", "Inside an Agent Session:", "Actum Language (.act files):", "actum hub", "actum check"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: stdout missing %q:\n%s", flag, want, out)
+			}
+		}
+		if strings.Contains(out, "session-hook") {
+			t.Errorf("%s: must not expose session-hook", flag)
+		}
+	}
+	for _, flag := range []string{"--version", "-v"} {
+		out, errOut, code := run(t, nil, flag)
+		if code != 0 || errOut != "" || strings.TrimSpace(out) != "actum "+version {
+			t.Fatalf("%s: exit %d out %q err %q", flag, code, out, errOut)
+		}
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"check"}, "usage: actum check"},
+		{[]string{"open", "extra"}, "usage: actum open"},
+		{[]string{"connect"}, "usage: actum connect"},
+	} {
+		_, errOut, code := run(t, nil, tc.args...)
+		if code != 2 || !strings.HasPrefix(errOut, tc.want) {
+			t.Errorf("%v: exit %d stderr %q, want prefix %q", tc.args, code, errOut, tc.want)
+		}
+	}
+}
+
+func TestCLIStyledTTYCraft(t *testing.T) {
+	f := write(t, "test \"ok_case\" { expect true }\n")
+
+	// Plain piped output has zero ANSI escapes.
+	var o, e bytes.Buffer
+	if code := cmdCheck([]string{f}, &o, &e); code != 0 || o.String() != "ok\n" {
+		t.Fatalf("plain check: %d %q %q", code, o.String(), e.String())
+	}
+	o.Reset()
+	if code := cmdTest([]string{f}, &o, &e); code != 0 || strings.Contains(o.String(), "\x1b[") || !strings.Contains(o.String(), "PASS ok_case\n1 passed, 0 failed\n") {
+		t.Fatalf("plain test: %d %q", code, o.String())
+	}
+
+	// Styled TTY output uses look.Of colors and markers.
+	old := look.Of
+	look.Of = func(w io.Writer) (look.Look, func(string), bool) {
+		return look.New(true, true), func(s string) { io.WriteString(w, s) }, true
+	}
+	t.Cleanup(func() { look.Of = old })
+
+	o.Reset()
+	if code := cmdCheck([]string{f}, &o, &e); code != 0 || !strings.Contains(o.String(), "\x1b[") || ansi.Strip(o.String()) != "✓ ok\n" {
+		t.Fatalf("styled check: %d %q", code, o.String())
+	}
+	o.Reset()
+	if code := cmdTest([]string{f}, &o, &e); code != 0 || !strings.Contains(o.String(), "\x1b[") || !strings.Contains(ansi.Strip(o.String()), "PASS ok_case\n1 passed, 0 failed\n") {
+		t.Fatalf("styled test: %d %q", code, o.String())
+	}
+	// JSON mode stays pure valid JSON even on a TTY.
+	o.Reset()
+	if code := cmdCheck([]string{"--json", f}, &o, &e); code != 0 || strings.Contains(o.String(), "\x1b[") {
+		t.Fatalf("json check on tty: %d %q", code, o.String())
+	}
+	// Styled error/warning formatting preserves text and adds color.
+	e.Reset()
+	printErrs(&e, []*errs.Error{
+		{Code: "bad_syntax", Message: "boom", Where: "a.act:1:1", Fix: "fix it"},
+		{Code: "unused", Message: "note", Warning: true},
+	}, nil, false)
+	if !strings.Contains(e.String(), "\x1b[") || !strings.Contains(ansi.Strip(e.String()), "a.act:1:1 error bad_syntax: boom (fix: fix it)") ||
+		!strings.Contains(ansi.Strip(e.String()), "warning unused: note") {
+		t.Fatalf("styled printErrs: %q", e.String())
 	}
 }

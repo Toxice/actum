@@ -13,8 +13,8 @@ func TestApp(t *testing.T) {
 	f, o := rig(t)
 	o.Desktop, o.AtLogin = true, true
 	install(t, o)
-	app := filepath.Join(f.Menu, "ActumHub.app")
-	if to, err := os.Readlink(filepath.Join(f.Desktop, "ActumHub.app")); err != nil || to != app {
+	app := filepath.Join(f.Menu, "Actum.app")
+	if to, err := os.Readlink(filepath.Join(f.Desktop, "Actum.app")); err != nil || to != app {
 		t.Fatal(to, err)
 	}
 	command, err := os.ReadFile(filepath.Join(app, "Contents", "Resources", "hub.command"))

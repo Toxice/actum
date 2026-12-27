@@ -23,10 +23,10 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if len(pos) == 0 {
-		return usageErr(stderr, "run needs a file")
+		return usageErr(stderr, "usage: actum run <file.act> <name> [--args '{json}'] [key=value ...] [--json]")
 	}
 	if len(pos) < 2 || strings.Contains(pos[1], "=") {
-		return usageErr(stderr, "run needs a file and the name of an action or script: actum run file.act name key=value")
+		return usageErr(stderr, "usage: actum run <file.act> <name> [--args '{json}'] [key=value ...] [--json]")
 	}
 	file, name := pos[0], pos[1]
 	callArgs, err := buildArgs(*argsJSON, pos[2:])

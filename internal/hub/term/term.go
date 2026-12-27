@@ -108,6 +108,16 @@ type doneMsg struct {
 	talk, text string // the message that was written
 }
 
+type alertKind int
+
+const (
+	alertHint alertKind = iota
+	alertProgress
+	alertSuccess
+	alertConfirm
+	alertError
+)
+
 type model struct {
 	c     client
 	dial  func() (client, *errs.Error)
@@ -127,6 +137,7 @@ type model struct {
 	scroll              int          // of the details
 	ask                 *question
 	note                string
+	noteKind            alertKind
 
 	linkFor  string      // who a new link is for when the name line is left empty
 	invited  *invitation // the box with a link to send
@@ -210,16 +221,16 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.n != m.opening { // it was closed meanwhile
 			return m, nil
 		}
-		m.opening, m.note = 0, "ActumHub is open."
+		m.opening, m.note, m.noteKind = 0, "Actum is open.", alertSuccess
 		if msg.e != nil {
-			m.note = says(msg.e)
+			m.note, m.noteKind = says(msg.e), alertError
 		}
 		m.again = m.asking
 		return m, m.fetch()
 	case doneMsg:
-		m.busy, m.note = false, msg.note
+		m.busy, m.note, m.noteKind = false, msg.note, alertSuccess
 		if msg.e != nil {
-			m.note = says(msg.e)
+			m.note, m.noteKind = says(msg.e), alertError
 		} else if msg.talk != "" && string(m.draft[msg.talk]) == msg.text {
 			delete(m.draft, msg.talk)
 			if msg.talk == "@name" { // the link is not kept
@@ -278,7 +289,7 @@ func (m *model) do(running, ran string, f func() *errs.Error) tea.Cmd {
 	if m.busy {
 		return nil
 	}
-	m.busy, m.note = true, running
+	m.busy, m.note, m.noteKind = true, running, alertProgress
 	return func() tea.Msg { return doneMsg{note: ran, e: f()} }
 }
 
@@ -314,7 +325,7 @@ func (m *model) press(msg tea.KeyPressMsg) tea.Cmd {
 		return m.linkKey(k)
 	}
 	if !m.busy {
-		m.note = ""
+		m.note, m.noteKind = "", alertHint
 	}
 	rows := m.rows()
 	var at row
@@ -367,7 +378,7 @@ func (m *model) press(msg tea.KeyPressMsg) tea.Cmd {
 		return func() tea.Msg {
 			link, e := c.Login()
 			if e == nil && open(link) != nil {
-				return doneMsg{note: "No browser could be opened; open " + look.Clean(link)}
+				return doneMsg{note: "Couldn't open a browser; open " + look.Clean(link)}
 			}
 			return doneMsg{note: "Opened the page in your browser.", e: e}
 		}
@@ -417,8 +428,9 @@ func says(e *errs.Error) string {
 // row is one line of a list: key finds it again, name is it in a sentence.
 type row struct {
 	key, name, label string
+	status           string // agents: running, stopped, broken
 	detail           []string
-	mid, tail        string // of a person: what they may reach, and the count
+	mid, tail        string // person: what they may reach + count; agent: status + action count; activity: timestamp + summary
 }
 
 func (m *model) rows() []row { return m.rowsOf(m.tab) }
@@ -435,7 +447,7 @@ func (m *model) rowsOf(tab int) (out []row) {
 			if status == "broken" {
 				status = "has an error"
 			}
-			d := []string{show(a.Name) + ", " + status, "File: " + look.Clean(a.File)}
+			d := []string{"File: " + look.Clean(a.File)}
 			for _, p := range a.Problems {
 				where := ""
 				if p.Where != "" {
@@ -450,13 +462,20 @@ func (m *model) rowsOf(tab int) (out []row) {
 						may = append(may, show(c.Name))
 					}
 				}
-				who := "nobody may use it"
+				who := "private"
 				if len(may) > 0 {
-					who = "used by " + strings.Join(may, ", ")
+					who = "shared with " + strings.Join(may, ", ")
 				}
-				d = append(d, "", show(x.Name)+" - "+who, "  "+look.Clean(x.Description))
+				d = append(d, "", "\x00act:"+show(x.Name)+"\x00"+who, "\x00desc:"+look.Clean(x.Description))
 			}
-			out = append(out, row{key: a.File, name: show(a.Name), label: show(a.Name) + "  " + status, detail: d})
+			tail := strconv.Itoa(len(a.Actions)) + " actions"
+			if len(a.Actions) == 1 {
+				tail = "1 action"
+			}
+			if len(a.Actions) == 0 && a.Status == "broken" {
+				tail = "error"
+			}
+			out = append(out, row{key: a.File, name: show(a.Name), label: show(a.Name) + "  " + status, status: a.Status, mid: status, tail: tail, detail: d})
 		}
 	case sessionsTab:
 		for _, r := range m.sessionRows() {
@@ -482,9 +501,11 @@ func (m *model) rowsOf(tab int) (out []row) {
 		return append(out, m.people()...)
 	case activityTab:
 		for _, e := range s.Events {
+			atTime := e.At.Local().Format("15:04")
 			if said := noted(e); said != "" {
 				out = append(out, row{key: e.At.Format(time.RFC3339Nano) + e.Kind + e.Conn, name: said,
-					label: e.At.Local().Format("15:04") + " " + said, detail: []string{said, e.At.Local().Format("2 Jan 15:04:05")}})
+					label: atTime + " " + said, mid: atTime, tail: e.At.Local().Format("2 Jan 15:04:05"),
+					detail: []string{e.At.Local().Format("2 Jan 15:04:05")}})
 				continue
 			}
 			end := map[string]string{"COMPLETED": "Answered", "FAILED": "Failed", "CANCELED": "Stopped"}[e.State]
@@ -492,7 +513,7 @@ func (m *model) rowsOf(tab int) (out []row) {
 				end = look.Clean(e.State)
 			}
 			used := show(e.Conn) + " used " + show(e.Action)
-			d := []string{used, "Agent: " + show(e.Agent), e.At.Local().Format("2 Jan 15:04:05"),
+			d := []string{"Agent: " + show(e.Agent), e.At.Local().Format("2 Jan 15:04:05"),
 				end + " after " + strconv.FormatFloat(e.Took.Seconds(), 'f', 1, 64) + " s"}
 			if e.Text != "" {
 				d = append(d, "", `"`+look.Clean(e.Text)+`"`)
@@ -502,7 +523,7 @@ func (m *model) rowsOf(tab int) (out []row) {
 			if e.State != "COMPLETED" {
 				mark = " (" + strings.ToLower(end) + ")"
 			}
-			out = append(out, row{key: key, name: show(e.Conn), label: e.At.Local().Format("15:04") + " " + used + mark, detail: d})
+			out = append(out, row{key: key, name: used + mark, label: atTime + " " + used + mark, mid: atTime, tail: end, detail: d})
 		}
 	}
 	return out

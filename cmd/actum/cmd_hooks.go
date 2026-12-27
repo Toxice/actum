@@ -19,7 +19,7 @@ func cmdHooks(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if len(pos) != 2 || pos[0] != "print" {
-		return usageErr(stderr, "write: actum hooks print file.act --target claude-code")
+		return usageErr(stderr, "usage: actum hooks print <file.act> [--target claude-code|gemini-cli|codex|cursor|antigravity]")
 	}
 	p, ok := loadChecked(pos[1], true, false, stderr)
 	if !ok {

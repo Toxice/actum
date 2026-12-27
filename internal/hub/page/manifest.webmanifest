@@ -1,6 +1,6 @@
 {
-  "name": "ActumHub",
-  "short_name": "ActumHub",
+  "name": "Actum",
+  "short_name": "Actum",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

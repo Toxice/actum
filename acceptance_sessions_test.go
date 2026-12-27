@@ -197,7 +197,7 @@ func TestTwoSessionsTalk(t *testing.T) {
 	hook(claude("c1"), "claude", "UserPromptSubmit", claudeIn)
 	until(t, "the permission mode", func() bool { return !session("api_work").Asks })
 
-	says(claude("c1"), "waits until your user allows", "send", "landing_page", "Which color is the button?")
+	says(claude("c1"), "Waiting for your user to allow", "send", "landing_page", "Which color is the button?")
 	woken := wait()
 	if pushed() != "" {
 		t.Fatal("pushed before the yes:", pushed())
@@ -234,7 +234,7 @@ func TestTwoSessionsTalk(t *testing.T) {
 
 	// a refused conversation lets nothing through, then or later
 	says(claude("c2"), `Shared as "other"`, "share", "other")
-	says(claude("c2"), "waits until your user allows", "send", "landing_page", "REFUSED-TEXT")
+	says(claude("c2"), "Waiting for your user to allow", "send", "landing_page", "REFUSED-TEXT")
 	answer("other", "refuse")
 	says(claude("c2"), "talk_refused", "send", "landing_page", "REFUSED-AGAIN")
 
@@ -244,7 +244,7 @@ func TestTwoSessionsTalk(t *testing.T) {
 	answer("api_work", "go_on")
 	says(claude("c1"), "Sent to landing_page.", "send", "landing_page", "after the pause")
 	until(t, "the message after the pause", func() bool { return strings.Contains(pushed(), "after the pause") })
-	says(google, "not shared any more", "unshare")
+	says(google, "Session unshared.", "unshare")
 	says(claude("c1"), "unknown_session", "send", "landing_page", "UNSHARED-TEXT")
 	for _, never := range []string{"REFUSED", "PAUSED-TEXT", "UNSHARED"} {
 		if strings.Contains(pushed(), never) {
@@ -301,7 +301,7 @@ func TestTwoComputers(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	b.says([]string{"ACTUM_HUB_DIR=" + b.dir}, "Asked", "connect", invite.Link, "--as", "dana")
+	b.says([]string{"ACTUM_HUB_DIR=" + b.dir}, "Request sent", "connect", invite.Link, "--as", "dana")
 
 	// not confirmed yet: ticked on both sides, and still nothing is there to write to
 	own, mine := a.session("api_work").ID, b.session("landing_page").ID
@@ -336,7 +336,7 @@ func TestTwoComputers(t *testing.T) {
 	b.says(google, "unknown_session", "send", "dana/secret_work", "UNTICKED-TEXT")
 
 	// a question: a yes on each side, and the answer needs none
-	a.says(claude, "waits until your user allows", "send", "sam/landing_page", "Which color is the button?")
+	a.says(claude, "Waiting for your user to allow", "send", "sam/landing_page", "Which color is the button?")
 	woken := a.wait("c1")
 	a.answer("api_work", "allow")
 	until(t, "the question at B", func() bool { return len(b.state().Talks) > 0 && len(b.state().Talks[0].Messages) > 0 })

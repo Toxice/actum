@@ -246,7 +246,7 @@ func TestClaudeStopWakes(t *testing.T) {
 	dir := newDir(t)
 	c, _ := startHub(t)
 	shareAll(t, c)
-	for i, want := range []string{"You have 1 message in ActumHub. Read it with: actum read\n", "You have 2 messages in ActumHub. Read them with: actum read\n"} {
+	for i, want := range []string{"You have 1 message in Actum. Read it with: actum read\n", "You have 2 messages in Actum. Read them with: actum read\n"} {
 		send(t, c, "claude:c-2", "one", "the secret plan "+strconv.Itoa(i))
 		got := hook(dir, "claude", "Stop", claudeIn("c-1", "default"))
 		if got.exit != 2 || got.errOut != want || got.out != "" || strings.Contains(got.errOut, "plan") {
@@ -373,7 +373,7 @@ func TestHookAfterHubRestart(t *testing.T) {
 	}
 	select {
 	case r := <-waited:
-		if r.exit != 2 || r.errOut != "You have 1 message in ActumHub. Read it with: actum read\n" {
+		if r.exit != 2 || r.errOut != "You have 1 message in Actum. Read it with: actum read\n" {
 			t.Fatalf("%+v", r)
 		}
 		t.Logf("woke %v after the new hub", time.Since(start))

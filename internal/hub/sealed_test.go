@@ -227,7 +227,7 @@ func TestLinkParts(t *testing.T) {
 	defer s.Close()
 	c := token()
 	for _, x := range []struct{ link, says string }{
-		{s.URL + "/connect#" + c, "older ActumHub"},
+		{s.URL + "/connect#" + c, "older version of Actum"},
 		{linkTo(s.URL, c, someHubKey[:30]), "not a link"},
 		{linkTo(s.URL, c, someHubKey+"."), "not a link"},
 		{linkTo(s.URL, c, ""), "not a link"},
@@ -249,7 +249,7 @@ func TestOldHubConnects(t *testing.T) {
 	d := newDoorRig(t)
 	invite := invited(t, d.hub.book, "dana")
 	for _, route := range []string{"/connect", "/connect/status", "/connect/moved"} {
-		if r := d.do("POST", route, "", joinBody(invite, "k")); r.status != 415 || !strings.Contains(r.body, "update ActumHub") {
+		if r := d.do("POST", route, "", joinBody(invite, "k")); r.status != 415 || !strings.Contains(r.body, "update Actum") {
 			t.Error(route, r)
 		}
 	}

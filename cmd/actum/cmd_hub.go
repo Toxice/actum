@@ -48,14 +48,14 @@ func cmdHub(args []string, stdout, stderr io.Writer) int {
 	case *uninstall && !*install && !other && !*onDesktop && !*atLogin && len(pos) == 0:
 		return hubUninstall(stdout, stderr)
 	case *install || *uninstall || *onDesktop || *atLogin:
-		return usageErr(stderr, "use: actum hub --install [--desktop] [--at-login] [files], or: actum hub --uninstall")
+		return usageErr(stderr, "usage: actum hub --install [--desktop] [--at-login] [files] | --uninstall")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// a sign-in link that an agent reads would let it answer for the user
 	agent := inAgent()
 	if agent && *terminal {
-		printErrs(stderr, []*errs.Error{errs.New("agent_session", "the screen is not opened inside an agent's session", "open it from a terminal of your own: actum hub --terminal")}, nil, false)
+		printErrs(stderr, []*errs.Error{errs.New("agent_session", "cannot open the TUI inside an agent session", "open it from a terminal of your own: actum hub --terminal")}, nil, false)
 		return 1
 	}
 	o := hub.Options{Files: pos, Port: *port, Open: !*quiet, Out: stdout, NoLink: agent, Version: version}
@@ -131,7 +131,7 @@ func hubScreen(ctx context.Context, o hub.Options) *errs.Error {
 	}
 	note := ""
 	if stop == nil && len(o.Files) > 0 {
-		note = "The hub runs already; the files you named were not added."
+		note = "Actum hub is already running; skipped the files you named."
 	}
 	e = term.Run(ctx, c, out, stop != nil, note, version)
 	if stop != nil {
@@ -191,7 +191,7 @@ func hostHub(ctx context.Context, o hub.Options) (c *hub.Client, stop func() *er
 	// the hub writes first when it serves, or when it found another one that got there before us
 	select {
 	case text := <-first.text:
-		if !strings.HasPrefix(text, "The hub runs already.") {
+		if !strings.HasPrefix(text, "Actum hub is already running.") {
 			if c, e = hub.Dial(dir); e != nil {
 				stop()
 				return nil, nil, e
@@ -233,7 +233,7 @@ func cmdConnect(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if len(pos) != 1 || *as == "" {
-		return usageErr(stderr, "connect needs a link and a name: actum connect <link> --as dana")
+		return usageErr(stderr, "usage: actum connect <link> --as <name>")
 	}
 	fail := func(e *errs.Error) int {
 		printErrs(stderr, []*errs.Error{e}, nil, false)
@@ -266,17 +266,17 @@ func cmdConnect(args []string, stdout, stderr io.Writer) int {
 	check := ""
 	if after, e := c.State(); e == nil {
 		if i := slices.IndexFunc(after.Pending, func(p hub.PendingLink) bool { return p.Name == *as }); i >= 0 && after.Pending[i].Check != "" {
-			check = "Check code: " + look.Clean(after.Pending[i].Check) + ". Read it to them on the phone."
+			check = "Check code: " + look.Clean(after.Pending[i].Check) + ". Verify this code out of band."
 		}
 	}
 	if l, print, ok := look.Of(stdout); ok {
 		if check != "" {
 			check = "    " + check + "\n"
 		}
-		print("\n  " + l.Good.Render("✓ ") + "Asked " + look.Clean(*as) + "'s hub.\n    " + l.Dim.Render("They have to say yes. See it with: actum hub --terminal") + "\n" + check)
+		print("\n  " + l.Good.Render("✓ ") + "Requested connection to " + look.Clean(*as) + "'s hub.\n    " + l.Dim.Render("Waiting for approval. Check status with: actum hub --terminal") + "\n" + check)
 		return 0
 	}
-	fmt.Fprintln(stdout, "Asked. Waiting for their yes; your hub's page shows it.")
+	fmt.Fprintln(stdout, "Request sent. Waiting for approval; check status in actum hub --terminal.")
 	if check != "" {
 		fmt.Fprintln(stdout, check)
 	}

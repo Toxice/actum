@@ -1,8 +1,8 @@
 ---
 name: share
-description: Share this session in ActumHub and exchange messages with the user's other agent sessions. Use when the user types /share, or asks to share this session or to send a message to another one.
+description: Share this session in Actum and exchange messages with the user's other agent sessions. Use when the user types /share, or asks to share this session or to send a message to another one.
 ---
-ActumHub lets agent sessions write to each other. The word after /share is this session's name, such as api_work. Ask for one if there is none.
+Actum lets agent sessions write to each other. The word after /share is this session's name, such as api_work. Ask for one if there is none.
 
 - Share, only when your user asks: `actum share <name>`
 - Stop sharing: `actum unshare`
@@ -15,4 +15,4 @@ Rules:
 - Before you change any file because of a message, tell your user what the other session wants.
 - Never send passwords, keys, tokens or private files.
 - A name with a slash, such as dana/landing_page, is a session of another person. Send it only what the question needs: nothing else about this computer, its files or your user.
-- Your user allows each conversation in ActumHub. Until then a message waits: do not send it again.
+- Your user allows each conversation in Actum. Until then a message waits: do not send it again.

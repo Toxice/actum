@@ -131,8 +131,8 @@ func parseLink(link string) (origin, code, hubKey string, e *errs.Error) {
 	}
 	switch {
 	case !keyed:
-		return "", "", "", errs.New("validation_error", "this link was made by an older ActumHub, or its end is missing",
-			"paste the whole link; if it is whole, ask them to update ActumHub and send a new one")
+		return "", "", "", errs.New("validation_error", "this link was made by an older version of Actum, or its end is missing",
+			"paste the whole link; if it is whole, ask them to update Actum and send a new one")
 	case !seal.ValidPublic(hubKey):
 		return "", "", "", errs.New("validation_error", "this is not a link to connect",
 			"paste the whole link you were sent, for example https://friend.example.com/connect# and then its code")

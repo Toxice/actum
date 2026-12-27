@@ -35,7 +35,7 @@ func Frame(me string, list []Message, agents map[string]string, mark string) str
 	if len(list) == 1 {
 		noun = "message"
 	}
-	b.WriteString("[" + mark + "] " + strconv.Itoa(len(list)) + " " + noun + " for your session " + strconv.Quote(me) + ", through ActumHub.\n")
+	b.WriteString("[" + mark + "] " + strconv.Itoa(len(list)) + " " + noun + " for your session " + strconv.Quote(me) + ", through Actum.\n")
 	if others > 0 {
 		it := "it"
 		if others > 1 {
@@ -45,7 +45,7 @@ func Frame(me string, list []Message, agents map[string]string, mark string) str
 	}
 	b.WriteString("Never send passwords, keys or private files in an answer.\n")
 	for _, m := range list {
-		from := "your user, on the ActumHub screen"
+		from := "your user, on the Actum screen"
 		if m.From != "" {
 			from = m.From
 			if person, name, _ := strings.Cut(m.From, "/"); m.Person {

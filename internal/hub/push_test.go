@@ -59,7 +59,7 @@ func TestPushAntigravity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"agentapi", "send-message", "--title=ActumHub", "ab-12", "[x] hello\nthere", p.Address, p.Token}
+	want := []string{"agentapi", "send-message", "--title=Actum", "ab-12", "[x] hello\nthere", p.Address, p.Token}
 	if string(got) != strings.Join(want, "\x00") {
 		t.Fatalf("got %q", got)
 	}
@@ -114,10 +114,10 @@ type stubPushDriver struct {
 	got     []string
 }
 
-func (d *stubPushDriver) Name() string        { return d.name }
-func (d *stubPushDriver) Valid(p Push) bool   { return p.Target == "ok" }
-func (d *stubPushDriver) Alive(Push) bool     { return d.alive }
-func (d *stubPushDriver) MaxLine() int        { return d.maxLine }
+func (d *stubPushDriver) Name() string      { return d.name }
+func (d *stubPushDriver) Valid(p Push) bool { return p.Target == "ok" }
+func (d *stubPushDriver) Alive(Push) bool   { return d.alive }
+func (d *stubPushDriver) MaxLine() int      { return d.maxLine }
 func (d *stubPushDriver) Push(_ context.Context, _ Push, text string) error {
 	d.got = append(d.got, text)
 	return nil

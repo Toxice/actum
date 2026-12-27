@@ -12,6 +12,7 @@ import (
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/hub"
+	"github.com/toxice/actum/internal/hub/look"
 	"github.com/toxice/actum/internal/peers"
 )
 
@@ -48,7 +49,7 @@ func openUntil(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return code
 	}
 	if len(pos) != 0 {
-		return usageErr(stderr, "use: actum open [--url https://...]")
+		return usageErr(stderr, "usage: actum open [--url https://...]")
 	}
 	fail := func(e *errs.Error) int {
 		printErrs(stderr, []*errs.Error{e}, nil, false)
@@ -75,10 +76,19 @@ func keepOpen(ctx context.Context, c opener, own string, stdout, stderr io.Write
 		printErrs(stderr, []*errs.Error{e}, nil, false)
 		return 1
 	}
+	l, print, styled := look.Of(stdout)
 	closed := func() {
-		fmt.Fprintln(stdout, "Closed.")
+		if styled {
+			print(l.Dim.Render("Closed.") + "\n")
+		} else {
+			fmt.Fprintln(stdout, "Closed.")
+		}
 		if own != "" {
-			fmt.Fprintln(stdout, "Your own tunnel may still lead here; end it too.")
+			if styled {
+				print(l.Dim.Render("Your own tunnel may still lead here; end it too.") + "\n")
+			} else {
+				fmt.Fprintln(stdout, "Your own tunnel may still lead here; end it too.")
+			}
 		}
 	}
 	var address string
@@ -109,11 +119,19 @@ func keepOpen(ctx context.Context, c opener, own string, stdout, stderr io.Write
 	if e != nil {
 		return fail(e)
 	}
-	fmt.Fprintln(stdout, "Open: "+address)
-	if s, e := c.State(); e == nil && !s.Checked {
-		fmt.Fprintln(stdout, "A new address can take a minute to work.")
+	if styled {
+		print(l.Good.Render("✓ ") + l.Bold.Render("Open: ") + l.Accent.Underline(true).Render(address) + "\n")
+		if s, e := c.State(); e == nil && !s.Checked {
+			print(l.Dim.Render("A new address can take a minute to work.") + "\n")
+		}
+		print(l.Faint.Render("Ctrl+C closes it.") + "\n")
+	} else {
+		fmt.Fprintln(stdout, "Open: "+address)
+		if s, e := c.State(); e == nil && !s.Checked {
+			fmt.Fprintln(stdout, "A new address can take a minute to work.")
+		}
+		fmt.Fprintln(stdout, "Ctrl+C closes it.")
 	}
-	fmt.Fprintln(stdout, "Ctrl+C closes it.")
 	look := time.NewTicker(lookEvery)
 	defer look.Stop()
 	var failing time.Time // since when the looks fail
@@ -140,7 +158,7 @@ func keepOpen(ctx context.Context, c opener, own string, stdout, stderr io.Write
 			failing = time.Time{}
 			if s.Door != address { // cloudflared ended, or it was closed elsewhere
 				closed()
-				fmt.Fprintln(stdout, "To open it again: actum open")
+				fmt.Fprintln(stdout, "Run actum open to reopen.")
 				return 1
 			}
 		}

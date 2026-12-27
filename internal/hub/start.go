@@ -3,13 +3,25 @@ package hub
 // What `actum hub` prints in a terminal (the mockup's "What commands print"). Elsewhere it prints plain lines.
 
 import (
+	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/toxice/actum/internal/hub/look"
 )
 
-const screenWidth = 80 // shortcut: the window is taken to be 80 wide; ask its size if a wider one should show more
+// screenWidth returns the terminal width for w, falling back to 80 when unavailable.
+// Variable so tests can verify dynamic width behavior.
+var screenWidth = func(w io.Writer) int {
+	if f, ok := w.(*os.File); ok {
+		if width, _, err := term.GetSize(f.Fd()); err == nil && width > 0 {
+			return width
+		}
+	}
+	return 80
+}
 
 // startScreen prints the start of a hub and opens the page. running says that another process runs the hub;
 // s is what that hub says, with no agents when it did not say.
@@ -24,6 +36,7 @@ func startScreen(o Options, l look.Look, print func(string), link string, s Stat
 	case !o.NoLink:
 		page, own = "sign in with the link below", link // on its own line, so that it can be copied whole
 	}
+	width := max(40, screenWidth(o.Out))
 	var names []string
 	var broken strings.Builder
 	for _, a := range agents {
@@ -31,7 +44,7 @@ func startScreen(o Options, l look.Look, print func(string), link string, s Stat
 			names = append(names, look.Clean(a.Name))
 			continue
 		}
-		broken.WriteString("\n  " + l.Bad.Render("✗ ") + l.Bold.Render(look.Cut(look.Clean(filepath.Base(a.File)), 58)) + " was not started\n")
+		broken.WriteString("\n  " + l.Bad.Render("✗ ") + l.Bold.Render(look.Cut(look.Clean(filepath.Base(a.File)), max(20, width-22))) + " failed to start\n")
 		if len(a.Problems) > 0 { // never cut: the fix must be readable
 			p := a.Problems[0]
 			message := look.Clean(p.Message)
@@ -57,14 +70,14 @@ func startScreen(o Options, l look.Look, print func(string), link string, s Stat
 	}
 	out := "\n"
 	if running {
-		out += "  The hub runs already.\n\n"
+		out += "  Actum hub is already running.\n\n"
 	}
 	logo := l.Logo()
 	for i, text := range []string{
-		l.Bold.Render("ActumHub") + " " + l.Dim.Render(o.Version),
+		l.Bold.Render("Actum") + " " + l.Dim.Render(o.Version),
 		l.Dim.Render("Page      ") + page,
 		l.Dim.Render("Outside   ") + outside,
-		l.Dim.Render("Agents    ") + look.Cut(list, screenWidth-30),
+		l.Dim.Render("Agents    ") + look.Cut(list, max(10, width-30)),
 	} {
 		out += "  " + logo[i] + "    " + text + "\n"
 	}
@@ -78,21 +91,21 @@ func startScreen(o Options, l look.Look, print func(string), link string, s Stat
 		out += "\n  " + l.Accent.Underline(true).Render(own) + "\n"
 	}
 	if o.NoLink {
-		out += "\n  The sign-in link is not shown inside an agent's session.\n  Open ActumHub from a terminal of your own: actum hub\n"
+		out += "\n  The sign-in link is not shown inside an agent's session.\n  Open Actum from a terminal of your own: actum hub\n"
 	}
 	if o.Open && !opened {
-		advice := "; open the link yourself."
+		advice := ". Open the link manually."
 		if o.NoLink {
 			advice = "."
 		}
-		out += "\n  No browser could be opened" + advice + "\n"
+		out += "\n  Couldn't open a browser" + advice + "\n"
 	}
 	out += broken.String()
 	if running && len(o.Files) > 0 {
-		out += "\n  The files you named were not added.\n  To add them, stop the running hub and start it with them.\n"
+		out += "\n  Skipped the files you named because Actum hub is already running.\n  To add them, stop the running hub and start it with them.\n"
 	}
-	out += "\n  " + l.Dim.Render("Once: ") + l.Bold.Render("actum setup") + l.Dim.Render(". Then run ") + l.Bold.Render("/share") +
-		l.Dim.Render(" in your coding agent (or ") + l.Bold.Render("actum share --tmux <name>") + l.Dim.Render(")") + "\n  " + l.Dim.Render("to put a session here.") + "\n"
+	out += "\n  " + l.Dim.Render("Run ") + l.Bold.Render("actum setup") + l.Dim.Render(" once, then ") + l.Bold.Render("/share") +
+		l.Dim.Render(" in your coding agent (or ") + l.Bold.Render("actum share --tmux <name>") + l.Dim.Render(")") + "\n  " + l.Dim.Render("to add a session.") + "\n"
 	if !running {
 		out += "  " + l.Faint.Render("Press Ctrl+C to stop the hub.") + "\n"
 	}

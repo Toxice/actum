@@ -80,7 +80,7 @@ func listen(ctx context.Context, id string, asks bool, errOut io.Writer, dial fu
 				if n > 1 {
 					noun, them = "messages", "them"
 				}
-				fmt.Fprintf(errOut, "You have %d %s in ActumHub. Read %s with: actum read\n", n, noun, them)
+				fmt.Fprintf(errOut, "You have %d %s in Actum. Read %s with: actum read\n", n, noun, them)
 				return 2
 			}
 		}

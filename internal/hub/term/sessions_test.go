@@ -89,14 +89,17 @@ func TestSessionsScreen(t *testing.T) {
 	m, _ := screen(t, mockup(), 100, 30)
 	t.Log("\n" + shows(m))
 	fits(t, m)
-	has(t, m, "ActumHub 0.3.0", "Open https://abc-def.trycloudflare.com", "Connected to Dana and Eli",
-		"Sessions 3", "People 3", "Agents 2", "Activity", "◆ 1 waits for you",
-		"This computer", "Talks to", "● working ○ idle", "Last",
+	has(t, m, "❯❮ Actum 0.3.0", "● Open (https://abc-def.trycloudflare.com)", "Dana, Eli",
+		"Sessions 3", "People 3", "Agents 2", "Activity", "◆ 1 pending",
+		"This computer", "Talks to", "Last",
 		"Login form Claude Code ╌╌╌╌╌╌╌╌╌╌╌ ● Landing page you Antigravity now", "Database sc", "20 min", "1 h",
 		"Login form and Landing page", "12 of 60 messages this hour",
 		"14:02 Login form Which color does the sign-in button use", "14:03 Landing page /login. The link is in Header.tsx, line 18.",
-		"Login form has Landing page's last message and is working.", "> Write to both sessions",
-		"↑↓ choose Enter write p pause i invite Tab next ? all keys q leave, the hub stays on")
+		"Login form has Landing page's last message and is working.", "> Message both sessions...",
+		"↑↓ select Enter write p pause i invite Tab next ? keys q detach")
+	if strings.Contains(shows(m), "● working  ○ idle") {
+		t.Error("status legend should not crowd the column header row")
+	}
 	// not in this step, and the Waiting tab is gone
 	for _, gone := range []string{"Waiting"} {
 		if strings.Contains(shows(m), gone) {
@@ -106,7 +109,7 @@ func TestSessionsScreen(t *testing.T) {
 	m, _ = screen(t, mockup(), 80, 24)
 	t.Log("\n" + shows(m))
 	fits(t, m)
-	has(t, m, "❯_ ActumHub Open Dana, Eli", "12 of 60 this hour", "Thanks, I'll match it.", "q leave")
+	has(t, m, "❯❮ Actum 0.3.0 ● Open · Dana, Eli", "12 of 60 this hour", "Thanks, I'll match it.", "q detach")
 	if strings.Contains(shows(m), "This computer") {
 		t.Error("header of the large window")
 	}
@@ -129,9 +132,9 @@ func TestAskedBox(t *testing.T) {
 		m, f := screen(t, asking(ask), 100, 30)
 		wait(m)
 		t.Log("\n" + shows(m))
-		has(t, m, "waits", "◆ 2 wait for you", "Waits for you", "Your session Data import wants to talk to your Api tests.", `"`+ask+`"`,
+		has(t, m, "waits", "◆ 2 pending", "Approval required", "Your session Data import wants to talk to your Api tests.", `"`+ask+`"`,
 			"If you allow it, later messages arrive without asking.", "Your agent's own permission settings stay as they are.",
-			"y Allow", "n Refuse", "a Ask me each time", "y allow n refuse a ask me each time ↑↓ choose Tab next")
+			"y Allow", "n Refuse", "a Ask me each time", "↑↓ select Tab next")
 		send(t, m, key)
 		called(t, f, "answer w1 "+how+" h1")
 	}
@@ -171,7 +174,7 @@ func TestAskedBoxLongText(t *testing.T) {
 		fits(t, m)
 		seen := shows(m)
 		send(t, m, "y")
-		has(t, m, "read to the end first")
+		has(t, m, "Read to the end first (PgDn).")
 		seen += shows(m)
 		for i := 0; i < 100 && !m.drawn.end; i++ {
 			send(t, m, "y")
@@ -180,7 +183,7 @@ func TestAskedBoxLongText(t *testing.T) {
 		}
 		called(t, f)
 		wait(m)
-		has(t, m, "y allow")
+		has(t, m, "y Allow")
 		if !strings.Contains(seen, "THEEND") {
 			t.Error("the end was not shown")
 		}
@@ -243,21 +246,21 @@ func TestWriteToBoth(t *testing.T) {
 	if len(f.calls) != 1 || len(f.calls[0]) != len("write t1 ")+16<<10 {
 		t.Error("not cut at 16 KB:", len(f.calls))
 	}
-	has(t, m, "> Write to both sessions")
+	has(t, m, "> Message both sessions...")
 }
 
 func TestPausedShows(t *testing.T) {
 	s := mockup()
 	s.Talks[1].State, s.Talks[1].Stopped = "paused", true
 	m, f := screen(t, s, 100, 30)
-	has(t, m, "paused", "Paused by you. p goes on.", "p go on")
+	has(t, m, "paused", "Paused. Press p to resume.", "p resume")
 	send(t, m, "enter")
-	has(t, m, "sending this also goes on with the conversation")
+	has(t, m, "Sending resumes this conversation.")
 	send(t, m, "esc", "p")
 	called(t, f, "answer t1 go_on ")
 	s.Talks[1].Stopped = false
 	m, f = screen(t, s, 80, 24)
-	has(t, m, "Paused after 20 messages. p goes on.")
+	has(t, m, "Auto-paused after 20 messages. Press p to resume.")
 	s.Talks[1].State = "open"
 	f.state, f.calls = s, nil
 	load(m, f)
@@ -269,23 +272,23 @@ func TestBlindWarning(t *testing.T) {
 	s := mockup()
 	s.Sessions[1].Blind, s.Sessions[0].Asks = true, true
 	m, _ := screen(t, s, 100, 30)
-	has(t, m, "Landing page: ActumHub cannot see whether this session asks before it acts.", "Login form can act without asking you")
+	has(t, m, "Landing page: Actum cannot verify whether this session asks before acting.", "Login form can act without asking you")
 	s = asking(ask)
 	s.Sessions[2].Blind = true
 	m, _ = screen(t, s, 100, 30)
-	has(t, m, "ActumHub cannot see whether this session")
+	has(t, m, "Actum cannot verify whether this session")
 }
 
 func TestEmptySessions(t *testing.T) {
 	m, f := screen(t, hub.State{}, 80, 24)
-	has(t, m, "No session is shared yet.", "actum setup", "/share")
+	has(t, m, "No shared sessions.", "actum setup", "/share")
 	send(t, m, "y", "a", "n", "p", "enter", "down")
 	called(t, f)
 	// a session without a conversation has a row of its own
 	s := mockup()
 	s.Sessions = append(s.Sessions, hub.Session{ID: "claude:lone", Name: "lone_one", Agent: "Claude Code", Status: "away"})
 	m, f = screen(t, s, 100, 30)
-	has(t, m, "Sessions 4", "Lone one Claude Code no conversation yet", "· away")
+	has(t, m, "Sessions 4", "· Lone one Claude Code no conversation yet")
 	send(t, m, "down", "down", "down", "p", "enter", "x")
 	has(t, m, "A conversation starts when one session writes to the other.")
 	called(t, f)
@@ -306,7 +309,7 @@ func TestCleanSessions(t *testing.T) {
 		send(t, m, "down")
 	}
 	send(t, m, "up", "up", "up", "up")
-	has(t, m, "badname", "(not in English, open the session to read it)", "You have not seen this text here.")
+	has(t, m, "badname", "(contains right-to-left text; open the session to read it)", "You have not seen this text here.")
 	// a text that was not shown takes a second y
 	wait(m)
 	send(t, m, "y")
@@ -325,7 +328,7 @@ func TestHelpAndSizes(t *testing.T) {
 	send(t, m, "?")
 	has(t, m, "All keys", "PgUp PgDn")
 	send(t, m, "y")
-	has(t, m, "Waits for you")
+	has(t, m, "Approval required")
 	called(t, f)
 	for _, size := range [][2]int{{120, 40}, {100, 30}, {90, 30}, {80, 24}, {60, 16}, {59, 20}, {30, 10}, {10, 3}, {1, 1}} {
 		m, _ := screen(t, asking(ask), size[0], size[1])
@@ -336,7 +339,7 @@ func TestHelpAndSizes(t *testing.T) {
 	}
 	m, _ = screen(t, mockup(), 100, 30)
 	m.Update(tea.BackgroundColorMsg{Color: white{}})
-	if !strings.Contains(m.View().Content, "38;2;111;45;189") {
+	if !strings.Contains(m.View().Content, "38;2;59;75;168") {
 		t.Error("not the light accent")
 	}
 }
@@ -348,18 +351,33 @@ func (white) RGBA() (r, g, b, a uint32) { return 0xffff, 0xffff, 0xffff, 0xffff 
 func TestHeaderSaysWhetherOpen(t *testing.T) {
 	line := func(m *model, i int) string { return strings.TrimSpace(strings.Split(shows(m), "\n")[i]) }
 	m, _ := screen(t, mockup(), 100, 30)
-	for i, want := range []string{"ActumHub 0.3.0", "Open  https://abc-def.trycloudflare.com", "Connected to Dana and Eli"} {
-		if !strings.HasSuffix(line(m, i+1), want) {
-			t.Errorf("logo line %d: %q, want %q", i+1, line(m, i+1), want)
+	if v := m.View(); v.WindowTitle != "Actum" {
+		t.Errorf("WindowTitle = %q, want %q", v.WindowTitle, "Actum")
+	}
+	// No 4-row half-block pixel banner in the live TUI at 100x30.
+	if strings.Contains(shows(m), "▀█▄") {
+		t.Errorf("live TUI should use 1-line header, not pixel banner:\n%s", shows(m))
+	}
+	// Soft navy-tinted active tab (#1b1f3b = 48;2;27;31;59) instead of solid accent fill.
+	if !strings.Contains(m.View().Content, "48;2;27;31;59") {
+		t.Errorf("active tab missing soft navy background")
+	}
+	if strings.Contains(m.View().Content, "48;2;124;147;245") {
+		t.Errorf("active tab should not use solid Accent fill")
+	}
+	first := line(m, 0)
+	for _, want := range []string{"❯❮ Actum 0.3.0", "● Open (https://abc-def.trycloudflare.com)", "Dana, Eli", "◆ 1 pending"} {
+		if !strings.Contains(first, want) {
+			t.Errorf("header line 0: %q, missing %q", first, want)
 		}
 	}
 	s := mockup()
 	s.Door, s.Connections = "http://127.0.0.1:7771", nil
 	m, _ = screen(t, s, 100, 30)
-	if !strings.HasSuffix(line(m, 2), "Outside  Closed") {
-		t.Error(line(m, 2))
+	if !strings.Contains(line(m, 0), "Outside: Closed") {
+		t.Error(line(m, 0))
 	}
-	if v := shows(m); strings.Contains(v, "7771") || strings.Contains(v, "Page") || strings.Contains(v, "Connected to") {
+	if v := shows(m); strings.Contains(v, "7771") || strings.Contains(v, "Page") {
 		t.Error(v)
 	}
 }
@@ -371,7 +389,7 @@ func TestAllowKeyIsFilled(t *testing.T) {
 		t.Errorf("%q", m.View().Content)
 	}
 	m.light = true
-	if !strings.Contains(m.View().Content, "\x1b[1;38;2;255;255;255;48;2;143;82;0m y ") {
+	if !strings.Contains(m.View().Content, "\x1b[1;38;2;255;255;255;48;2;154;91;0m y ") {
 		t.Errorf("%q", m.View().Content)
 	}
 	m.color = false
@@ -434,16 +452,27 @@ func TestWideTextFits(t *testing.T) {
 
 func TestAskedBoxWaitsASecond(t *testing.T) {
 	m, f := screen(t, asking(ask), 100, 30)
-	has(t, m, "read it first")
-	send(t, m, "y", "a")
-	pass(m, 600*time.Millisecond)
+	if strings.Contains(shows(m), "╭─") || strings.Contains(shows(m), "╰─") {
+		t.Errorf("approval panel should use left-rail callout, not rounded box:\n%s", shows(m))
+	}
+	if !strings.Contains(shows(m), "┃ Approval required") {
+		t.Errorf("approval panel missing left-rail header:\n%s", shows(m))
+	}
+	has(t, m, "Read message first (1s)")
+	// Early tap at 0ms does not allow, and a single early tap at 400ms does NOT reset the 1s clock.
 	send(t, m, "y")
-	pass(m, 600*time.Millisecond)
-	send(t, m, "y") // each early press starts the second again
 	called(t, f)
-	wait(m)
-	has(t, m, "y allow")
-	// a key held down never gets there
+	pass(m, 400*time.Millisecond)
+	send(t, m, "y")
+	called(t, f)
+	pass(m, 700*time.Millisecond)
+	if strings.Contains(shows(m), "y allow") {
+		t.Errorf("footer should not duplicate y allow when callout already shows buttons:\n%s", shows(m))
+	}
+	send(t, m, "y")
+	called(t, f, "answer w1 allow h1")
+
+	// A held-down repeating key (50ms interval) still never gets through.
 	m, f = screen(t, asking(ask), 100, 30)
 	for range 100 {
 		pass(m, 50*time.Millisecond)
@@ -478,6 +507,24 @@ func TestAskedBoxWaitsASecond(t *testing.T) {
 	wait(m)
 	send(t, m, "a")
 	called(t, f, "answer w1 each h1", "answer w1 each h1")
+}
+
+func TestMediumWidthNoYouTruncation(t *testing.T) {
+	for _, w := range []int{58, 60, 64, 72, 80, 90, 100, 120} {
+		for _, mode := range []struct {
+			color, light bool
+		}{{true, false}, {true, true}, {false, false}} {
+			m, _ := screen(t, asking(ask), w, 24)
+			m.color, m.light = mode.color, mode.light
+			fits(t, m)
+			v := shows(m)
+			for _, bad := range []string{"you…", "yo…", "Tab nex…", "q …", " … waits"} {
+				if strings.Contains(v, bad) {
+					t.Errorf("width %d (color=%v light=%v) contains %q:\n%s", w, mode.color, mode.light, bad, v)
+				}
+			}
+		}
+	}
 }
 
 // two is two conversations that wait.
@@ -520,7 +567,7 @@ func TestTypingWhenGone(t *testing.T) {
 		t.Fatal("q is a command while typing")
 	}
 	send(t, m, "enter")
-	has(t, m, "> hiyqnq", "That conversation is gone. Esc closes this line.", "ActumHub is not running")
+	has(t, m, "> hiyqnq", "That conversation is gone. Esc closes this line.", "Actum is not running")
 	called(t, f)
 	send(t, m, "esc")
 	if strings.Contains(shows(m), "hiyqnq") {

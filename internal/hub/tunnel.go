@@ -260,7 +260,7 @@ func (h *Hub) tunnel(ctx context.Context) (address string, ended <-chan struct{}
 	}
 	// a wrapper's own children would go on, with the address, after the hub has closed
 	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(program), ".exe") {
-		return "", nil, errs.New("tunnel_missing", "cloudflared on the PATH is not an .exe ("+program+"), so ActumHub could not end it", fix)
+		return "", nil, errs.New("tunnel_missing", "cloudflared on the PATH is not an .exe ("+program+"), so Actum could not end it", fix)
 	}
 	// ours and empty: with a config of the user's own, every request is answered "not found"
 	config := filepath.Join(h.dir, "cloudflared.yml")
