@@ -97,7 +97,7 @@ func TestExamplesCheckAndTest(t *testing.T) {
 		"site_watch", "weekly_commits", "remote_pull", "deploy_log",
 		"summarize", "second_opinion", "translator_agent", "ask_translator",
 		"seed_tasks", "morning_brief", "inventory", "expenses",
-		"currency", "text_stats"}
+		"currency", "text_stats", "habit_tracker", "project_notes"}
 	var got []string
 	for _, f := range files {
 		got = append(got, strings.TrimSuffix(filepath.Base(f), ".act"))

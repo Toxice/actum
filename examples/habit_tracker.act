@@ -1,0 +1,40 @@
+// Remembers on which days you kept a habit, in Actum's built-in store.
+// Run: actum run habit_tracker.act mark_done habit=reading
+server "habits" { description = "Tracks daily habits" }
+
+type Progress = {habit: str, days: int, last_day: str?}
+
+action "mark_done" {
+  description = "Mark a habit as done today. Marking it twice on one day counts once."
+  input { habit: str "Name of the habit" }
+  output = Progress
+  do {
+    let habit = input.habit.trim().lower().when(_ == "", FAIL("no_habit", "The habit has no name", fix: "send a name, such as reading"))
+    let today = NOW().split("T").first() // the day in UTC
+    // Each habit has its own key. KV to SAVE in one chain is safe when two calls come at once.
+    let days = KV("habit:{habit}", []).append(today).unique().SAVE("habit:{habit}")
+    {habit: habit, days: days.len(), last_day: today}
+  }
+}
+
+action "show_progress" {
+  description = "Say on how many days a habit was done."
+  input { habit: str "Name of the habit" }
+  output = Progress
+  do { KV("habit:{input.habit.trim().lower()}", []).as(days).then({habit: input.habit, days: days.len(), last_day: days.last()}) }
+}
+
+test "a second mark on one day counts once" {
+  mock NOW = "2026-12-28T18:30:00Z"
+  mock KV "habit:reading" = ["2026-12-26", "2026-12-27"]
+  expect mark_done(habit: "Reading") == {habit: "reading", days: 3, last_day: "2026-12-28"}
+  expect mark_done(habit: "reading").days == 3
+}
+
+test "a new habit has no days yet" {
+  expect show_progress(habit: "running") == {habit: "running", days: 0, last_day: null}
+}
+
+test "a habit needs a name" {
+  expect mark_done(habit: " ") fails "no_habit"
+}
