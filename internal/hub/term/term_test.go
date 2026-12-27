@@ -1,7 +1,9 @@
 package term
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -56,6 +58,20 @@ func (f *fake) Answer(talk, how string, seen []string) *errs.Error {
 }
 func (f *fake) Write(talk, text string) *errs.Error { return f.call("write", talk, text) }
 func (f *fake) Login() (string, *errs.Error)        { return "http://127.0.0.1:7717/#login=abc", nil }
+func (f *fake) ChoosePendingSend(_ context.Context, id string, choice hub.SendChoice) (hub.Receipt, *errs.Error) {
+	parts := []string{"choose", id, choice.Mode}
+	if choice.CreateRepo {
+		parts = append(parts, "create=true")
+	}
+	if choice.Repo != "" {
+		parts = append(parts, "repo="+choice.Repo)
+	}
+	if choice.Remember {
+		parts = append(parts, "remember=true")
+	}
+	parts = append(parts, fmt.Sprintf("private=%v", choice.Private))
+	return hub.Receipt{State: "waiting"}, f.call(parts...)
+}
 
 var at = time.Date(2026, 12, 24, 14, 3, 0, 0, time.Local)
 

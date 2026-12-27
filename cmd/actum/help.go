@@ -105,10 +105,15 @@ var cmdHelps = map[string]helpSpec{
 	},
 	"send": {
 		Name:    "send",
-		Summary: "send a message to another shared session (reads stdin if text is omitted)",
-		Usage:   "actum send <name> [text | -]",
+		Summary: "send a message (and optional files) to another shared session",
+		Usage:   "actum send [--file <path>]... [--via <store>] <name> [text | -]",
+		Flags: [][2]string{
+			{"--file <path>", "Attach a local file (repeatable, up to 10 files per message)"},
+			{"--via <store>", "Preferred Shared Space profile hint (e.g. github or s3 profile name)"},
+		},
 		Examples: []string{
 			"actum send landing_page \"Which color is the sign-in button?\"",
+			"actum send alice/reviewer --file report.pdf \"Please check section 2\"",
 			"actum send alice/api - < question.txt",
 		},
 	},
@@ -304,6 +309,25 @@ var cmdHelps = map[string]helpSpec{
 		Examples: []string{
 			"actum relay --listen :8443 --public-url https://relay.example.com",
 			"actum relay --listen 127.0.0.1:8443",
+		},
+	},
+	"storage": {
+		Name:    "storage",
+		Summary: "configure encrypted Shared Space backends (GitHub Releases or S3/R2) for large file sharing",
+		Usage:   "actum storage list\n  actum storage add github [--name <n>] [--repo <owner/repo>] [--create] [--private=true|false]\n  actum storage add s3 --name <n> --endpoint <url> --bucket <name> --access-key <k> --secret-key <s>\n  actum storage remove <name>",
+		Flags: [][2]string{
+			{"--repo <owner/repo>", "Existing GitHub repo or new repo name (with --create)"},
+			{"--create", "Create a new GitHub repository for E2E-encrypted Actum drops"},
+			{"--private", "For GitHub: true for private repo (default), false for public encrypted-only"},
+			{"--collaborator <user>", "Optional GitHub username to invite when creating a private repo"},
+			{"--token <pat>", "GitHub token (auto-detects `gh auth token` when omitted)"},
+			{"--default", "Mark this profile as the default Shared Space"},
+		},
+		Examples: []string{
+			"actum storage list",
+			"actum storage add github --create --repo actum-drops",
+			"actum storage add github --repo alice/team-drops --default",
+			"actum storage remove github_actum_drops",
 		},
 	},
 }

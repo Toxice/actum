@@ -105,13 +105,17 @@ func other(k *hub.Talk, name string) string {
 	return k.A
 }
 
-// sessionRow is a conversation, or a session that has none yet (talk is nil, b is empty). a is ours.
+// sessionRow is a pending file send, a conversation, or a session that has none yet. a is ours.
 type sessionRow struct {
 	key, a, b string
 	talk      *hub.Talk
+	pending   *hub.PendingSend
 }
 
 func (r sessionRow) title() string {
+	if r.pending != nil {
+		return whose(r.a) + " -> " + whose(r.b) + " (file)"
+	}
 	if r.talk == nil {
 		return titled(r.a)
 	}
@@ -130,7 +134,12 @@ func (m *model) sessionRows() (out []sessionRow) {
 	if m.state == nil {
 		return nil
 	}
+	for i := range m.state.PendingSends {
+		ps := &m.state.PendingSends[i]
+		out = append(out, sessionRow{key: "file " + ps.ID, a: ps.From, b: ps.To, pending: ps})
+	}
 	talking := map[string]bool{}
+	var talks []sessionRow
 	for i := range m.state.Talks {
 		k := &m.state.Talks[i]
 		talking[k.A], talking[k.B] = true, true
@@ -138,9 +147,9 @@ func (m *model) sessionRows() (out []sessionRow) {
 		if p, _ := far(a); p != "" {
 			a, b = b, a
 		}
-		out = append(out, sessionRow{key: k.ID, a: a, b: b, talk: k})
+		talks = append(talks, sessionRow{key: k.ID, a: a, b: b, talk: k})
 	}
-	slices.SortStableFunc(out, func(x, y sessionRow) int {
+	slices.SortStableFunc(talks, func(x, y sessionRow) int {
 		if a, b := len(held(x.talk)) > 0, len(held(y.talk)) > 0; a != b {
 			if a {
 				return -1
@@ -149,6 +158,7 @@ func (m *model) sessionRows() (out []sessionRow) {
 		}
 		return newest(y.talk).Compare(newest(x.talk))
 	})
+	out = append(out, talks...)
 	for _, s := range m.state.Sessions {
 		if !talking[s.Name] {
 			out = append(out, sessionRow{key: "session " + s.ID, a: s.Name})
@@ -190,11 +200,12 @@ func (m *model) selected() (sessionRow, bool) {
 	return rows[max(0, min(m.idx[sessionsTab], len(rows)-1))], true
 }
 
-// waits counts what waits for the user: conversations with held messages, and people who ask.
+// waits counts what waits for the user: pending file sends, conversations with held messages, and people who ask.
 func (m *model) waits() (n int) {
 	if m.state == nil {
 		return 0
 	}
+	n = len(m.state.PendingSends)
 	for i := range m.state.Talks {
 		if len(held(&m.state.Talks[i])) > 0 {
 			n++
@@ -210,6 +221,12 @@ func (m *model) sessionKey(k string) (cmd tea.Cmd, done bool) {
 	r, ok := m.selected()
 	talk := r.talk
 	open := m.w >= narrow || m.detail // the conversation is in sight
+	if ok && r.pending != nil && open {
+		switch k {
+		case "n", "g", "e", "o", "p", "r", "c", "esc":
+			return m.pendingSendKey(r.pending, k), true
+		}
+	}
 	switch k {
 	case "up", "down":
 		if m.w < narrow && m.detail {
@@ -420,7 +437,13 @@ func (m *model) inputLine() (string, int) {
 			id = r.talk.ID
 		}
 	}
-	label := map[string]string{"@invite": "Name ", "@name": "Name ", "@link": "Link "}[id]
+	label := map[string]string{
+		"@invite":      "Name ",
+		"@name":        "Name ",
+		"@link":        "Link ",
+		"@gh-existing": "Repo ",
+		"@gh-create":   "New repo ",
+	}[id]
 	d, room := m.draft[id], max(1, m.w-5-len(label))
 	prompt := "  " + l.Dim.Render(label) + l.Accent.Bold(true).Render("❯ ")
 	if m.writing == "" {
@@ -557,7 +580,7 @@ func sessionCols(w, h int) sessionLayout {
 // sessionGroup classifies a row into urgency buckets inspired by multi-session triage views.
 func sessionGroup(r sessionRow) string {
 	switch {
-	case len(held(r.talk)) > 0:
+	case r.pending != nil || len(held(r.talk)) > 0:
 		return "NEEDS YOU"
 	case r.talk != nil:
 		return "ACTIVE"
@@ -680,6 +703,9 @@ func (m *model) rowLine(r sessionRow, sel bool) string {
 	}
 	a := m.session(r.a)
 	when, waits := m.last(r.talk)
+	if r.pending != nil {
+		when, waits = "file", true
+	}
 	wire := l.Faint
 	if waits {
 		wire = l.Waits
@@ -704,7 +730,7 @@ func (m *model) rowLine(r sessionRow, sel bool) string {
 		if cols.showAgentA {
 			line += cell(l.Dim, tidy(a.Agent), cols.agentA) + sp(1)
 		}
-		if r.talk == nil {
+		if r.talk == nil && r.pending == nil {
 			line += on(l.Faint).Render("no conversation yet")
 			break
 		}
@@ -735,9 +761,13 @@ func (m *model) rowLine(r sessionRow, sel bool) string {
 	return " " + mark + line + sp(room-ansi.StringWidth(line)) + sp(1) + on(tail).Render(when) + sp(1)
 }
 
-// panel is what is below the rows: the box of what waits, or the conversation.
+// panel is what is below the rows: a pending file send, the box of what waits, or the conversation.
 func (m *model) panel(room int) []string {
 	r, _ := m.selected()
+	if r.pending != nil {
+		m.box = boxState{}
+		return m.pendingSendBox(r.pending, room)
+	}
 	if len(held(r.talk)) > 0 {
 		return m.askedBox(r.talk, room)
 	}
@@ -843,6 +873,9 @@ func (m *model) conversation(r sessionRow, room int) []string {
 				who = l.Accent.Bold(true)
 			}
 			text, _ := textLines(x.Text)
+			for _, a := range x.Attachments {
+				text = append(text, "[file] "+tidy(a.Name)+" ("+formatSize(a.Size)+")")
+			}
 			if x.State == "refused" {
 				text = append(text, "(refused, not delivered)")
 			}
@@ -1045,6 +1078,9 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 		text[0] = `"` + text[0]
 		text[len(text)-1] += `"`
 		content = append(content, text...)
+		if len(x.Attachments) > 0 {
+			content = append(content, renderAttachmentLines(x.Attachments, tw, l)...)
+		}
 	}
 
 	head := wrap([]string{intro}, tw)

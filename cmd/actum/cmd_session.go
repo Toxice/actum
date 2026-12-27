@@ -262,6 +262,8 @@ func printSendOutcome(w io.Writer, to, state string) {
 	l, print, styled := look.Of(w)
 	if !styled {
 		switch state {
+		case "choose_transport":
+			fmt.Fprintln(w, "Pending. Choose how to send this file (Actum native or GitHub repo) in Actum.")
 		case "held":
 			fmt.Fprintln(w, "Sent. Waiting for your user to allow this conversation in Actum.")
 		case "away":
@@ -272,6 +274,8 @@ func printSendOutcome(w io.Writer, to, state string) {
 		return
 	}
 	switch state {
+	case "choose_transport":
+		print(l.Waits.Bold(true).Render("◆ ") + "Pending. " + l.Dim.Render("Choose how to send this file (Actum native or GitHub repo) in Actum.") + "\n")
 	case "held":
 		print(l.Waits.Bold(true).Render("◆ ") + "Sent. " + l.Dim.Render("Waiting for your user to allow this conversation in Actum.") + "\n")
 	case "away":
@@ -305,40 +309,128 @@ func cmdPeople(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// cmdSend takes no flags, so that a text may hold anything.
-func cmdSend(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+type sendParsed struct {
+	to        string
+	text      string
+	files     []string
+	via       string
+	readStdin bool
+}
+
+// parseSendArgs parses repeatable --file and optional --via flags while keeping unknown
+// dash-prefixed tokens as literal message text once a target is present.
+func parseSendArgs(args []string) (out sendParsed, showHelp bool, usageError string) {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		return out, true, ""
+	}
+	var pos []string
+	endFlags := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !endFlags {
+			if a == "--" {
+				endFlags = true
+				continue
+			}
+			if a == "--help" || a == "-h" {
+				if len(pos) == 0 {
+					return out, true, ""
+				}
+			}
+			if a == "--file" {
+				if i+1 >= len(args) {
+					return out, false, "usage: actum send [--file <path>]... [--via <store>] <name> [text | -]"
+				}
+				out.files = append(out.files, args[i+1])
+				i++
+				continue
+			}
+			if val, ok := strings.CutPrefix(a, "--file="); ok {
+				if val == "" {
+					return out, false, "usage: actum send [--file <path>]... [--via <store>] <name> [text | -]"
+				}
+				out.files = append(out.files, val)
+				continue
+			}
+			if a == "--via" {
+				if i+1 >= len(args) {
+					return out, false, "usage: actum send [--file <path>]... [--via <store>] <name> [text | -]"
+				}
+				out.via = args[i+1]
+				i++
+				continue
+			}
+			if val, ok := strings.CutPrefix(a, "--via="); ok {
+				out.via = val
+				continue
+			}
+			if len(pos) == 0 && strings.HasPrefix(a, "-") {
+				return out, false, "usage: actum send [--file <path>]... [--via <store>] <name> [text | -]"
+			}
+		}
+		pos = append(pos, a)
+	}
+	if len(pos) == 0 {
+		return out, false, "usage: actum send [--file <path>]... [--via <store>] <name> [text | -]"
+	}
+	out.to = pos[0]
+	if len(pos) == 2 && pos[1] == "-" {
+		out.readStdin = true
+		return out, false, ""
+	}
+	if len(pos) == 1 {
+		out.readStdin = len(out.files) == 0
+		return out, false, ""
+	}
+	out.text = strings.Join(pos[1:], " ")
+	return out, false, ""
+}
+
+// cmdSend sends a message (and optional --file attachments) to another shared session.
+func cmdSend(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	parsed, showHelp, usageError := parseSendArgs(args)
+	if showHelp {
 		printCmdHelp(stdout, "send")
 		return 0
 	}
-	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return usageErr(stderr, "usage: actum send <name> [text]")
+	if usageError != "" {
+		return usageErr(stderr, usageError)
 	}
 	id, _, e := bridge.Me(os.Getenv)
 	if e != nil {
 		return sessionFailed(e, stderr)
 	}
-	to, text := args[0], strings.Join(args[1:], " ")
-	if len(args) == 1 || len(args) == 2 && args[1] == "-" {
+	text := parsed.text
+	if parsed.readStdin {
 		data, err := io.ReadAll(io.LimitReader(stdin, 16<<10+1)) // one byte more, so that the hub says it is too long
 		if err != nil {
 			return sessionFailed(errs.New("read_failed", "standard input cannot be read: "+err.Error(), "give the text as an argument"), stderr)
 		}
 		text = string(data)
 	}
+	var absFiles []string
+	for _, f := range parsed.files {
+		abs, err := filepath.Abs(f)
+		if err != nil {
+			return sessionFailed(errs.New("validation_error", "cannot resolve file path "+f+": "+err.Error(), "pass a valid file path"), stderr)
+		}
+		absFiles = append(absFiles, abs)
+	}
 	c, state, e := reach()
 	if e != nil {
 		return sessionFailed(e, stderr)
 	}
 	me, _ := own(state, id)
-	if e := noSecret(text, me.Folder); e != nil {
-		return sessionFailed(e, stderr)
+	if text != "" {
+		if e := noSecret(text, me.Folder); e != nil {
+			return sessionFailed(e, stderr)
+		}
 	}
-	got, e := c.SendMessage(id, to, text)
+	got, e := c.SendMessageWithFiles(id, parsed.to, text, absFiles, parsed.via)
 	if e != nil {
 		return sessionFailed(e, stderr)
 	}
-	printSendOutcome(stdout, to, got.State)
+	printSendOutcome(stdout, parsed.to, got.State)
 	return 0
 }
 

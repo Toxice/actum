@@ -49,6 +49,7 @@ type client interface {
 	Login() (string, *errs.Error)
 	Answer(talk, how string, seen []string) *errs.Error
 	Write(talk, text string) *errs.Error
+	ChoosePendingSend(ctx context.Context, id string, choice hub.SendChoice) (hub.Receipt, *errs.Error)
 }
 
 // Check says whether there is a terminal to draw on.
@@ -156,6 +157,7 @@ type model struct {
 	help      bool             // all keys are shown
 	refusing  string           // the conversation that "Refuse? y/n" is about
 	writing   string           // the conversation that the input line writes to
+	fileUI    *pendingFileUI   // sender transport choice state for a PendingSend
 	draft     map[string][]rune
 	cur       int      // the cursor in the draft
 	back      int      // lines of the conversation that are scrolled away at the end
