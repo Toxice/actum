@@ -1,0 +1,47 @@
+// The stock of a small shop. With codemode, a model can chain these actions in one script.
+// Run: actum serve inventory.act
+server "inventory" {
+  description = "Stock of a small shop"
+  codemode    = true // adds the run_script tool
+}
+
+type Item = {name: str, count: int}
+
+action "list_items" {
+  description = "List every item and how many are left."
+  output = list<Item>
+  do { KV("items", []) }
+}
+
+action "set_count" {
+  description = "Set how many of an item there are. Adds the item if it is new."
+  input { name: str "Item name", count: int "How many there are now" }
+  output = Item
+  do { KV("items", []).filter(_.name != input.name).append(input).SAVE("items").last() }
+}
+
+action "sell" {
+  description = "Take sold pieces out of the stock."
+  input { name: str "Item name", amount: int "Pieces sold, 1 or more" }
+  output = Item
+  do {
+    KV("items", []).as(items).find(_.name == input.name)
+      .when(_ == null or input.amount < 1 or _.count < input.amount, FAIL("cannot_sell", "Cannot sell {input.amount} of {input.name}", fix: "call list_items to see the stock"))
+      .then({name: _.name, count: _.count - input.amount}).as(left)
+      .tap(items.map(when(_.name == left.name, left)).SAVE("items"))
+  }
+}
+
+test "a script fills up what is running low" {
+  mock KV "items" = [{name: "tea", count: 6}, {name: "cups", count: 40}, {name: "sugar", count: 0}]
+  call sell(name: "tea", amount: 4)
+  // A model sends this chain to run_script: one call instead of three.
+  expect list_items().filter(_.count < 5).map(set_count(name: _.name, count: _.count + 20)).limit(1).map(_.count) == [22, 20]
+  expect list_items().find(_.name == "cups").count == 40
+}
+
+test "more than the stock cannot be sold" {
+  mock KV "items" = [{name: "tea", count: 2}]
+  expect sell(name: "tea", amount: 3) fails "cannot_sell"
+  expect sell(name: "coffee", amount: 1) fails "cannot_sell"
+}
