@@ -4,7 +4,7 @@
 const LOGIN = "actum-login", LOGIN_ID = "actum-login-id", OFFERED = "actum-icon-offered";
 const $ = id => document.getElementById(id);
 const busy = new Set(), offers = new Map();
-const dialogs = ["invite", "made", "connect", "confirm", "change", "remove", "logins"].map(n => $(n + "-dialog"));
+const dialogs = ["invite", "made", "connect", "confirm", "change", "remove", "logins", "github-send"].map(n => $(n + "-dialog"));
 let state = null, shown = "", timer, asking = false, again = false, focusWire = "";
 
 // h makes an element. A string child is text, never markup.
@@ -173,7 +173,7 @@ const myCheck = (p, who) => p.state === "waiting" && p.check && h("p", { class: 
 
 function render() {
   if (!state) return;
-  const list = people(), asks = state.requests.length;
+  const list = people(), pendingFiles = state.pending_sends || [], asks = state.requests.length + pendingFiles.length;
   document.title = (asks ? `(${asks}) ` : "") + "Actum";
 
   let changed = put($("problems"), state.problems.map(p => h("div", { class: "problem", "data-key": p.code + p.message }, theirs(p.message, "b"), theirs(p.fix))));
@@ -185,6 +185,16 @@ function render() {
       h("p", { class: "small" }, "From “", theirs([...r.said_name].slice(0, 30).join(""), "bdi"), "”, with your invite, asked " + ago(r.asked))),
     button("Confirm…", "confirm:" + r.id, () => openConfirm(r.id), { cls: "main", name: "Confirm " + pretty(r.name) }),
     button("Refuse", "refuse:" + r.id, () => act("refuse:" + r.id, () => api("POST", `/api/requests/${encodeURIComponent(r.id)}/refuse`)), { name: "Refuse " + pretty(r.name) })
+  ))) || changed;
+  changed = put($("pending-sends"), pendingFiles.map(ps => h("li", { "data-key": ps.id },
+    h("div", { class: "who" },
+      h("h3", {}, `${pretty(ps.from)} wants to send ${ps.files.length} file${ps.files.length === 1 ? "" : "s"} to ${ps.to}`),
+      ...ps.files.map(f => h("p", { class: "small" },
+        theirs(f.name, "b"), ` (${f.media_type}, ${formatBytes(f.size)}, sha256:${f.sha256.slice(0, 12)})`,
+        f.warning && h("span", { class: "bad" }, " — " + f.warning)))),
+    ps.can_native && button("Send via Actum", "native:" + ps.id, () => act("native:" + ps.id, () => api("POST", `/api/files/pending/${encodeURIComponent(ps.id)}/choose`, { mode: "native" })), { cls: "main" }),
+    button("Send via GitHub…", "github:" + ps.id, () => openGitHubSend(ps.id), { cls: ps.can_native ? "" : "main" }),
+    button("Cancel", "cancel-file:" + ps.id, () => act("cancel-file:" + ps.id, () => api("POST", `/api/files/pending/${encodeURIComponent(ps.id)}/choose`, { mode: "cancel" })), { cls: "quiet" })
   ))) || changed;
 
   $("offer").hidden = state.icon || !!localStorage.getItem(OFFERED);
@@ -378,10 +388,43 @@ function checkDialogs() {
     gone.hidden = there;
     if (there) go.removeAttribute("aria-disabled"); else go.setAttribute("aria-disabled", "true");
   };
-  const c = $("confirm-dialog"), ch = $("change-dialog"), r = $("remove-dialog");
+  const c = $("confirm-dialog"), ch = $("change-dialog"), r = $("remove-dialog"), gs = $("github-send-dialog");
   check(c, state.requests.some(q => q.id === c.dataset.id), "This request is no longer waiting.");
   check(ch, "reachOnly" in ch.dataset ? conn(ch.dataset.name) || state.reach.some(x => x.name === ch.dataset.name) : same(ch), pretty(ch.dataset.name || "") + " is no longer connected.");
   check(r, same(r), pretty(r.dataset.name || "") + " is no longer connected.");
+  check(gs, (state.pending_sends || []).some(ps => ps.id === gs.dataset.id), "This pending file send is no longer waiting.");
+}
+
+function formatBytes(n) {
+  if (n >= 1073741824) return (n / 1073741824).toFixed(1) + " GiB";
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + " MiB";
+  if (n >= 1024) return (n / 1024).toFixed(1) + " KiB";
+  return n + " B";
+}
+
+function updateGitHubSendFields() {
+  const create = $("github-mode-create").checked;
+  $("github-private-row").hidden = !create;
+  $("github-collab-row").hidden = !create || !$("github-send-private").checked;
+  $("github-repo-label").firstChild.textContent = create ? "New repository name" : "Existing repository (owner/repo)";
+}
+
+function openGitHubSend(id) {
+  const ps = (state.pending_sends || []).find(x => x.id === id);
+  if (!ps) return;
+  const d = $("github-send-dialog");
+  $("github-send-form").reset();
+  d.dataset.id = id;
+  $("github-send-about").textContent = `Files are AES-256-GCM encrypted before upload. Only ${ps.to} receives the decryption key.`;
+  const existing = (state.storage || []).find(s => s.kind === "github" && s.repo)?.repo || ps.suggested_repo || "";
+  $("github-send-repo").value = existing;
+  $("github-mode-existing").checked = !!existing;
+  $("github-mode-create").checked = !existing;
+  if (!existing) $("github-send-repo").value = "actum-drops";
+  $("github-token-row").hidden = !!ps.has_gh_cli;
+  $("github-remember-row").hidden = !!ps.has_warning;
+  updateGitHubSendFields();
+  open(d);
 }
 
 // picks is a box of ticks for each agent that offers something, plus old ticks that nothing offers now.
@@ -632,6 +675,21 @@ form("remove", async () => {
   const d = $("remove-dialog");
   if (!await fresh(d)) return;
   await api("DELETE", "/api/connections/" + encodeURIComponent(d.dataset.name));
+  d.close();
+});
+for (const id of ["github-mode-existing", "github-mode-create", "github-send-private"]) $(id).onchange = updateGitHubSendFields;
+form("github-send", async () => {
+  const d = $("github-send-dialog");
+  const create = $("github-mode-create").checked;
+  await api("POST", `/api/files/pending/${encodeURIComponent(d.dataset.id)}/choose`, {
+    mode: "github",
+    create_repo: create,
+    repo: $("github-send-repo").value.trim(),
+    private: create ? $("github-send-private").checked : false,
+    collaborator: create ? $("github-send-collab").value.trim() : "",
+    token: $("github-send-token").value.trim(),
+    remember: !$("github-remember-row").hidden && $("github-send-remember").checked,
+  });
   d.close();
 });
 

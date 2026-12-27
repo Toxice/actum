@@ -65,6 +65,7 @@ func (h *Hub) door() http.Handler {
 	mux.HandleFunc("GET /offers", d.withKey(d.offers))
 	mux.HandleFunc("POST /sessions", d.sealed("/sessions", sealedRoute{most: callBody, once: true, serve: d.sessions, who: d.whoSession}))
 	mux.HandleFunc("POST /rpc", d.sealed("/rpc", sealedRoute{most: callBody, once: true, serve: d.rpc, who: d.whoAction}))
+	mux.HandleFunc("POST /files", d.sealed("/files", sealedRoute{most: connectBody, once: true, serve: d.files, who: d.whoSession}))
 	mux.HandleFunc("GET /.well-known/agent-card.json", d.sessionCard)
 	mux.HandleFunc("GET "+actionRoute+"/.well-known/agent-card.json", address(d.card))
 	mux.HandleFunc(actionRoute, address(d.withKey(d.call)))

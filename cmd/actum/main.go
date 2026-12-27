@@ -26,6 +26,7 @@ Hub & Sessions:
   actum setup [--remove] [--yes] [--agent <id>]    plugins and skills for coding agents
   actum open [--url https://...]                   expose this hub until Ctrl+C
   actum connect <link> --as <name>                 pair with a peer's hub
+  actum storage <list | add | remove>              configure GitHub / S3 Shared Space for files
 
 Projects & Relay (Actumfile):
   actum up [-f Actumfile] [--port N]               mount project, tools, and blind relay until Ctrl+C
@@ -40,7 +41,7 @@ Inside an Agent Session:
   actum share [--tmux [--target <pane>]] <name>    share the current session
   actum unshare                                    stop sharing the current session
   actum people                                     list shared sessions and peers
-  actum send <name> [text]                         send a message (reads stdin if omitted)
+  actum send [--file <path>]... <name> [text]      send a message or files (reads stdin if omitted)
   actum read                                       print unread messages
 
 Actum Language (.act files):
@@ -136,6 +137,8 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 		return cmdStatus(rest, stdout, stderr)
 	case "relay":
 		return cmdRelay(rest, stdout, stderr)
+	case "storage":
+		return cmdStorage(rest, stdout, stderr)
 	case "session-hook": // run by the plugins, so it is not in the usage
 		return cmdSessionHook(rest, os.Stdin, stdout, stderr)
 	case "setup":

@@ -18,6 +18,7 @@ import (
 
 	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/files"
 )
 
 const clientWait = 45 * time.Second // connect and confirm ask another hub, which may take 15 seconds each
@@ -223,9 +224,44 @@ func (c *Client) Mark(id, status string, asks bool) *errs.Error {
 }
 
 func (c *Client) SendMessage(fromID, to, text string) (Receipt, *errs.Error) {
+	return c.SendMessageWithFiles(fromID, to, text, nil, "")
+}
+
+// SendMessageWithFiles sends a message with optional local file paths and preferred Shared Space profile hint.
+func (c *Client) SendMessageWithFiles(fromID, to, text string, filePaths []string, via string) (Receipt, *errs.Error) {
 	var got Receipt
-	e := c.call("POST", sessionPath(fromID)+"/send", sendForm{to, text}, &got)
+	e := c.call("POST", sessionPath(fromID)+"/send", sendForm{To: to, Text: text, Files: filePaths, Via: via}, &got)
 	return got, e
+}
+
+// ChoosePendingSend submits the sender human's transport choice for a pending file send.
+func (c *Client) ChoosePendingSend(ctx context.Context, id string, choice SendChoice) (Receipt, *errs.Error) {
+	var got Receipt
+	e := c.callContext(ctx, "POST", "/api/files/pending/"+url.PathEscape(id)+"/choose", choice, &got)
+	return got, e
+}
+
+// StorageList returns redacted storage profiles and GitHub auto-detection hints.
+func (c *Client) StorageList(folder string) (StorageOverview, *errs.Error) {
+	var got StorageOverview
+	q := ""
+	if folder != "" {
+		q = "?folder=" + url.QueryEscape(folder)
+	}
+	e := c.call("GET", "/api/storage"+q, nil, &got)
+	return got, e
+}
+
+// StorageAdd adds or creates a Shared Space profile in ~/.actum/hub/storage.json.
+func (c *Client) StorageAdd(ctx context.Context, req StorageAddRequest) (files.StorageProfile, *errs.Error) {
+	var got files.StorageProfile
+	e := c.callContext(ctx, "POST", "/api/storage", req, &got)
+	return got, e
+}
+
+// StorageRemove deletes a Shared Space profile by name.
+func (c *Client) StorageRemove(name string) *errs.Error {
+	return c.call("DELETE", "/api/storage/"+url.PathEscape(name), nil, nil)
 }
 
 // WaitMessage blocks until the session has n messages to get, or should not wait on (again), as Talks.Wait does.

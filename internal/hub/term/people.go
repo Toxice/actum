@@ -351,6 +351,10 @@ func (m *model) entryHint() string {
 		return "Paste the invite link."
 	case "@name":
 		return "Name for this peer:"
+	case "@gh-existing":
+		return "Existing GitHub repo (owner/repo):"
+	case "@gh-create":
+		return "New GitHub repo name (Enter to create & upload):"
 	}
 	if m.linkFor != "" {
 		return "Invite name (Enter alone creates a new link for " + show(m.linkFor) + "):"
@@ -402,6 +406,10 @@ func (m *model) entered() tea.Cmd {
 			return tea.Batch(run, sp)
 		}
 		return run
+	case "@gh-existing", "@gh-create":
+		if m.fileUI != nil {
+			return m.submitGitHubSend(m.fileUI.id, id, text)
+		}
 	case "@name":
 		if text == "" {
 			return nil

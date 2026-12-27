@@ -26,6 +26,7 @@ var allowedRoutes = map[string]bool{
 	"/pair/status":  true,
 	"/sessions":     true,
 	"/rpc":          true,
+	"/files":        true,
 }
 
 const (

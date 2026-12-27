@@ -29,7 +29,7 @@
 <main>
 <div id="problems"></div>
 <div id="alert" class="error alert" role="alert" hidden><span class="text"></span><button type="button" id="alert-close" class="quiet">Close</button></div>
-<section id="waiting" class="waiting" aria-labelledby="waiting-title" hidden><h2 id="waiting-title">Waiting for you</h2><ul id="waiting-list"></ul></section>
+<section id="waiting" class="waiting" aria-labelledby="waiting-title" hidden><h2 id="waiting-title">Waiting for you</h2><ul id="waiting-list"></ul><ul id="pending-sends"></ul></section>
 
 <section id="offer" class="first offer" aria-labelledby="offer-title" hidden><h2 id="offer-title">Put Actum in your Start menu?</h2>
   <p class="soft">Then one click starts it, also when this page says that it is not running.</p>
@@ -94,5 +94,16 @@
   <ul id="logins-list" class="logins"></ul>
   <p class="error" role="alert" hidden></p>
   <footer><button type="button" class="main" data-close>Done</button></footer></form></dialog>
+<dialog id="github-send-dialog" aria-labelledby="github-send-title"><form id="github-send-form"><h2 id="github-send-title">Send files via GitHub</h2><p id="github-send-about" class="soft"></p>
+  <label class="tick"><input type="radio" name="ghmode" id="github-mode-existing" value="existing" checked><span><b>Use an existing repository</b>Upload E2E-encrypted chunks to its actum-drops release</span></label>
+  <label class="tick"><input type="radio" name="ghmode" id="github-mode-create" value="create"><span><b>Create a new repository for me</b>Actum creates a dedicated encrypted drop repo on your GitHub account</span></label>
+  <label id="github-repo-label">Repository<input type="text" id="github-send-repo" required autocomplete="off" placeholder="owner/repo or actum-drops"></label>
+  <label id="github-private-row" class="tick"><input type="checkbox" id="github-send-private" checked><span><b>Private repository</b>Uncheck for a public encrypted-only drop repo (teammates need no GitHub token)</span></label>
+  <label id="github-collab-row">Invite collaborator (optional GitHub username)<input type="text" id="github-send-collab" autocomplete="off"></label>
+  <label id="github-token-row">GitHub token (optional if gh CLI is signed in)<input type="password" id="github-send-token" autocomplete="off"></label>
+  <label id="github-remember-row" class="tick"><input type="checkbox" id="github-send-remember"><span><b>Remember for this conversation</b>Applies to standard text/media files only (binaries always prompt)</span></label>
+  <p class="soft gone" role="status" hidden></p>
+  <p class="error" role="alert" hidden></p>
+  <footer><button type="button" class="quiet" data-close>Cancel</button><button id="github-send-go" class="main">Encrypt &amp; send</button></footer></form></dialog>
 </body>
 </html>

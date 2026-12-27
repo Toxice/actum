@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/toxice/actum/internal/a2a"
+	"github.com/toxice/actum/internal/files"
 	"github.com/toxice/actum/internal/seal"
 )
 
@@ -34,8 +35,34 @@ type wireMessage struct {
 	Meta       map[string]json.RawMessage `json:"metadata,omitempty"`
 }
 
+const (
+	wireFileKind   = "actum_file_v1"
+	maxAttachments = 10
+)
+
+type wireFilePart struct {
+	Kind string        `json:"kind"`
+	File files.FileRef `json:"file"`
+}
+
 type wirePart struct {
-	Text string `json:"text"`
+	Text string        `json:"text,omitempty"`
+	Data *wireFilePart `json:"data,omitempty"`
+}
+
+func validWireParts(parts []wirePart) bool {
+	if len(parts) == 0 || len(parts) > 1+maxAttachments {
+		return false
+	}
+	if parts[0].Text == "" || parts[0].Data != nil {
+		return false
+	}
+	for _, p := range parts[1:] {
+		if p.Text != "" || p.Data == nil || p.Data.Kind != wireFileKind {
+			return false
+		}
+	}
+	return true
 }
 
 // wireMeta is what the extension puts into a message's metadata.
@@ -51,7 +78,13 @@ type messageForm struct {
 
 func messageOf(p Parcel, role, contextID string) wireMessage {
 	meta, _ := json.Marshal(wireMeta{p.From, p.To, p.Person}) // strings and a bool: it cannot fail
-	return wireMessage{ID: p.ID, ContextID: contextID, Role: role, Parts: []wirePart{{p.Text}},
+	parts := make([]wirePart, 0, 1+len(p.Attachments))
+	parts = append(parts, wirePart{Text: p.Text})
+	for _, att := range p.Attachments {
+		att.LocalPath = "" // local paths never leave this machine
+		parts = append(parts, wirePart{Data: &wireFilePart{Kind: wireFileKind, File: att}})
+	}
+	return wireMessage{ID: p.ID, ContextID: contextID, Role: role, Parts: parts,
 		Extensions: []string{sessionsURI}, Meta: map[string]json.RawMessage{sessionsURI: meta}}
 }
 
@@ -59,10 +92,18 @@ func messageOf(p Parcel, role, contextID string) wireMessage {
 // contextId is that of the two sessions it names; else one of the hubs has another key than when they connected.
 func (m wireMessage) parcel(ours, theirs string) (p Parcel, ok, fits bool) {
 	var meta wireMeta
-	if len(m.Parts) != 1 || !slices.Contains(m.Extensions, sessionsURI) || json.Unmarshal(m.Meta[sessionsURI], &meta) != nil {
+	if !validWireParts(m.Parts) || !slices.Contains(m.Extensions, sessionsURI) || json.Unmarshal(m.Meta[sessionsURI], &meta) != nil {
 		return Parcel{ID: m.ID}, false, false
 	}
 	p = Parcel{ID: m.ID, From: meta.From, To: meta.To, Text: m.Parts[0].Text, Person: meta.Person}
+	if len(m.Parts) > 1 {
+		p.Attachments = make([]files.FileRef, 0, len(m.Parts)-1)
+		for _, part := range m.Parts[1:] {
+			ref := part.Data.File
+			ref.LocalPath = "" // never trust a peer's local path
+			p.Attachments = append(p.Attachments, ref)
+		}
+	}
 	return p, m.ContextID != "", m.ContextID == contextID(ours, p.To, theirs, p.From)
 }
 

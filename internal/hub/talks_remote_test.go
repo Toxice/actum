@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -83,7 +84,7 @@ func TestTickAndSend(t *testing.T) {
 		t.Fatal(r.State)
 	}
 	tt.answer(r.Talk, "allow")
-	if got := tt.Outgoing("dana"); !slices.Equal(got, []Parcel{{ID: r.Message, From: "api_work", To: "landing_page", Text: "hi"}}) || len(tt.Outgoing("eli")) != 0 {
+	if got := tt.Outgoing("dana"); !reflect.DeepEqual(got, []Parcel{{ID: r.Message, From: "api_work", To: "landing_page", Text: "hi"}}) || len(tt.Outgoing("eli")) != 0 {
 		t.Fatal(got)
 	}
 	if e := tt.Delivered("dana", []receipt{{r.Message, ""}}); e != nil {

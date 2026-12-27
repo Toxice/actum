@@ -32,8 +32,10 @@ type markForm struct {
 }
 
 type sendForm struct {
-	To   string `json:"to"`
-	Text string `json:"text"`
+	To    string   `json:"to"`
+	Text  string   `json:"text"`
+	Files []string `json:"files,omitempty"`
+	Via   string   `json:"via,omitempty"`
 }
 
 type ackForm struct {
@@ -79,7 +81,7 @@ func (h *Hub) talkRoutes(keyed func(string, http.HandlerFunc)) {
 	keyed("POST /api/sessions/{id}/send", func(w http.ResponseWriter, r *http.Request) {
 		var f sendForm
 		if body(w, r, &f) {
-			got, e := h.talks.Send(r.PathValue("id"), f.To, f.Text)
+			got, e := h.SendWithFiles(r.Context(), r.PathValue("id"), f.To, f.Text, f.Files, f.Via)
 			respond(w, got, e)
 		}
 	})
@@ -122,7 +124,7 @@ func (h *Hub) talkRoutes(keyed func(string, http.HandlerFunc)) {
 			if r.ContentLength != 0 && !body(w, r, &f) {
 				return
 			}
-			e = h.talks.Answer(id, op, f.Seen)
+			e = h.AnswerTalk(r.Context(), id, op, f.Seen)
 		}
 		respond(w, done, e)
 	})

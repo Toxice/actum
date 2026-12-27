@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/files"
 )
 
 const (
@@ -34,11 +36,12 @@ type RemoteSession struct {
 
 // Parcel is a message between two hubs. From and To are session names without a person.
 type Parcel struct {
-	ID     string `json:"id"`
-	From   string `json:"from"`
-	To     string `json:"to"`
-	Text   string `json:"text"`
-	Person bool   `json:"person,omitempty"`
+	ID          string          `json:"id"`
+	From        string          `json:"from"`
+	To          string          `json:"to"`
+	Text        string          `json:"text"`
+	Person      bool            `json:"person,omitempty"`
+	Attachments []files.FileRef `json:"attachments,omitempty"`
 }
 
 func isFar(name string) bool { return strings.Contains(name, "/") }
@@ -232,7 +235,15 @@ func (t *Talks) Outgoing(person string) []Parcel {
 		}
 		for _, m := range k.Messages {
 			if m.State == "waiting" && slices.Contains(m.Left, theirs) && (!k.Stopped || m.From == "") {
-				all = append(all, due{Parcel{ID: m.ID, From: ours, To: to, Text: m.Text, Person: m.From == ""}, m.At})
+				var atts []files.FileRef
+				if len(m.Attachments) > 0 {
+					atts = make([]files.FileRef, len(m.Attachments))
+					for idx, a := range m.Attachments {
+						a.LocalPath = ""
+						atts[idx] = a
+					}
+				}
+				all = append(all, due{Parcel{ID: m.ID, From: ours, To: to, Text: m.Text, Person: m.From == "", Attachments: atts}, m.At})
 			}
 		}
 	}
@@ -299,6 +310,10 @@ func (t *Talks) Receive(person string, p Parcel) *errs.Error {
 	if e != nil {
 		return e
 	}
+	atts, e := validateIncomingAttachments(p.Attachments)
+	if e != nil {
+		return e
+	}
 	return t.change(func(s *talkState, now time.Time) *errs.Error {
 		i := s.named(p.To)
 		if i < 0 || !t.canReach(s.sessions[i], person) { // the same answer, or it would tell which sessions exist
@@ -350,8 +365,9 @@ func (t *Talks) Receive(person string, p Parcel) *errs.Error {
 		if e := fits(s.sessions[i], text); e != nil {
 			return e
 		}
-		m := letter{Message: Message{ID: token()[:16], From: from, Text: text, At: now, State: "waiting", Person: p.Person}, Left: []string{p.To}, Their: p.ID}
-		if !k.Allowed || k.EachTime || s.sessions[i].Asks || k.State == "paused" || k.Count >= beforePause {
+		m := letter{Message: Message{ID: token()[:16], From: from, Text: text, At: now, State: "waiting", Person: p.Person, Attachments: atts}, Left: []string{p.To}, Their: p.ID}
+		// Zero-bytes-before-approval: incoming remote attachments are ALWAYS held until receiver presses y.
+		if len(atts) > 0 || !k.Allowed || k.EachTime || s.sessions[i].Asks || k.State == "paused" || k.Count >= beforePause {
 			m.State = "held"
 		}
 		k.Messages = append(k.Messages, m)
@@ -361,6 +377,89 @@ func (t *Talks) Receive(person string, p Parcel) *errs.Error {
 		}
 		return nil
 	})
+}
+
+func isValidHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+func validBlobURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	if u.Scheme == "http" {
+		h := strings.ToLower(u.Hostname())
+		return h == "127.0.0.1" || h == "localhost" || h == "::1"
+	}
+	return false
+}
+
+func validateIncomingAttachments(in []files.FileRef) ([]files.FileRef, *errs.Error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	bad := errs.New("validation_error", "an attachment pointer is not valid", "update Actum on both computers")
+	if len(in) > maxAttachments {
+		return nil, bad
+	}
+	out := make([]files.FileRef, 0, len(in))
+	for _, ref := range in {
+		if !parcelID.MatchString(ref.ID) || !isValidHex64(ref.SHA256) || ref.Size < 0 {
+			return nil, bad
+		}
+		if ref.Tier != files.TierStandard && ref.Tier != files.TierWarning {
+			return nil, bad
+		}
+		if len(ref.ChunkHashes) == 0 || len(ref.ChunkHashes) > 2048 {
+			return nil, bad
+		}
+		for _, ch := range ref.ChunkHashes {
+			if !isValidHex64(ch) {
+				return nil, bad
+			}
+		}
+		switch ref.Transport {
+		case "relay":
+			if ref.Size > files.MaxRelaySize || ref.ChunkSize <= 0 || ref.ChunkSize > files.RelayChunkSize {
+				return nil, bad
+			}
+			ref.EncKeyB64, ref.EncSaltB64, ref.BlobURLs, ref.StoreHint = "", "", nil, ""
+		case "blob":
+			if ref.Size > files.MaxBlobSize || ref.ChunkSize <= 0 || ref.ChunkSize > files.BlobChunkSize {
+				return nil, bad
+			}
+			if ref.StoreHint != "github" && ref.StoreHint != "s3" {
+				return nil, bad
+			}
+			if _, e := files.ParseCipherKey(ref.EncKeyB64, ref.EncSaltB64); e != nil {
+				return nil, bad
+			}
+			if len(ref.BlobURLs) != len(ref.ChunkHashes) {
+				return nil, bad
+			}
+			for _, u := range ref.BlobURLs {
+				if !validBlobURL(u) {
+					return nil, bad
+				}
+			}
+		default:
+			return nil, bad
+		}
+		ref.Name = files.SanitizeFilename(ref.Name)
+		ref.MediaType = plain(ref.MediaType, 120)
+		ref.Warning = plain(ref.Warning, 300)
+		ref.LocalPath = "" // never trust peer local path
+		out = append(out, ref)
+	}
+	return out, nil
 }
 
 // listen is woken by every change, under a key that no session id can be. A newer one of the key wakes the older,
