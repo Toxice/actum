@@ -11,8 +11,11 @@ mcp "gh" { stdio = "x" }
 setting MAX = 3
 type Item = {name: str, price: float}
 type Task = {id: str}
+type Repo = {stargazers_count: int}
 script "f" { input { kind: "a" | "b" = "a", n: int = 1 }, do { input.n } }
 script "find_task" { output = Task?, do { KV("t") } }
+script "get_repo" { output = Repo, do { {stargazers_count: 1} } }
+script "add_note" { output { id: str }, do { {id: "n1"} } }
 `
 
 // typed wraps a chain in an action with the given output type.
@@ -49,6 +52,9 @@ func TestTypeRules(t *testing.T) {
 		{"input field short", typed("any", `input.z`), "unknown_name", "items"},
 		{"record field", typed("any", `input.items.map(_.nmae)`), "unknown_name", "name"},
 		{"field on int", typed("any", `input.n.as(x).then(x.y)`), "type_error", "field"},
+		{"field typo after step", typed("any", `get_repo().stargazer_count`), "unknown_name", "stargazers_count"},
+		{"field on primitive after step", typed("any", `add_note().id.foo`), "type_error", "field"},
+		{"let wrong output type", typed("int", "let s = \"hi\"\ns"), "type_error", "int"},
 		{"str step on int", typed("any", `input.n.trim()`), "type_error", "str"},
 		{"list step on str", typed("any", `input.name.map(_)`), "type_error", "list"},
 		{"record step on list", typed("any", `input.items.pick("a")`), "type_error", "record"},
@@ -107,6 +113,13 @@ func TestNoFalsePositives(t *testing.T) {
 		{"any", `TOOL("gh/create_issue", {})`},
 		{"Task", `find_task().then(_.id).then({id: _})`},
 		{"str", `find_task().as(task).then(task.id)`},
+		{"str", `find_task().id`},
+		{"str", `add_note().id`},
+		{"int", `get_repo().stargazers_count`},
+		{"str", `LLM("x").check(Task).id`},
+		{"str", `(input.n + 1).text()`},
+		{"int", "let x = input.n + 1\nlet y = x * 2\ny"},
+		{"str", "let r = LLM(\"x\").check(Task)\nr.id"},
 		{`"x" | "y"`, `input.n.when(_ == 1, "x", else: "y")`},
 		{"{name: str}", `input.items.first()`},
 		{"map<int>", `{a: 1, b: 2}`},

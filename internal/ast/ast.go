@@ -16,13 +16,14 @@ type Chain struct {
 	Steps []*Step
 }
 
-// Step is a built-in step, an option or an action call.
+// Step is a built-in step, an option, an action call, or a .field/.0 access on the preceding value.
 type Step struct {
-	Pos  errs.Pos
-	Name string
-	Args []Arg
-	Opts []*Step // options that change this step
-	Safe bool    // retry(n, safe)
+	Pos   errs.Pos
+	Name  string
+	Args  []Arg
+	Opts  []*Step // options that change this step
+	Safe  bool    // retry(n, safe)
+	Field bool    // .name or .0 field access on the preceding value, not a step call
 }
 
 type Arg struct {
@@ -50,10 +51,10 @@ type Str struct {
 	Parts []StrPart
 }
 
-// StrPart is literal text, or a {ref} with no-argument steps.
+// StrPart is literal text, or an interpolated pure expression.
 type StrPart struct {
 	Text string
-	X    *Chain
+	X    Expr
 }
 
 type List struct {
@@ -79,6 +80,20 @@ type Not struct {
 	X   Expr
 }
 
+// Let is an immutable binding inside a do block: let name = value.
+type Let struct {
+	Pos   errs.Pos
+	Name  string
+	Value Expr
+}
+
+// Block is a do body with one or more let bindings before its final expression.
+type Block struct {
+	Pos  errs.Pos
+	Lets []Let
+	Body Expr
+}
+
 func (n *Chain) P() errs.Pos  { return n.Pos }
 func (n *Step) P() errs.Pos   { return n.Pos }
 func (n *Ref) P() errs.Pos    { return n.Pos }
@@ -88,6 +103,7 @@ func (n *List) P() errs.Pos   { return n.Pos }
 func (n *Record) P() errs.Pos { return n.Pos }
 func (n *Binary) P() errs.Pos { return n.Pos }
 func (n *Not) P() errs.Pos    { return n.Pos }
+func (n *Block) P() errs.Pos  { return n.Pos }
 
 func (*Chain) exprNode()  {}
 func (*Step) exprNode()   {}
@@ -98,3 +114,4 @@ func (*List) exprNode()   {}
 func (*Record) exprNode() {}
 func (*Binary) exprNode() {}
 func (*Not) exprNode()    {}
+func (*Block) exprNode()  {}

@@ -1,0 +1,44 @@
+server "helpdesk" { description = "Create and read Deskly support tickets" }
+
+secret DESKLY_KEY
+secret FORM_TOKEN
+
+api "deskly" { base = "https://api.deskly.io/v2", auth = DESKLY_KEY, timeout = 15s }
+
+type Ticket = {id: str, status: str, subject: str?, priority: str?}
+
+action "create_ticket" {
+  description = "Open a support ticket. Returns its id and status."
+  input {
+    subject:  str "Short ticket title"
+    body:     str "Full description of the problem"
+    priority: "low" | "normal" | "urgent" = "normal" "Ticket priority: low, normal or urgent"
+  }
+  output = {id: str, status: str}
+  do {
+    POST("/tickets", {subject: input.subject, body: input.body, priority: input.priority}).retry(3, safe)
+  }
+}
+
+action "get_ticket" {
+  description = "Read one support ticket by id."
+  input { id: str "Ticket id" }
+  output = Ticket
+  do {
+    GET("/tickets/{input.id}").retry(2)
+  }
+}
+
+webhook "/form" { token = FORM_TOKEN, action = create_ticket }
+
+test "create_ticket returns id and status" {
+  mock secret DESKLY_KEY = "t"
+  mock POST "api.deskly.io/v2/tickets" = {id: "t_1", status: "open"}
+  expect create_ticket(subject: "Printer down", body: "Floor 2 printer offline", priority: "urgent") == {id: "t_1", status: "open"}
+}
+
+test "get_ticket fetches one ticket" {
+  mock secret DESKLY_KEY = "t"
+  mock GET "api.deskly.io/v2/tickets/t_1" = {id: "t_1", status: "open", subject: "Printer down", priority: "urgent"}
+  expect get_ticket(id: "t_1").status == "open"
+}

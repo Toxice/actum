@@ -47,16 +47,16 @@ test "tasks come back high priority first" {
   mock UUID = ["a", "b"]
   call add_task(title: "Buy milk")
   call add_task(title: "Submit homework", priority: "high")
-  expect list_tasks().get("tasks.0.title") == "Submit homework"
-  expect list_tasks().get("summary") == "2 tasks, 1 high priority"
+  expect list_tasks().tasks.0.title == "Submit homework"
+  expect list_tasks().summary == "2 tasks, 1 high priority"
 }
 
 test "a completed task leaves the open list" {
   mock UUID = ["a"]
   call add_task(title: "Buy milk")
-  expect complete_task(id: "a").get("done") == true
-  expect list_tasks().get("tasks").len() == 0
-  expect list_tasks(only_open: false).get("tasks").len() == 1
+  expect complete_task(id: "a").done == true
+  expect list_tasks().tasks.len() == 0
+  expect list_tasks(only_open: false).tasks.len() == 1
 }
 
 test "an empty title is refused" {

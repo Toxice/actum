@@ -1,0 +1,65 @@
+server "docconv" {
+  description = "Convert Markdown files in ./docs to HTML and count words"
+}
+
+action "md_to_html" {
+  description = "Convert a Markdown file in ./docs to HTML with pandoc."
+  input {
+    path: str "Markdown file path inside ./docs, e.g. notes.md"
+  }
+  output {
+    html:  str "HTML text produced by pandoc"
+    chars: int "Length of the HTML in characters"
+  }
+  do {
+    let full = "docs/{input.path}"
+    input.path
+      .when(not _.matches(r"^[A-Za-z0-9_\-][A-Za-z0-9_\-/]*\.md$"), FAIL("bad_path", "Path must be a .md file inside ./docs", fix: "Use a relative path such as notes.md"))
+      .then(RUN("pandoc", [full, "-t", "html"]).catch(FAIL("pandoc_missing", "pandoc failed or is not installed. Install pandoc from https://pandoc.org and run again.", fix: "Install pandoc, then retry")))
+      .as(html)
+      .then({html: html, chars: html.len()})
+  }
+}
+
+action "word_count" {
+  description = "Count the words in a Markdown file in ./docs by reading it directly."
+  input {
+    path: str "Markdown file path inside ./docs, e.g. notes.md"
+  }
+  output = int
+  allow { read = ["./docs"] }
+  do {
+    let full = "docs/{input.path}"
+    input.path
+      .when(not _.matches(r"^[A-Za-z0-9_\-][A-Za-z0-9_\-/]*\.md$"), FAIL("bad_path", "Path must be a .md file inside ./docs", fix: "Use a relative path such as notes.md"))
+      .then(READ(full))
+      .trim()
+      .split()
+      .filter(_ != "")
+      .len()
+  }
+}
+
+test "html text and length" {
+  mock RUN "pandoc" = "<p>Hi</p>"
+  expect md_to_html(path: "notes.md") == {html: "<p>Hi</p>", chars: 9}
+}
+
+test "missing pandoc gives install hint" {
+  mock RUN "pandoc" fails "run_failed"
+  expect md_to_html(path: "notes.md") fails "pandoc_missing"
+}
+
+test "path outside docs is refused" {
+  expect md_to_html(path: "../secret.md") fails "bad_path"
+  expect md_to_html(path: "/etc/passwd.md") fails "bad_path"
+}
+
+test "word count reads the file" {
+  mock READ "docs/notes.md" = "one two  three\nfour"
+  expect word_count(path: "notes.md") == 4
+}
+
+test "word count refuses bad path" {
+  expect word_count(path: "../secret.md") fails "bad_path"
+}

@@ -29,6 +29,9 @@ api "gh" { base = "https://api.github.com" }
 		{`allow { peer = ["dana"] }, do { ASK(input.x, "hi") }`, ""},
 		{`do { GRPC(input.x, {}) }`, "net"},
 		{`do { TOOL(input.x, {}) }`, "mcp"},
+		{`do { input.x.when { _ != "" => READ(input.x), else => "" } }`, "read"},
+		{`do { (input.x + ".txt").then(READ(_)) }`, "read"},
+		{`do { input.x.when { _ != "" => GET("https://a.com/x"), else => "" }.then(GET(_.url)) }`, ""},
 		// a write permission does not allow a write elsewhere to be checked here, but no write means none
 		{`do { READ("./d/a").then(WRITE(input.x, _)) }`, "write"},
 

@@ -85,6 +85,11 @@ func TestCodeModeCallsActions(t *testing.T) {
 	if res.IsError || result(res) != `{"result":[[2,"p1"],[4,"p1"]]}` {
 		t.Fatalf("res: %v %s %s", res.IsError, result(res), text(res))
 	}
+	// v2.1 uniform .field and (expr).step() in Code Mode
+	res = callScript(t, cs, `[1, 2].map([double(x: _), add_note(title: "n").id, (_ + 10).text()])`)
+	if res.IsError || result(res) != `{"result":[[2,"p1","11"],[4,"p1","12"]]}` {
+		t.Fatalf("v2.1 res: %v %s %s", res.IsError, result(res), text(res))
+	}
 }
 
 // The example of design 5.14.
@@ -134,13 +139,17 @@ func TestCodeModeRejectsDeclarations(t *testing.T) {
 func TestCodeModeScriptsAreHidden(t *testing.T) {
 	cs, _ := newClient(t, cmSrc)
 	for _, src := range []string{
-		`hidden()`, `guard_shell(tool: "Bash")`, `[1].map(hidden())`, `[1].then("{_.hidden()}")`,
+		`hidden()`, `guard_shell(tool: "Bash")`, `[1].map(hidden())`,
 		`add_note(title: "a").catch(hidden())`,
 	} {
 		res := callScript(t, cs, src)
 		if !res.IsError || !strings.Contains(text(res), "permission_denied") {
 			t.Errorf("%q: %v %s", src, res.IsError, text(res))
 		}
+	}
+	// Calls inside string interpolation are refused even earlier at parse time (pure expressions only).
+	if res := callScript(t, cs, `[1].then("{_.hidden()}")`); !res.IsError || !strings.Contains(text(res), "parse_error") {
+		t.Errorf("interp script call: %v %s", res.IsError, text(res))
 	}
 	if res := callScript(t, cs, `2.as(k).then(double(x: k))`); res.IsError {
 		t.Errorf("own names and actions must work: %s", text(res))
@@ -166,7 +175,7 @@ func TestCodeModeRefusesEverySteps(t *testing.T) {
 		}
 	}
 	for _, src := range []string{`add_note(title: "a").then("{_.NOW()}")`, `add_note(title: "a").then("x {_.UUID()}")`} {
-		if res := callScript(t, cs, src); !res.IsError || !strings.Contains(text(res), "permission_denied") {
+		if res := callScript(t, cs, src); !res.IsError || !strings.Contains(text(res), "parse_error") {
 			t.Errorf("%q: %v %s", src, res.IsError, text(res))
 		}
 	}

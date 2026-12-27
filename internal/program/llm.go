@@ -19,14 +19,26 @@ func (p *Program) LLMType(a *ast.Action, s *ast.Step) (types.Type, bool) {
 		return nil, false
 	}
 	var want ast.TypeExpr
-	if a.Body == ast.Expr(s) {
+	body := a.Body
+	var letVal ast.Expr // if Body is a bare ref to a let binding, that let's RHS
+	if b, ok := body.(*ast.Block); ok {
+		body = b.Body
+		if r, ok := body.(*ast.Ref); ok && len(r.Path) == 0 {
+			for _, l := range b.Lets {
+				if l.Name == r.Name {
+					letVal = l.Value
+				}
+			}
+		}
+	}
+	if body == ast.Expr(s) || letVal == ast.Expr(s) {
 		want = a.Output
 	}
 	following(a, s, func(c *ast.Chain, rest []*ast.Step) {
 		switch {
-		case len(rest) > 0 && rest[0].Name == "check" && len(rest[0].Args) == 1:
+		case len(rest) > 0 && !rest[0].Field && rest[0].Name == "check" && len(rest[0].Args) == 1:
 			want = rest[0].Args[0].Type
-		case len(rest) == 0 && a.Body == ast.Expr(c):
+		case len(rest) == 0 && (body == ast.Expr(c) || letVal == ast.Expr(c)):
 			want = a.Output
 		}
 	})
@@ -51,7 +63,9 @@ func (p *Program) LLMType(a *ast.Action, s *ast.Step) (types.Type, bool) {
 func (p *Program) Checked(a *ast.Action, s *ast.Step) bool {
 	found := false
 	if a != nil {
-		following(a, s, func(_ *ast.Chain, rest []*ast.Step) { found = len(rest) > 0 && rest[0].Name == "check" })
+		following(a, s, func(_ *ast.Chain, rest []*ast.Step) {
+			found = len(rest) > 0 && !rest[0].Field && rest[0].Name == "check"
+		})
 	}
 	return found
 }
@@ -72,7 +86,7 @@ func following(a *ast.Action, s *ast.Step, f func(c *ast.Chain, rest []*ast.Step
 		if !found {
 			return
 		}
-		for len(rest) > 0 && (rest[0].Name == "as" || rest[0].Name == "tap") {
+		for len(rest) > 0 && !rest[0].Field && (rest[0].Name == "as" || rest[0].Name == "tap") {
 			rest = rest[1:]
 		}
 		f(c, rest)

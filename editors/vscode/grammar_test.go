@@ -598,6 +598,18 @@ func TestGrammarConstructMatching(t *testing.T) {
 		{`server "s" { model = "openai/m" }`, `model`, attr},
 		{`  actions = [ask, book]`, `actions`, attr},
 		{`  turns   = 20`, `turns`, attr},
+		// v2.1: raw strings, when blocks, arrows, uniform .field/.0 after calls
+		{`r"^\d{4}$"`, `r"`, "punctuation.definition.string.begin.actum"},
+		{`r"""raw "quote" \x {not_interp}"""`, `r"""`, "punctuation.definition.string.begin.actum"},
+		{`when { _ == 1 => "one", else => "other" }`, `when`, "support.function.pure.actum"},
+		{`x.when { _ == 1 => "one" }`, `when`, "support.function.pure.actum"},
+		{`when { _ == 1 => "one", else => "other" }`, `=>`, "keyword.operator.arrow.actum"},
+		{`add_note(title: "x").id`, `id`, "variable.other.property.actum"},
+		{`list_prs(owner: "m").0.number`, `0`, "variable.other.property.actum"},
+		{`list_prs(owner: "m").0.number`, `number`, "variable.other.property.actum"},
+		// v2.1 Tier 2: let bindings and pure {expr} interpolation
+		{`  let events = KV("events", [])`, `let`, "keyword.declaration.let.actum"},
+		{`"next={input.n + 1}"`, `+`, "keyword.operator.arithmetic.actum"},
 	}
 	for _, tc := range cases {
 		check(t, eng, tc.src, tc.word, tc.scope)
@@ -609,6 +621,8 @@ func TestGrammarConstructMatching(t *testing.T) {
 		`"\\d\{2}"`,
 		"\"\"\"multi\n{a.b} \"quoted\"\nend\"\"\"",
 		`{a: "{b}", c: [1]}`,
+		`r"^\d{4}$"`,
+		`r"""raw "quote" \x {not_interp}"""`,
 	} {
 		toks, depth := eng.tokenizeWithState(src)
 		if depth != 0 {
@@ -617,6 +631,25 @@ func TestGrammarConstructMatching(t *testing.T) {
 		for _, tok := range toks {
 			if tok.scope == "invalid.illegal.escape.actum" {
 				t.Errorf("unexpected invalid escape in %q: %+v", src, tok)
+			}
+		}
+	}
+
+	// Raw strings must never produce escape or interpolation tokens.
+	for _, src := range []string{
+		`r"^\d{4}$"`,
+		`r"C:\Users\docs\"`,
+		`r"""raw "quote" \x {not_interp}"""`,
+	} {
+		toks, depth := eng.tokenizeWithState(src)
+		if depth != 0 {
+			t.Errorf("raw %q left an unclosed scope (depth %d)", src, depth)
+		}
+		for _, tok := range toks {
+			if tok.scope == "invalid.illegal.escape.actum" ||
+				tok.scope == "constant.character.escape.actum" ||
+				tok.scope == "punctuation.section.interpolation.begin.actum" {
+				t.Errorf("raw %q unexpectedly tokenized escape/interpolation: %+v", src, tok)
 			}
 		}
 	}

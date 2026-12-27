@@ -16,6 +16,9 @@ func TestLockWarnings(t *testing.T) {
 		want  string // the warning code, or ""
 	}{
 		{`KV("a").then(GET("https://x.com/a")).SAVE("a")`, "lock_held_across_effect"},
+		{`KV("a").when { _ == null => GET("https://x.com/a"), else => _ }.SAVE("a")`, "lock_held_across_effect"},
+		{"let old = KV(\"a\", [])\nlet x = GET(\"https://x.com/a\")\nold.append(x).SAVE(\"a\")", "lock_held_across_effect"},
+		{"let x = GET(\"https://x.com/a\")\nlet old = KV(\"a\", [])\nold.append(x).SAVE(\"a\")", ""},
 		{`KV("a").then(fetch(u: "x")).SAVE("a")`, "lock_held_across_effect"}, // the callee does the I/O
 		{`range(2).map(KV("a").then(LLM("x")).SAVE("a"))`, "lock_held_across_effect"},
 		{`KV("a").then({at: NOW(), id: UUID()}).tap(LOG("x")).SAVE("a")`, ""},

@@ -31,7 +31,7 @@ action "preview_note" {
 test "add_note returns the new id" {
   mock secret NOTION_KEY = "test"
   mock POST "api.notion.com/v1/pages" = {id: "p1"}
-  expect add_note(page: "x", title: "a", body: "b").get("id") == "p1"
+  expect add_note(page: "x", title: "a", body: "b").id == "p1"
 }
 
 test "add_note reports a Notion failure" {
@@ -41,5 +41,5 @@ test "add_note reports a Notion failure" {
 }
 
 test "preview_note joins title and body" {
-  expect preview_note(title: "Hi", body: "there").get("line") == "Hi: there"
+  expect preview_note(title: "Hi", body: "there").line == "Hi: there"
 }

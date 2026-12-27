@@ -33,7 +33,7 @@ func dump(x any) string {
 			if p.X == nil {
 				s += fmt.Sprintf(" %q", p.Text)
 			} else {
-				s += " {" + dump(p.X) + "}"
+				s += " " + dump(p.X)
 			}
 		}
 		return s + ")"
@@ -51,6 +51,13 @@ func dump(x any) string {
 		return "(" + x.Op + " " + dump(x.L) + " " + dump(x.R) + ")"
 	case *ast.Not:
 		return "(not " + dump(x.X) + ")"
+	case *ast.Block:
+		var s []string
+		for _, l := range x.Lets {
+			s = append(s, "(let "+l.Name+" "+dump(l.Value)+")")
+		}
+		s = append(s, dump(x.Body))
+		return "(block " + strings.Join(s, " ") + ")"
 	case *ast.Chain:
 		s := "(. " + dump(x.Head)
 		for _, st := range x.Steps {
@@ -58,6 +65,9 @@ func dump(x any) string {
 		}
 		return s + ")"
 	case *ast.Step:
+		if x.Field {
+			return "." + x.Name
+		}
 		var args []string
 		for _, a := range x.Args {
 			v := ""
@@ -147,11 +157,26 @@ func TestChains(t *testing.T) {
 		`POST(u, b).retry(3, safe).timeout(5s)`:     `(. POST(u b)<retry(3 safe!)><timeout(5s)>)`,
 		`KV("k", []).append(task).SAVE("k")`:        `(. KV("k" []) append(task) SAVE("k"))`,
 		`when(_ == "a", "A", else: "o")`:            `(. when((== _ "a") "A" else="o"))`,
-		"f(\n a: 1,\n b: {c: 2,\n d: 3}\n)":         `(. f(a=1 b={c:2 d:3}))`,
-		`{"Accept": "a", id: _}`:                    `{Accept:"a" id:_}`,
-		`_.retry(2)`:                                `(. _ retry(2))`,
-		`[1, 2,]`:                                   `[1 2]`,
-		`"x".trim()`:                                `(. "x" trim())`,
+		"when {\n  _ == \"a\" => \"A\"\n  _ == \"b\" => \"B\"\n  else => \"o\"\n}": `(. when((== _ "a") "A" (== _ "b") "B" else="o"))`,
+		`x.when { _ == 1 => "one", _ == 2 => "two" }.trim()`:                       `(. x when((== _ 1) "one" (== _ 2) "two") trim())`,
+		`xs.map(when { _ > 0 => "pos", else => "neg" })`:                           `(. xs map((. when((> _ 0) "pos" else="neg"))))`,
+		"f(\n a: 1,\n b: {c: 2,\n d: 3}\n)":                                        `(. f(a=1 b={c:2 d:3}))`,
+		`{"Accept": "a", id: _}`:                                                   `{Accept:"a" id:_}`,
+		`_.retry(2)`:                                                               `(. _ retry(2))`,
+		`[1, 2,]`:                                                                  `[1 2]`,
+		`"x".trim()`:                                                               `(. "x" trim())`,
+		`GET("u").title`:                                                           `(. GET("u") .title)`,
+		`GET("u").first().name`:                                                    `(. GET("u") first() .name)`,
+		`GET("u").first`:                                                           `(. GET("u") .first)`,
+		`GET("u").retry(2).items.or([])`:                                           `(. GET("u")<retry(2)> .items or([]))`,
+		`GET("u").query`:                                                           `(. GET("u") .query)`,
+		`GET("u").model`:                                                           `(. GET("u") .model)`,
+		`GET("u").len`:                                                             `(. GET("u") .len)`,
+		`list_tasks().tasks.0.title`:                                               `(. list_tasks() .tasks .0 .title)`,
+		`{a: {b: 1}}.a.b`:                                                          `(. {a:{b:1}} .a .b)`,
+		`(a + b).len()`:                                                            `(. (+ a b) len())`,
+		`(1 + 2).text()`:                                                           `(. (+ 1 2) text())`,
+		`({a: 1}).a`:                                                               `(. {a:1} .a)`,
 	})
 }
 
@@ -185,32 +210,44 @@ func TestNamedArgs(t *testing.T) {
 
 func TestLiterals(t *testing.T) {
 	checkExprs(t, map[string]string{
-		"42":                  "42",
-		"1_000":               "1000",
-		"3.14":                "3.14",
-		"true":                "true",
-		"null":                "null",
-		"500ms":               "500ms",
-		"5m":                  "5m0s",
-		"1d":                  "24h0m0s",
-		"[1, 2,\n 3]":         "[1 2 3]",
-		"[]":                  "[]",
-		"{}":                  "{}",
-		`""`:                  "(str)",
-		`"a\nb\t\"q\" \\ \{"`: `"a\nb\t\"q\" \\ {"`,
+		"42":                     "42",
+		"1_000":                  "1000",
+		"3.14":                   "3.14",
+		"true":                   "true",
+		"null":                   "null",
+		"500ms":                  "500ms",
+		"5m":                     "5m0s",
+		"1d":                     "24h0m0s",
+		"[1, 2,\n 3]":            "[1 2 3]",
+		"[]":                     "[]",
+		"{}":                     "{}",
+		`""`:                     "(str)",
+		`"a\nb\t\"q\" \\ \{"`:    `"a\nb\t\"q\" \\ {"`,
+		`r""`:                    "(str)",
+		`r""""""`:                "(str)",
+		`r"^\d{4}-\d{2}-\d{2}$"`: `^\d{4}-\d{2}-\d{2}$`[:0] + `"^\\d{4}-\\d{2}-\\d{2}$"`,
+		`r"C:\Users\docs\"`:      `"C:\\Users\\docs\\"`,
+		`r"""{"ok": true}"""`:    `"{\"ok\": true}"`,
+		"r\"\"\"multi\\nline \"quoted\" {raw}\"\"\"": `"multi\\nline \"quoted\" {raw}"`,
+		`r"{MY_SECRET}"`:   `"{MY_SECRET}"`,
+		`{r"k\n": r"v\t"}`: `{k\n:"v\\t"}`,
 	})
 }
 
 func TestInterpolation(t *testing.T) {
 	checkExprs(t, map[string]string{
-		`"Hi {user.name}!"`:                  `(str "Hi " {(. user.name)} "!")`,
-		`"{a}{b}"`:                           `(str {(. a)} {(. b)})`,
-		`"{tasks.len()} of {input.n}"`:       `(str {(. tasks len())} " of " {(. input.n)})`,
-		`"{name.trim().upper()}"`:            `(str {(. name trim() upper())})`,
-		"\"\"\"a\n{n}\nb\"\"\"":              `(str "a\n" {(. n)} "\nb")`,
+		`"Hi {user.name}!"`:                  `(str "Hi " user.name "!")`,
+		`"{a}{b}"`:                           `(str a b)`,
+		`"{tasks.len()} of {input.n}"`:       `(str (. tasks len()) " of " input.n)`,
+		`"{name.trim().upper()}"`:            `(str (. name trim() upper()))`,
+		`"{items.first().title}"`:            `(str (. items first() .title))`,
+		`"{input.n + 1}"`:                    `(str (+ input.n 1))`,
+		`"{a.take(1).len() * 2}"`:            `(str (* (. a take(1) len()) 2))`,
+		`"{x.or(0)}"`:                        `(str (. x or(0)))`,
+		"\"\"\"a\n{n}\nb\"\"\"":              `(str "a\n" n "\nb")`,
 		`"a \{b}"`:                           `"a {b}"`,
-		`"שלום {name}"`:                      `(str "שלום " {(. name)})`,
-		`"https://x.io/item/{_}.json?q={K}"`: `(str "https://x.io/item/" {(. _)} ".json?q=" {(. K)})`,
+		`"שלום {name}"`:                      `(str "שלום " name)`,
+		`"https://x.io/item/{_}.json?q={K}"`: `(str "https://x.io/item/" _ ".json?q=" K)`,
 	})
 	// the position of an inner reference is its place in the file, in characters
 	for src, want := range map[string]string{`"שלום {name}"`: "t.act:1:8", "\"\"\"a\n  {n}\"\"\"": "t.act:2:4"} {
@@ -219,7 +256,7 @@ func TestInterpolation(t *testing.T) {
 			t.Fatal(err)
 		}
 		parts := x.(*ast.Str).Parts
-		if got := parts[len(parts)-1].X.Head.P().String(); got != want {
+		if got := parts[len(parts)-1].X.P().String(); got != want {
 			t.Errorf("%q: inner pos %s want %s", src, got, want)
 		}
 	}
@@ -227,17 +264,22 @@ func TestInterpolation(t *testing.T) {
 
 func TestParseErrors(t *testing.T) {
 	cases := []struct{ src, fix string }{
-		{`GET("u").title`, `.get("title")`},
-		{`GET("u").first().name`, `.get("name")`},
-		{`GET("u").first`, `.get("first")`},
-		{`{a: 1}.a`, `.get("a")`},
 		{`"{f(x: 1)}"`, `.as(`},
+		{`"{GET(u)}"`, `.as(`},
+		{`"{NOW()}"`, `.as(`},
+		{`"{DENY(x)}"`, `.as(`},
 		{`"\\d{2}"`, `\{`},
-		{`"{a.take(1)}"`, `.as(`},
-		{`"{a + b}"`, `.as(`},
 		{`"a {}"`, `\{`},
-		{`(a + b).len()`, "then("},
-		{`(x) => x`, "map(when("},
+		{`(x) => x`, "there are no lambdas"},
+		{`xs.map(x => x.id)`, "there are no lambdas"},
+		{`[x => x]`, "there are no lambdas"},
+		{`{f: x => x}`, "there are no lambdas"},
+		{`=> 1`, "there are no lambdas"},
+		{`when { }`, "condition => value"},
+		{`when { else => 1 }`, "before else"},
+		{`when { _ == 1 => 1, else: 2 }`, "use =>"},
+		{`when { _ == 1 => 1, else => 2, else => 3 }`, "one else"},
+		{`when { _ == 1 => 1, else => 2, _ == 2 => 3 }`, "last arm"},
 		{`a | b`, "or"},
 		{`a ?? b`, ".or("},
 		{`f(a: 1, 2)`, "first"},

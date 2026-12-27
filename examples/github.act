@@ -54,7 +54,7 @@ action "create_empty_file" {
     message: str = "Add empty file" "Commit message"
   }
   output { path: str "Path in the repo", sha: str "Blob sha", html_url: str "Link to the file" }
-  do { PUT(gh, "/repos/{input.owner}/{input.repo}/contents/" + input.path, {message: input.message, content: ""}).retry(2, safe).get("content") }
+  do { PUT(gh, "/repos/{input.owner}/{input.repo}/contents/" + input.path, {message: input.message, content: ""}).retry(2, safe).content }
 }
 
 action "list_issues" {
@@ -83,20 +83,20 @@ action "create_issue" {
 test "get_repo keeps the declared fields" {
   mock secret GITHUB_TOKEN = "t"
   mock GET "api.github.com/repos/me/app" = {full_name: "me/app", description: null, html_url: "https://github.com/me/app", stargazers_count: 3, open_issues_count: 1, private: true, owner: {login: "me"}}
-  expect get_repo(owner: "me", repo: "app").get("stargazers_count") == 3
+  expect get_repo(owner: "me", repo: "app").stargazers_count == 3
   expect get_repo(owner: "me", repo: "app").keys().any(_ == "owner") == false
 }
 
 test "list_prs sends the state filter" {
   mock secret GITHUB_TOKEN = "t"
   mock GET "api.github.com/repos/me/app/pulls*" = [{number: 7, title: "Fix", state: "closed", html_url: "u", draft: false}]
-  expect list_prs(owner: "me", repo: "app", state: "closed").get("0.number") == 7
+  expect list_prs(owner: "me", repo: "app", state: "closed").0.number == 7
 }
 
 test "create_empty_file returns the content part" {
   mock secret GITHUB_TOKEN = "t"
   mock PUT "api.github.com/repos/me/app/contents/a.txt" = {content: {path: "a.txt", sha: "abc", html_url: "u"}, commit: {sha: "c1"}}
-  expect create_empty_file(owner: "me", repo: "app", path: "a.txt").get("sha") == "abc"
+  expect create_empty_file(owner: "me", repo: "app", path: "a.txt").sha == "abc"
 }
 
 test "create_issue reports a GitHub failure" {

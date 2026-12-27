@@ -177,6 +177,39 @@ hook "h" {
 	}
 }
 
+func TestParseLetBlock(t *testing.T) {
+	f := parse(t, `action "a" {
+  description = "d"
+  output = int
+  do {
+    let x = 1 + 2
+    let y = x * 3
+    x + y
+  }
+}
+action "single" {
+  description = "d"
+  output = int
+  do { 1 }
+}`)
+	if got, want := dump(f.Actions[0].Body), `(block (let x (+ 1 2)) (let y (* x 3)) (+ x y))`; got != want {
+		t.Fatalf("let block:\n got %s\nwant %s", got, want)
+	}
+	if _, isBlock := f.Actions[1].Body.(*ast.Block); isBlock {
+		t.Fatal("single-chain do must not wrap in *ast.Block")
+	}
+	for _, bad := range []struct{ src, fix string }{
+		{`action "a" { do { let x = 1 } }`, "final expression"},
+		{`action "a" { do { let x = 1 let y = 2` + "\n" + `x } }`, "own line"},
+		{`action "a" { do { let x` + "\n" + `x } }`, "let x ="},
+	} {
+		_, err := Parse("t.act", []byte(bad.src))
+		if err == nil || err.Code != "parse_error" || !strings.Contains(err.Fix, bad.fix) {
+			t.Errorf("%q: want parse_error with %q, got %+v", bad.src, bad.fix, err)
+		}
+	}
+}
+
 func TestParseSchedulesAndWebhooks(t *testing.T) {
 	f := parse(t, `schedule "a" { every = 30m, action = x }
 schedule "b" { at = "09:00 UTC", action = x, with = {n: 1} }

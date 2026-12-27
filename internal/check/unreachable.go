@@ -24,7 +24,7 @@ func (c *checker) unreachable(a *ast.Action) {
 	}
 	ast.Walk(a.Body, func(x ast.Expr) {
 		s, ok := x.(*ast.Step)
-		if !ok {
+		if !ok || s.Field {
 			return
 		}
 		if kind := c.p.Built(s); kind != "" && !has[kind] {

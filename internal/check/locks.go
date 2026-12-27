@@ -16,7 +16,7 @@ func (c *checker) locks(a *ast.Action) {
 	var held []program.Key
 	ast.WalkAfter(a.Body, func(x ast.Expr) {
 		s, ok := x.(*ast.Step)
-		if !ok {
+		if !ok || s.Field {
 			return
 		}
 		switch spec, _ := steps.Lookup(s.Name); {
@@ -44,7 +44,7 @@ func (c *checker) earlyRelease(a *ast.Action) {
 	// in is the map step whose item each node runs in; nil is the block itself
 	in := map[ast.Expr]*ast.Step{}
 	ast.Walk(a.Body, func(x ast.Expr) {
-		if s, ok := x.(*ast.Step); ok && s.Name == "map" {
+		if s, ok := x.(*ast.Step); ok && !s.Field && s.Name == "map" {
 			for _, arg := range s.Args {
 				ast.Walk(arg.Value, func(y ast.Expr) { in[y] = s })
 			}
@@ -69,7 +69,7 @@ func (c *checker) earlyRelease(a *ast.Action) {
 	}
 	ast.WalkAfter(a.Body, func(x ast.Expr) {
 		s, ok := x.(*ast.Step)
-		if !ok {
+		if !ok || s.Field {
 			return
 		}
 		switch callee := c.p.Actions[s.Name]; {
@@ -100,7 +100,7 @@ func (c *checker) doesIO(a *ast.Action, seen map[string]bool) bool {
 	seen[a.Name] = true
 	found := false
 	ast.Walk(a.Body, func(x ast.Expr) {
-		if s, ok := x.(*ast.Step); ok {
+		if s, ok := x.(*ast.Step); ok && !s.Field {
 			spec, _ := steps.Lookup(s.Name)
 			found = found || spec.IO
 		}

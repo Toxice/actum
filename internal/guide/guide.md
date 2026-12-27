@@ -4,7 +4,7 @@ Actum builds agent MCP tools in `.act` files. After each edit: `actum check f.ac
 
 ## A file
 
-Blocks: `server secret setting type api mcp llm action script hook schedule webhook test use`. No variables, loops, `if`, `return`, lambdas or functions.
+Blocks: `server secret setting type api mcp llm action script hook schedule webhook test use`. No mutable variables, loops, `if`, `return`, lambdas or functions.
 
 ```actum
 server "books" { description = "Find books and keep a reading list" }
@@ -24,7 +24,7 @@ action "search_books" {
   output = list<Book>
   do {
     GET("/search").query({q: input.text}).retry(2)
-      .get("items").or([])
+      .items.or([])
       .sort_by(_.year).reverse().take(input.limit)
   }
 }
@@ -56,21 +56,21 @@ test "saved books are counted" {
 }
 ```
 
-- An action needs `description`, `output` (`output = Type` or `output { name: type "desc" }`), one `do` block, and per-input descriptions. Defaulted inputs are optional. Also: `timeout = 20s` (default 60s, or longer step timeouts summed), `allow { }`.
+- Actions need `description`, `output` (`= Type` or `{ name: type "desc" }`), `do { }`, and input descriptions. Defaulted inputs are optional. Also: `timeout = 20s` (default 60s, or summed step timeouts), `allow { }`.
 - `script "name" { do { } }` is a non-tool chain.
-- Names: actions, scripts and `FAIL` codes `snake_case`, types `PascalCase`, secrets and settings `UPPER_CASE`.
+- Names: actions/scripts/`FAIL` `snake_case`, types `PascalCase`, secrets/settings `UPPER_CASE`.
 - Calls name every argument: `save_book(id: "a")`.
 - `use "./other.act"` imports another file's declarations (not its tests).
 
 ## Chains
 
-A `do` body is one chain, `head.step().step()`. `_` is the flowing value (first `input`); the last is the output.
+A `do` body is one chain, `head.step().step()`, optionally preceded by immutable `let name = expr` lines. `_` is the flowing value (first `input`); the last expression is the output.
 
-- A chain starts with a step, name, literal or `( )`; no step follows `( )`, use `then`. Operators (`+ - * / % == != < <= > >= and or not`) go inside `( )` or step arguments: `then(_ + 1)`.
-- `.x(...)` is the next step; `.x` is a field path, only on `_`, `input` or a name. After a step use `.get("a.b")`.
-- `.as(book)` names a value: `book.title`. Step and option names (`text`, `first`, `query`, `model`) are taken.
+- A chain starts with a step, name, literal or `( )`. Operators (`+ - * / % == != < <= > >= and or not`) go in `( )`, `let`, or arguments: `(a + b).text()`.
+- `.x(...)` is a step; `.x` or `.0` reads a field/index on any value (`.get("a.b")` is null-safe).
+- `.as(book)` or `let book = ...` names a value: `book.title` (not UPPERCASE steps or declared names).
 - Arguments are explicit: `.then(save_book(id: _))`. There `_` is the current value; in `map filter find any all sort_by`, the item.
-- `when(cond, X, cond2, Y, else: Z)` is the only branch; without `else`, `_` passes.
+- `when(cond, X, else: Y)` or `when { cond => X, else => Y }` branches; without `else`, `_` passes.
 - `map(X)` runs items in parallel when X does something outside; `.map(X).limit(4)` caps parallelism (default 8).
 
 ## Steps
@@ -98,7 +98,7 @@ Pure steps:
 
 ```text
 then(X) tap(X) as(name) when(...) check(T)
-map filter find any all sort_by reverse first last last(n) take(n) len sum min max unique append(x) join(sep) range(n)
+map filter find any all sort_by reverse first last last(n) (last n) take(n) len sum min max unique append(x) join(sep) range(n)
 get("a.0.b") pick("a","b") omit("a") merge({...}) keys() values()
 or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s) ends_with(s) matches(regex) replace(a, b)
 ```
@@ -114,9 +114,9 @@ or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s
 
 ## Values
 
-- `[].first()` and a missing field are `null`. `task.id` when `task` is null raises `null_access`; `task.get("id")` does not. `.or(x)` replaces null.
+- `[].first()` and missing fields are `null`. Reading `.id` on null raises `null_access`; `.get("id")` returns `null`. `.or(x)` replaces null.
 - Conditions are `bool`.
-- `"hi {input.name}"`: braces hold only a name and no-argument steps (`{items.len()}`). `"\n"` works; `"""` spans lines. `+` joins text or lists, never text and a number.
+- `"hi {input.name}"`: braces hold any pure expression (`{input.n + 1}`, `{items.first().title}`; no quotes, newlines or UPPERCASE calls). `"\n"` escapes; `"""` spans lines; `r"^\d{4}$"` and `r"""..."""` are raw (literal). `+` joins text or lists, never text and numbers.
 - Types: `str int float bool null any list<T> map<T> {a: str, b: int?} "a" | "b" T?`. Output types drop undeclared fields.
 
 ## Secrets and permissions
@@ -163,15 +163,17 @@ Schedules and webhooks need `serve --http`. `a2a { actions = [...] }` inside `se
 ```actum
 hook "guard" {
   on    = before_tool // before_tool | after_tool | stop
-  match = "Bash"      // regex over the whole tool name; not for stop
+  match = "Bash"      // whole-name regex; not for stop
   do {
-    input.args.command.or("")
-      .when(_.matches("rm -rf|push --force"), DENY("Blocked: {_}"), _.matches("DROP TABLE"), CONFIRM("Deletes data: {_}"))
+    input.args.command.or("").when {
+      _.matches(r"rm -rf|push --force") => DENY("Blocked: {_}")
+      _.matches(r"DROP TABLE")          => CONFIRM("Deletes data: {_}")
+    }
   }
 }
 
 test "guard" {
-  expect guard(tool: "Bash", args: {command: "rm -rf /"}).get("decision") == "deny"
+  expect guard(tool: "Bash", args: {command: "rm -rf /"}).decision == "deny"
   expect guard(tool: "Bash", args: {command: "ls"}) == null
 }
 ```
@@ -180,21 +182,20 @@ test "guard" {
 
 ## Tests
 
-Lines: `mock`, `call X`, `expect cond`, `expect X fails "code"`. Mock `GET "host/path*"` (each verb), `TOOL "server/tool"`, `RUN "prog"`, `ASK "host"`, `GRPC "host/pkg.Service/Method"`, `LLM`, `READ "path"`, `WRITE "path"`, `KV "key"`, `secret X`, `setting X`, `NOW` and `UUID` (`UUID` may take a list), with `= value` or `fails "code"` (`WRITE` may have neither). Unmocked outside calls are `not_mocked`. Test stores start empty.
+Lines: `mock`, `call X`, `expect cond`, `expect X fails "code"`. Mock `GET "host/path*"` (each verb), `TOOL "server/tool"`, `RUN "prog"`, `ASK "host"`, `GRPC "host/pkg.Service/Method"`, `LLM`, `READ "path"`, `WRITE "path"`, `KV "key"`, `secret X`, `setting X`, `NOW` and `UUID` (`UUID` may take a list), with `= value` or `fails "code"` (`WRITE` may have neither). Every UPPERCASE step (including `NOW`, `UUID`) needs `mock` (`not_mocked`); write `mock setting X = ...`. Test stores start empty.
 
 ## Common mistakes
 
 - `do { "n=" + input.n }` → `do { "n={input.n}" }`.
-- `when(..).when(..)` → one `when` with several pairs.
+- `when(..).when(..)` → one `when { c1 => X }`.
 - `"token {KEY}"` → `.auth(KEY)` (Bearer) or `.header("X-Key", KEY)`.
-- Literal `{` in text or regex → `\{`; double each regex backslash: `"^\\d\{4}$"`.
+- Regexes or literal `{`: use `r"^\d{4}$"` (raw) or `\{`.
 - `when(_.name, ..)` → `when(_.name != null, ..)`.
 - Only `header` (new names) and `catch("code", X)` (new codes, plus one `catch(X)`) repeat.
 - `map(GET(_)).retry(2)` → `map(GET(_).retry(2))`.
-- `{x}` written in the url (not `when` or built earlier) is one encoded piece; path `../`, null or empty segment: refused; a first or host `{x}` is raw. More segments: `GET(catalog, "/f/" + input.path)`.
+- `{x}` directly in a url is one encoded piece (`../`, null, empty refused; leading/host `{x}` is raw). Multi-segment: `GET(catalog, "/f/" + input.path)`.
 - Outer value inside `map`: `.as(x)` first.
 - `a ?? b` or `a or "x"` → `a.or("x")`. No single quotes, no `;`.
-- `"{input.n + 1}"` → `.then(input.n + 1).as(m)`, then `"{m}"`.
 - Null before a text step: `input.x.or("")`.
 
 ## CLI

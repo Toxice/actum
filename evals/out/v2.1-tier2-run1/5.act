@@ -1,0 +1,71 @@
+server "repo_assistant" {
+  description = "List, read and count lines in workspace files through the filesystem MCP server"
+  codemode    = true // adds run_script so a model can chain the tools in one script
+}
+
+mcp "fs" { stdio = "npx -y @modelcontextprotocol/server-filesystem ./workspace" }
+
+type FileSummary = {path: str, lines: int}
+
+action "list_files" {
+  description = "List the entries of a workspace directory."
+  input { dir: str "Directory path relative to the workspace, e.g. ." }
+  output = str
+  do {
+    TOOL("fs/list_directory", {path: input.dir})
+  }
+}
+
+action "read_file" {
+  description = "Read a text file from the workspace."
+  input { path: str "File path relative to the workspace" }
+  output = str
+  do {
+    TOOL("fs/read_file", {path: input.path})
+  }
+}
+
+action "summarize_one" {
+  description = "Return a file path with its line count."
+  input { path: str "File path relative to the workspace" }
+  output = FileSummary
+  do {
+    read_file(path: input.path)
+      .when(_ == "", 0, else: _.split("\n").len())
+      .as(lines)
+      .then({path: input.path, lines: lines})
+  }
+}
+
+action "summarize_files" {
+  description = "Count lines in several workspace files, reading at most 4 at a time."
+  input { paths: list<str> "File paths relative to the workspace" }
+  output = list<FileSummary>
+  do {
+    input.paths.map(summarize_one(path: _)).limit(4)
+  }
+}
+
+test "list_files asks the filesystem server" {
+  mock TOOL "fs/list_directory" = "[FILE] a.txt"
+  expect list_files(dir: ".") == "[FILE] a.txt"
+}
+
+test "read_file returns the file text" {
+  mock TOOL "fs/read_file" = "one\ntwo\nthree"
+  expect read_file(path: "a.txt") == "one\ntwo\nthree"
+}
+
+test "summarize_files returns each path with its line count" {
+  mock TOOL "fs/read_file" = "a\nb\nc"
+  expect summarize_files(paths: ["a.txt", "b.txt"]) == [{path: "a.txt", lines: 3}, {path: "b.txt", lines: 3}]
+}
+
+test "summarize_files with no paths reads nothing" {
+  expect summarize_files(paths: []) == []
+}
+
+test "empty file has zero lines" {
+  mock TOOL "fs/read_file" = ""
+  expect summarize_one(path: "empty.txt") == {path: "empty.txt", lines: 0}
+}

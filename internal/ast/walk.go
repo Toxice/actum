@@ -54,5 +54,10 @@ func walk(x Expr, before, after func(Expr)) {
 		f(x.R)
 	case *Not:
 		f(x.X)
+	case *Block:
+		for _, l := range x.Lets {
+			f(l.Value)
+		}
+		f(x.Body)
 	}
 }

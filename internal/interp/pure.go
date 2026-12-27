@@ -462,7 +462,7 @@ func (f *frame) copied(xs []any) ([]any, *errs.Error) {
 func (f *frame) hasEffect(x ast.Expr) bool {
 	found := false
 	ast.Walk(x, func(x ast.Expr) {
-		if s, ok := x.(*ast.Step); ok {
+		if s, ok := x.(*ast.Step); ok && !s.Field {
 			spec, builtin := steps.Lookup(s.Name)
 			found = found || builtin && spec.Kind == steps.Effect || !builtin && f.rt.Prog.Actions[s.Name] != nil
 		}
