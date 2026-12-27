@@ -1,0 +1,39 @@
+// Records every deployment that a build server reports, and lists the ones that failed.
+// Set DEPLOY_TOKEN in .env. Run: actum serve deploy_log.act --http 127.0.0.1:8080
+// Then send {"app": "shop", "version": "1.4.0", "status": "ok"} to /hooks/deploys with the token.
+server "deploy_log" { description = "A log of deployments" }
+
+secret DEPLOY_TOKEN
+
+type Deploy = {at: str, app: str, version: str, status: "ok" | "failed"}
+
+action "record_deploy" {
+  description = "Save one deployment with the current time."
+  input {
+    app:     str             "Name of the app"
+    version: str             "Version that was deployed"
+    status:  "ok" | "failed" "How it ended"
+  }
+  output = Deploy
+  // The newest 200 are enough, and the store stays small.
+  do { KV("deploys", []).append(input.merge({at: NOW()})).last(200).SAVE("deploys").last() }
+}
+
+action "list_failed" {
+  description = "List failed deployments, newest first."
+  output = list<Deploy>
+  do { KV("deploys", []).filter(_.status == "failed").reverse() }
+}
+
+webhook "/deploys" { token = DEPLOY_TOKEN, action = record_deploy }
+
+test "only failed deployments are listed" {
+  mock NOW = "2026-12-28T09:00:00Z"
+  call record_deploy(app: "shop", version: "1.4.0", status: "ok")
+  call record_deploy(app: "shop", version: "1.5.0", status: "failed")
+  expect list_failed() == [{at: "2026-12-28T09:00:00Z", app: "shop", version: "1.5.0", status: "failed"}]
+}
+
+test "an unknown status is refused" {
+  expect record_deploy(app: "shop", version: "1.4.0", status: "maybe") fails "validation_error"
+}
