@@ -31,6 +31,7 @@ type question struct {
 	at             string          // the tick under the cursor
 	whole          bool            // who it is about is on the screen
 	since          time.Time       // since when; a y counts a second later
+	lastTap        time.Time       // previous early y tap, to detect held-down key repeats
 }
 
 // invitation is the box with a link to send. The link is a secret: it is nowhere else.
@@ -95,7 +96,7 @@ func (m *model) peopleKey(k string, at row) (cmd tea.Cmd, done bool) {
 	case "l":
 		m.writing, m.cur = "@link", len(m.draft["@link"])
 		if !m.busy {
-			m.note = ""
+			m.setNote("", alertHint)
 		}
 	case "x":
 		switch {
@@ -125,12 +126,17 @@ func (m *model) openAnswer(k string) tea.Cmd {
 		m.opens = false
 	case "y":
 		m.openings++
-		m.opens, m.opening, m.note = false, m.openings, ""
+		m.opens, m.opening = false, m.openings
+		m.setNote("", alertHint)
 		c, n := m.c, m.openings
-		return func() tea.Msg {
+		run := func() tea.Msg {
 			_, e := c.Open("")
 			return openedMsg{n, e}
 		}
+		if sp := m.startProgress(); sp != nil {
+			return tea.Batch(run, sp)
+		}
+		return run
 	}
 	return nil
 }
@@ -142,7 +148,7 @@ func (m *model) change(at row) {
 	}
 	c, reach := m.connection(at.key), m.reached(at.key)
 	if c == nil && !reach {
-		m.note = "Nothing to change yet: " + at.name + " is not connected."
+		m.setNote("Nothing to change yet: "+at.name+" is not connected.", alertHint)
 		return
 	}
 	q := &question{id: at.key, name: at.name, edit: true, conn: c != nil, reach: reach, sessions: c == nil || !c.Other, acts: c != nil,
@@ -173,11 +179,14 @@ func (m *model) checkAsk() {
 	defer func() { m.swallow = m.swallow || m.ask == nil }()
 	switch {
 	case !q.edit && !m.isRequest(q.id):
-		m.ask, m.note = nil, q.name+"'s request is gone; nothing was sent."
+		m.ask = nil
+		m.setNote(q.name+"'s request is gone; nothing was sent.", alertHint)
 	case q.edit && ((m.connection(q.id) != nil) != q.conn || m.reached(q.id) != q.reach):
-		m.ask, m.note = nil, q.name+" is gone; nothing was saved."
+		m.ask = nil
 		if m.connection(q.id) != nil || m.reached(q.id) {
-			m.note = "The connection with " + q.name + " changed; nothing was saved."
+			m.setNote("The connection with "+q.name+" changed; nothing was saved.", alertHint)
+		} else {
+			m.setNote(q.name+" is gone; nothing was saved.", alertHint)
 		}
 	default:
 		there := map[string]bool{}
@@ -223,16 +232,22 @@ func (m *model) first(q *question) string {
 func (m *model) answer(k string) tea.Cmd {
 	q, c := m.ask, m.c
 	if k == "n" || k == "esc" {
-		m.ask, m.note = nil, ""
+		m.ask = nil
+		m.setNote("", alertHint)
 		return nil
 	}
 	if k == "y" && !q.refuse {
 		switch {
 		case !q.whole:
-			m.note = "Widen the terminal to view peer details."
+			m.setNote("Widen the terminal to view peer details.", alertHint)
 			return nil
-		case m.clock().Sub(q.since) < boxTime: // a key that is held down starts the second again each time
-			q.since, m.note = m.clock(), "Read the list first, then press y."
+		case m.clock().Sub(q.since) < boxTime:
+			now := m.clock()
+			if !q.lastTap.IsZero() && now.Sub(q.lastTap) < 150*time.Millisecond {
+				q.since = now // a key held down auto-repeating never slips past the safety delay
+			}
+			q.lastTap = now
+			m.setNote("Read the list first, then press y.", alertHint)
 			return nil
 		}
 	}
@@ -240,7 +255,8 @@ func (m *model) answer(k string) tea.Cmd {
 	i := max(0, slices.IndexFunc(offered, func(o choice) bool { return o.key == q.at }))
 	switch {
 	case k == "y" && !m.busy:
-		m.ask, m.note = nil, ""
+		m.ask = nil
+		m.setNote("", alertHint)
 		if q.refuse {
 			return m.do("Refusing "+q.name+"...", "Refused "+q.name+".", func() *errs.Error { return c.Refuse(q.id) })
 		}
@@ -265,7 +281,7 @@ func (m *model) answer(k string) tea.Cmd {
 			return m.do("Confirming "+q.name+"...", "Confirmed "+q.name+".", func() *errs.Error { return c.Confirm(q.id, allowed, sessions, 0, false) })
 		}
 		if sameSessions && sameActs {
-			m.note = "Nothing changed."
+			m.setNote("Nothing changed.", alertHint)
 			return nil
 		}
 		if !sameActs { // a tick for what no agent offered just now, as of a broken file, stays
@@ -325,7 +341,7 @@ func (m *model) askName(at row) {
 	}
 	m.writing, m.cur = "@invite", len(m.draft["@invite"])
 	if !m.busy {
-		m.note = ""
+		m.setNote("", alertHint)
 	}
 }
 
@@ -345,7 +361,7 @@ func (m *model) entryHint() string {
 // leave is Esc on a name or link: one step back.
 func (m *model) leave() {
 	if !m.busy {
-		m.note = ""
+		m.setNote("", alertHint)
 	}
 	if m.writing == "@name" {
 		m.writing, m.cur = "@link", len(m.draft["@link"])
@@ -366,7 +382,8 @@ func (m *model) entered() tea.Cmd {
 	switch id {
 	case "@link":
 		if text != "" {
-			m.writing, m.cur, m.note = "@name", len(m.draft["@name"]), ""
+			m.writing, m.cur = "@name", len(m.draft["@name"])
+			m.setNote("", alertHint)
 		}
 	case "@invite":
 		if text == "" {
@@ -375,11 +392,16 @@ func (m *model) entered() tea.Cmd {
 		if text == "" {
 			return nil
 		}
-		m.busy, m.note = true, "Making a link..."
-		return func() tea.Msg {
+		m.busy = true
+		m.setNote("Making a link...", alertProgress)
+		run := func() tea.Msg {
 			got, e := c.Invite(text, false, nil)
 			return invitedMsg{invitation{text, got.Link, got.Moved}, e}
 		}
+		if sp := m.startProgress(); sp != nil {
+			return tea.Batch(run, sp)
+		}
+		return run
 	case "@name":
 		if text == "" {
 			return nil
@@ -388,30 +410,66 @@ func (m *model) entered() tea.Cmd {
 		if m.reached(text) {
 			ran = "Saved the new address of " + show(text) + "."
 		}
-		m.busy, m.note = true, "Connecting..."
-		return func() tea.Msg { return doneMsg{ran, c.Connect(link, text, false), id, text} }
+		m.busy = true
+		m.setNote("Connecting...", alertProgress)
+		run := func() tea.Msg { return doneMsg{ran, c.Connect(link, text, false), id, text} }
+		if sp := m.startProgress(); sp != nil {
+			return tea.Batch(run, sp)
+		}
+		return run
 	}
 	return nil
 }
 
 func (m *model) gotLink(msg invitedMsg) {
-	m.busy, m.note, m.noteKind = false, "", alertHint
+	m.busy = false
+	if m.opening == 0 {
+		m.busySince = time.Time{}
+	}
+	m.setNote("", alertHint)
 	switch {
 	case msg.e != nil:
-		m.note, m.noteKind = says(msg.e), alertError
+		m.setNote(says(msg.e), alertError)
 	case m.writing == "@invite": // else the user left, and no one is shown the link
 		delete(m.draft, m.writing)
 		m.writing, m.tab, m.detail, m.invited = "", peopleTab, false, &msg.invitation
 	}
 }
 
+// invitedRequest returns the incoming connection request to surface while the invite box is open,
+// preferring one that matches the invited peer name.
+func (m *model) invitedRequest() *hub.Waiting {
+	if m.state == nil || len(m.state.Requests) == 0 {
+		return nil
+	}
+	if m.invited != nil {
+		for i := range m.state.Requests {
+			if m.state.Requests[i].Name == m.invited.name {
+				return &m.state.Requests[i]
+			}
+		}
+	}
+	return &m.state.Requests[0]
+}
+
 // linkKey is a key while the box with the link is open.
 func (m *model) linkKey(k string) tea.Cmd {
 	switch k {
+	case "enter":
+		if req := m.invitedRequest(); req != nil {
+			m.invited = nil
+			m.setNote("", alertHint)
+			m.tab, m.detail, m.scroll = peopleTab, false, 0
+			rows := m.rowsOf(peopleTab)
+			if i := slices.IndexFunc(rows, func(r row) bool { return r.key == req.ID }); i >= 0 {
+				m.pick(peopleTab, i, rows)
+			}
+		}
 	case "esc":
-		m.invited, m.note, m.noteKind = nil, "", alertHint
+		m.invited = nil
+		m.setNote("", alertHint)
 	case "c":
-		m.note, m.noteKind = "Copied. If it did not arrive, select the link above.", alertSuccess
+		m.setNote("Copied. If it did not arrive, select the link above.", alertSuccess)
 		return tea.SetClipboard(m.invited.link)
 	}
 	return nil
@@ -426,6 +484,9 @@ func (m *model) peopleKeys() [][2]string {
 		leave = "quit"
 	}
 	if m.invited != nil {
+		if m.invitedRequest() != nil {
+			return [][2]string{{"Enter", "review"}, {"c", "copy link"}, {"Esc", "close"}, {"q", leave}}
+		}
 		return [][2]string{{"c", "copy link"}, {"Esc", "close"}, {"q", leave}}
 	}
 	door := "open"
@@ -437,27 +498,32 @@ func (m *model) peopleKeys() [][2]string {
 		link = "link"
 	}
 	keys := [][2]string{{"i", "invite"}, {"l", link}, {"x", door}}
-	var at row
-	if rows := m.rows(); len(rows) > 0 {
-		at = rows[m.idx[peopleTab]]
-	}
-	if m.isRequest(at.key) {
-		keys = append(keys, [2]string{"y", "confirm"}, [2]string{"n", "refuse"})
-	} else {
-		keys = append(keys, [2]string{"Enter", "edit"})
-		pause := "pause"
-		if c := m.connection(at.key); c != nil && c.Paused {
-			pause = "resume"
+	rows := m.rows()
+	if len(rows) > 0 {
+		at := rows[max(0, min(m.idx[peopleTab], len(rows)-1))]
+		if m.isRequest(at.key) {
+			keys = append(keys, [2]string{"y", "confirm"}, [2]string{"n", "refuse"})
+		} else {
+			c := m.connection(at.key)
+			if c != nil || m.reached(at.key) {
+				keys = append(keys, [2]string{"Enter", "edit"})
+			}
+			if c != nil {
+				pause := "pause"
+				if c.Paused {
+					pause = "resume"
+				}
+				keys = append(keys, [2]string{"p", pause})
+			}
 		}
-		keys = append(keys, [2]string{"p", pause})
-	}
-	if m.w >= wide {
-		keys = append(keys, [2]string{"↑↓", "select"})
+		if m.w >= wide {
+			keys = append(keys, [2]string{"↑↓", "select"})
+		}
 	}
 	if m.w >= narrow {
 		keys = append(keys, [2]string{"Tab", "next"})
 	}
-	return append(keys, [2]string{"q", leave})
+	return append(keys, [2]string{"?", "keys"}, [2]string{"q", leave})
 }
 
 // personLine is one row of the list: the name, what they may reach, and at the end the count.
@@ -486,8 +552,12 @@ func (m *model) personLine(r row, sel bool) string {
 	}
 	room := max(0, m.w-5-ansi.StringWidth(end))
 	text, may := r.mid, strings.HasPrefix(r.mid, "may reach ")
-	nameCell := look.Cut(r.name, 9)
-	line := sp(1) + on(name).Render(nameCell) + sp(9-ansi.StringWidth(nameCell)) + sp(1)
+	nameW := 9
+	if m.w >= wide {
+		nameW = min(16, 9+(m.w-wide)/5)
+	}
+	nameCell := look.Cut(r.name, nameW)
+	line := sp(1) + on(name).Render(nameCell) + sp(nameW-ansi.StringWidth(nameCell)) + sp(1)
 	if may {
 		line += on(mid).Render("may reach  ") + plain.Render(strings.TrimPrefix(text, "may reach "))
 	} else {
@@ -497,7 +567,7 @@ func (m *model) personLine(r row, sel bool) string {
 	return " " + mark + line + sp(room-ansi.StringWidth(line)) + sp(1) + on(tail).Render(end) + sp(1)
 }
 
-// peopleLines is the rows, and below them the details of the chosen one, or the box with a link.
+// peopleLines is the rows, and below them the details of the chosen one, or the callout with a link.
 func (m *model) peopleLines(room int) []string {
 	rows := m.rows()
 	at := 0
@@ -513,38 +583,113 @@ func (m *model) peopleLines(room int) []string {
 		return out
 	}
 	if m.invited != nil {
-		box := m.linkBox(room)
-		out := list(room - len(box) - 1)
-		if len(out) > 0 {
+		var alert []string
+		if req := m.invitedRequest(); req != nil {
+			l := m.look()
+			msg := "◆ " + show(req.Name) + " wants to connect — press Enter to review"
+			if room >= 14 && m.w >= 24 {
+				alert = m.callout("Approval required", wrap([]string{l.Bold.Render(msg)}, min(70, m.w)-4), true)
+			} else {
+				alert = wrap([]string{"  " + l.Waits.Bold(true).Render("┃ "+msg)}, m.w)
+			}
+		}
+		availForBox := room
+		if len(alert) > 0 {
+			availForBox = max(1, room-len(alert)-1)
+		}
+		box := m.linkBox(availForBox)
+		used := len(box)
+		if len(alert) > 0 {
+			used += len(alert) + 1
+		}
+		out := list(room - used - 1)
+		if len(out) > 0 && (len(alert) > 0 || len(box) > 0) {
+			out = append(out, "")
+		}
+		if len(alert) > 0 {
+			out = append(out, alert...)
 			out = append(out, "")
 		}
 		return append(out, box...)
 	}
 	if len(rows) == 0 {
-		return wrap([]string{"", "  No connected peers.", "", "  Press i to invite someone, or l to paste an invite link."}, m.w)
+		l := m.look()
+		return wrap([]string{"",
+			"  " + l.Bold.Render("No connected peers."),
+			"",
+			"  " + l.Dim.Render("Press ") + l.Bold.Render("i") + l.Dim.Render(" to invite someone, or ") + l.Bold.Render("l") + l.Dim.Render(" to paste an invite link."),
+		}, m.w)
 	}
 	out := list(max(3, room-9))
 	out = append(out, "")
 	left := max(0, room-len(out))
+	l := m.look()
 	var d []string
 	if r := rows[at]; m.isRequest(r.key) && m.w >= 20 {
 		w := min(70, m.w)
-		d = m.callout("Approval required", wrap(r.detail, w-6), true)
+		d = m.callout("Approval required", m.stylePeopleDetail(r.detail, w-6), true)
 	} else {
-		d = []string{"  " + m.look().Rule(max(0, m.w-4), r.name, "")}
-		for _, x := range wrap(r.detail, m.w-5) {
+		d = []string{"  " + l.Rule(max(0, m.w-4), r.name, "")}
+		for _, x := range m.stylePeopleDetail(r.detail, max(1, m.w-5)) {
 			d = append(d, "   "+x)
 		}
 	}
 	m.scroll = max(0, min(m.scroll, len(d)-left))
 	shown := slices.Clone(window(d, m.scroll, left))
-	if left > 0 && m.scroll+left < len(d) {
-		shown[len(shown)-1] = "   (more below)"
+	if left > 2 && m.scroll > 0 && len(shown) > 0 {
+		shown[0] = "   " + l.Dim.Render("(more above)")
+	}
+	if left > 0 && m.scroll+left < len(d) && len(shown) > 0 {
+		shown[len(shown)-1] = "   " + l.Dim.Render("(more below)")
 	}
 	return append(out, shown...)
 }
 
-// linkBox is the box of a link to send, as small as room asks for; the link is whole or not there.
+func (m *model) stylePeopleDetail(lines []string, w int) (out []string) {
+	l := m.look()
+	w = max(1, w)
+	for _, raw := range lines {
+		switch {
+		case raw == "":
+			out = append(out, "")
+		case strings.HasPrefix(raw, "Check code  "):
+			code := strings.TrimPrefix(raw, "Check code  ")
+			for i, ln := range wrap([]string{code}, max(1, w-12)) {
+				if i == 0 {
+					out = append(out, l.Dim.Render("Check code  ")+l.Bold.Render(ln))
+				} else {
+					out = append(out, "            "+l.Bold.Render(ln))
+				}
+			}
+		case strings.HasPrefix(raw, "Sessions: "), strings.HasPrefix(raw, "Can reach you: "),
+			strings.HasPrefix(raw, "Can use: "), strings.HasPrefix(raw, "Address: "), strings.HasPrefix(raw, "Paused: "):
+			label, val, _ := strings.Cut(raw, ": ")
+			prefix := label + ": "
+			pw := ansi.StringWidth(prefix)
+			for i, ln := range wrap([]string{val}, max(1, w-pw)) {
+				if i == 0 {
+					out = append(out, l.Dim.Render(prefix)+ln)
+				} else {
+					out = append(out, strings.Repeat(" ", pw)+ln)
+				}
+			}
+		case strings.HasPrefix(raw, "Remove each other"), strings.HasPrefix(raw, "Your clock"), raw == "Not an Actum hub":
+			for i, ln := range wrap([]string{raw}, max(1, w-2)) {
+				if i == 0 {
+					out = append(out, l.Faint.Render("⎿ ")+l.Dim.Render(ln))
+				} else {
+					out = append(out, "  "+l.Dim.Render(ln))
+				}
+			}
+		default:
+			out = append(out, wrap([]string{raw}, w)...)
+		}
+	}
+	return out
+}
+
+// linkBox renders the invite link in a left-rail callout; the link lines stay bare at column 0 so manual
+// drag selection copies only the URL.
 func (m *model) linkBox(room int) []string {
 	l := m.look()
 	in := m.invited
@@ -554,10 +699,10 @@ func (m *model) linkBox(room int) []string {
 	if w < 20 {
 		return small
 	}
-	tw := w - 6
+	tw := w - 4
 	intro := wrap([]string{"Send " + who + " this link. It works once, for 24 hours."}, tw)
 	var link []string
-	// the link's lines are as wide as the window and stand outside the frame, so that a selection by hand holds only them
+	// the link's lines are as wide as the window and stand outside the rail, so that a selection by hand holds only them
 	for _, x := range strings.Split(ansi.Hardwrap(look.Clean(in.link), m.w, true), "\n") {
 		link = append(link, l.Accent.Underline(true).Render(x))
 	}
@@ -574,7 +719,14 @@ func (m *model) linkBox(room int) []string {
 		closed = wrap([]string{"Actum is closed, so this link works on this computer only. Press x on People to open it, then invite again."}, tw)
 	}
 	key := l.Selected.Bold(true)
-	buttons := []string{key.Render(" c ") + " Copy the link   " + key.Render(" Esc ") + " Close"}
+	btnLine := key.Render(" c ") + " Copy the link   " + key.Render(" Esc ") + " Close"
+	if m.invitedRequest() != nil {
+		btnLine = m.filled(l.Waits).Bold(true).Render(" Enter ") + " Review request   " + btnLine
+		if !m.color {
+			btnLine = l.Bold.Render("[Enter]") + " Review request   " + l.Bold.Render("[c]") + " Copy the link   " + l.Bold.Render("[Esc]") + " Close"
+		}
+	}
+	buttons := []string{btnLine}
 
 	parts := [][]string{intro, link, explain, closed, buttons}
 	at := 0 // where the link starts
@@ -592,7 +744,7 @@ func (m *model) linkBox(room int) []string {
 	}
 	body := join(true)
 	for _, drop := range []int{-1, 2, 0} { // the blank lines go first, then the words around the link
-		if len(body)+2 <= room {
+		if len(body)+1 <= room {
 			break
 		}
 		if drop >= 0 {
@@ -600,11 +752,11 @@ func (m *model) linkBox(room int) []string {
 		}
 		body = join(false)
 	}
-	if len(body)+2 > room {
+	if len(body)+1 > room {
 		return small
 	}
-	out := m.boxedAt(w, "Invite "+who, body, false)
-	copy(out[1+at:], link) // below the top edge
+	out := m.calloutAt(w, "Invite "+who, body, false)
+	copy(out[1+at:], link) // bare full-width link lines below the top header
 	return out
 }
 
@@ -659,7 +811,10 @@ func (m *model) confirmLines(body int) []string {
 			l := m.look()
 			bar := l.Accent.Render("┃ ")
 			if m.color {
-				line = bar + l.Selected.Foreground(l.Accent.GetForeground()).Bold(true).Render(line)
+				rowW := max(0, m.w-6)
+				cut := look.Cut(line, rowW)
+				padSp := strings.Repeat(" ", max(0, rowW-ansi.StringWidth(cut)))
+				line = bar + l.Selected.Foreground(l.Accent.GetForeground()).Bold(true).Render(cut+padSp)
 			} else {
 				line = bar + l.Bold.Render(line)
 			}

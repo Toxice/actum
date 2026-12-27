@@ -232,7 +232,7 @@ func (m *model) sessionKey(k string) (cmd tea.Cmd, done bool) {
 		case !open:
 			m.detail = true
 		case talk == nil:
-			m.note = "No conversation yet: one starts when a session writes to the other."
+			m.setNote("No conversation yet: one starts when a session writes to the other.", alertHint)
 		default:
 			m.writing, m.cur = talk.ID, len(m.draft[talk.ID])
 		}
@@ -335,9 +335,14 @@ func (m *model) typing(k, text string) tea.Cmd {
 		if strings.TrimSpace(sent) == "" {
 			return nil
 		}
-		m.busy, m.note = true, "Sending..."
+		m.busy = true
+		m.setNote("Sending...", alertProgress)
 		c := m.c
-		return func() tea.Msg { return doneMsg{"Sent.", c.Write(id, sent), id, sent} }
+		run := func() tea.Msg { return doneMsg{"Sent.", c.Write(id, sent), id, sent} }
+		if sp := m.startProgress(); sp != nil {
+			return tea.Batch(run, sp)
+		}
+		return run
 	case "backspace":
 		if m.cur > 0 {
 			m.draft[m.writing] = slices.Delete(d, m.cur-1, m.cur)
@@ -347,13 +352,30 @@ func (m *model) typing(k, text string) tea.Cmd {
 		if m.cur < len(d) {
 			m.draft[m.writing] = slices.Delete(d, m.cur, m.cur+1)
 		}
+	case "ctrl+u":
+		if m.cur > 0 {
+			m.draft[m.writing] = slices.Delete(d, 0, m.cur)
+			m.cur = 0
+		}
+	case "ctrl+w", "alt+backspace":
+		if m.cur > 0 {
+			from := m.cur
+			for from > 0 && unicode.IsSpace(d[from-1]) {
+				from--
+			}
+			for from > 0 && !unicode.IsSpace(d[from-1]) {
+				from--
+			}
+			m.draft[m.writing] = slices.Delete(d, from, m.cur)
+			m.cur = from
+		}
 	case "left":
 		m.cur = max(0, m.cur-1)
 	case "right":
 		m.cur = min(len(d), m.cur+1)
-	case "home":
+	case "home", "ctrl+a":
 		m.cur = 0
-	case "end":
+	case "end", "ctrl+e":
 		m.cur = len(d)
 	default:
 		m.insert(text)
@@ -400,7 +422,7 @@ func (m *model) inputLine() (string, int) {
 	}
 	label := map[string]string{"@invite": "Name ", "@name": "Name ", "@link": "Link "}[id]
 	d, room := m.draft[id], max(1, m.w-5-len(label))
-	prompt := "  " + l.Dim.Render(label) + l.Accent.Bold(true).Render("> ")
+	prompt := "  " + l.Dim.Render(label) + l.Accent.Bold(true).Render("❯ ")
 	if m.writing == "" {
 		if len(d) == 0 {
 			return prompt + l.Faint.Render("Message both sessions..."), 0
@@ -495,17 +517,22 @@ func sessionCols(w, h int) sessionLayout {
 		return sessionLayout{compact: true}
 	case w >= wide:
 		// Left prefix " ┃ ● " is 5 cells; nameA(11)+1+agentA(13)+1+wire(11)+2 = 39 -> Talks to at col 44.
+		// Above 100 cols, expand nameA, nameB, and who proportionally so wide terminals avoid early truncation.
+		extra := max(0, min(w-100, 44))
+		addA := extra / 3
+		addB := extra / 2
+		addWho := min(6, extra-addA-addB)
 		return sessionLayout{
 			showHeader: h >= 30,
 			showAgentA: true,
 			showWho:    true,
 			showAgentB: true,
-			nameA:      11,
+			nameA:      11 + addA,
 			agentA:     13,
 			wire:       11,
-			nameB:      16,
-			who:        6,
-			talksCol:   44,
+			nameB:      16 + addB,
+			who:        6 + addWho,
+			talksCol:   44 + addA,
 		}
 	case w >= 76:
 		return sessionLayout{
@@ -527,11 +554,27 @@ func sessionCols(w, h int) sessionLayout {
 	}
 }
 
+// sessionGroup classifies a row into urgency buckets inspired by multi-session triage views.
+func sessionGroup(r sessionRow) string {
+	switch {
+	case len(held(r.talk)) > 0:
+		return "NEEDS YOU"
+	case r.talk != nil:
+		return "ACTIVE"
+	default:
+		return "SHARED"
+	}
+}
+
 func (m *model) sessionLines(room int) []string {
 	rows := m.sessionRows()
 	if len(rows) == 0 {
-		return wrap([]string{"", "  No shared sessions.", "",
-			"  Run actum setup once, then /share in your coding agent (or actum share --tmux <name>)."}, m.w)
+		l := m.look()
+		return wrap([]string{"",
+			"  " + l.Bold.Render("No shared sessions."),
+			"",
+			"  " + l.Dim.Render("Run ") + l.Bold.Render("actum setup") + l.Dim.Render(" once, then ") + l.Bold.Render("/share") + l.Dim.Render(" in your coding agent (or ") + l.Bold.Render("actum share --tmux <name>") + l.Dim.Render(")."),
+		}, m.w)
 	}
 	if m.w < narrow && m.detail {
 		return m.panel(room)
@@ -544,19 +587,41 @@ func (m *model) sessionLines(room int) []string {
 		head := pad("   "+l.Faint.Render("This computer"), cols.talksCol) + l.Faint.Render("Talks to")
 		out = append(out, pad(head, m.w-6)+l.Faint.Render("Last"))
 	}
-	n := len(rows)
+	listBudget := len(rows)
 	if m.w >= narrow {
 		reserve := 9 // the conversation under the rows
 		if len(held(rows[at].talk)) > 0 {
 			reserve = 14
 		}
-		n = min(n, max(min(n, 3), room-len(out)-reserve))
+		listBudget = max(min(len(rows), 3), room-len(out)-reserve)
 	} else {
-		n = min(n, room)
+		listBudget = room
 	}
-	from := max(0, min(at-n/2, len(rows)-n))
-	for i := from; i < from+n; i++ {
-		out = append(out, m.rowLine(rows[i], i == at))
+	groups := map[string]bool{}
+	for _, r := range rows {
+		groups[sessionGroup(r)] = true
+	}
+	showGroups := m.w >= narrow && m.h >= 24 && len(rows) >= 3 && len(groups) >= 2 && listBudget >= len(rows)+len(groups)
+	if showGroups {
+		l := m.look()
+		prev := ""
+		for i, r := range rows {
+			if g := sessionGroup(r); g != prev {
+				label := l.Faint.Render(g)
+				if g == "NEEDS YOU" {
+					label = l.Waits.Bold(true).Render(g)
+				}
+				out = append(out, "   "+label)
+				prev = g
+			}
+			out = append(out, m.rowLine(r, i == at))
+		}
+	} else {
+		n := min(len(rows), max(0, listBudget))
+		from := max(0, min(at-n/2, len(rows)-n))
+		for i := from; i < from+n; i++ {
+			out = append(out, m.rowLine(rows[i], i == at))
+		}
 	}
 	if m.w < narrow {
 		return out
@@ -759,12 +824,16 @@ func (m *model) conversation(r sessionRow, room int) []string {
 	}
 	var foot, list []string
 	if k == nil {
-		foot = append(indent(l.Faint, "No conversation yet. A conversation starts when one session writes to the other."), indent(l.Dim, m.warnings(r.a)...)...)
+		foot = append(indent(l.Faint, "No conversation yet. A conversation starts when one session writes to the other."), m.treeLines(l.Dim, m.warnings(r.a)...)...)
 	} else {
 		if s := m.status(k); s != "" {
-			foot = indent(l.Faint, s)
+			if strings.HasSuffix(s, "is working.") {
+				foot = append(foot, m.prefixedLines(l.Accent.Render("✳ "), l.Dim, s)...)
+			} else {
+				foot = append(foot, indent(l.Faint, s)...)
+			}
 		}
-		foot = append(foot, indent(l.Dim, m.warnings(r.a, r.b)...)...)
+		foot = append(foot, m.treeLines(l.Dim, m.warnings(r.a, r.b)...)...)
 		for _, x := range k.Messages {
 			who, name := l.Bold, "You"
 			if x.From != "" {
@@ -794,11 +863,46 @@ func (m *model) conversation(r sessionRow, room int) []string {
 	avail := max(0, room-len(out)-len(foot)-1)
 	m.back = max(0, min(m.back, len(list)-avail))
 	end := len(list) - m.back
-	out = append(out, list[max(0, end-avail):end]...)
+	startIdx := max(0, end-avail)
+	above := startIdx > 0 && avail >= 3
+	below := m.back > 0 && avail >= 3+(map[bool]int{true: 1}[above])
+	msgAvail := avail
+	if above {
+		msgAvail--
+	}
+	if below {
+		msgAvail--
+	}
+	startIdx = max(0, end-msgAvail)
+	if above {
+		out = append(out, "   "+l.Faint.Render("↑ "+strconv.Itoa(startIdx)+" earlier lines (PgUp)"))
+	}
+	out = append(out, list[startIdx:end]...)
+	if below {
+		out = append(out, "   "+l.Faint.Render("↓ "+strconv.Itoa(m.back)+" newer lines (PgDn)"))
+	}
 	if len(list) > 0 && len(foot) > 0 {
 		out = append(out, "")
 	}
 	return append(out, foot...)
+}
+
+func (m *model) prefixedLines(prefix string, s lipgloss.Style, lines ...string) (out []string) {
+	pw := ansi.StringWidth(prefix)
+	for _, x := range lines {
+		for i, ln := range wrap([]string{x}, max(1, m.w-5-pw)) {
+			if i == 0 {
+				out = append(out, "   "+prefix+s.Render(ln))
+			} else {
+				out = append(out, "   "+strings.Repeat(" ", pw)+s.Render(ln))
+			}
+		}
+	}
+	return out
+}
+
+func (m *model) treeLines(s lipgloss.Style, lines ...string) []string {
+	return m.prefixedLines(m.look().Faint.Render("⎿ "), s, lines...)
 }
 
 // author is who wrote x: a session, or with Person the friend themselves.
@@ -901,6 +1005,7 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 			foot = []string{"Each message here requires your approval."}
 		}
 	}
+	footStart := len(foot)
 	foot = append(foot, m.warnings(k.A, k.B)...)
 
 	var content []string
@@ -942,9 +1047,22 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 		content = append(content, text...)
 	}
 
-	head, dim := wrap([]string{intro}, tw), wrap(foot, tw)
-	for i := range dim {
-		dim[i] = l.Dim.Render(dim[i])
+	head := wrap([]string{intro}, tw)
+	var dim []string
+	for i, line := range foot {
+		if i >= footStart {
+			for j, ln := range wrap([]string{line}, max(1, tw-2)) {
+				if j == 0 {
+					dim = append(dim, l.Faint.Render("⎿ ")+l.Dim.Render(ln))
+				} else {
+					dim = append(dim, "  "+l.Dim.Render(ln))
+				}
+			}
+			continue
+		}
+		for _, ln := range wrap([]string{line}, tw) {
+			dim = append(dim, l.Dim.Render(ln))
+		}
 	}
 	// top header rule, two blanks around the text, one before the buttons, and the buttons
 	full := len(dim) == 0
@@ -981,7 +1099,7 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 	last := st.at+view >= total
 	page := ""
 	if end && last {
-		page = strings.Join(slices.Concat(head, content[st.at:], dim), "\n")
+		page = ansi.Strip(strings.Join(slices.Concat(head, content[st.at:], dim), "\n"))
 	}
 	if page != st.page {
 		st.page, st.since, st.armed = page, m.clock(), ""
@@ -1001,11 +1119,18 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 	if k.EachTime {
 		each = "Stop asking each time"
 	}
-	yes, no := m.filled(l.Waits).Bold(true).Render(" y "), l.Selected.Bold(true)
-	if !m.color {
-		yes = l.Bold.Render("[y]")
+	ready := end && last && m.clock().Sub(st.since) >= boxTime
+	no := l.Selected.Bold(true)
+	var yes string
+	switch {
+	case !m.color:
+		yes = l.Bold.Render("[y]") + " Allow"
+	case ready:
+		yes = m.filled(l.Waits).Bold(true).Render(" y ") + " Allow"
+	default:
+		yes = l.Selected.Foreground(l.Dim.GetForeground()).Bold(true).Render(" y ") + l.Dim.Render(" Allow · 1s")
 	}
-	buttons := yes + " Allow   " + no.Render(" n ") + " Refuse   " + no.Render(" a ") + " " + each
+	buttons := yes + "   " + no.Render(" n ") + " Refuse   " + no.Render(" a ") + " " + each
 
 	body := head
 	if full {

@@ -12,7 +12,7 @@ func cmdGuide(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("guide", flag.ContinueOnError)
 	full := fs.Bool("full", false, "print the full language reference")
 	agents := fs.Bool("agents", false, "print the guide for programs that offer actions to other agents")
-	pos, code := parseArgs(fs, args, stderr)
+	pos, code := parseArgs(fs, args, stdout, stderr)
 	if code >= 0 {
 		return code
 	}

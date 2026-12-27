@@ -20,7 +20,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print errors as JSON")
 	addr := fs.String("http", "", "serve over HTTP on this address, for example :8080")
-	pos, code := parseArgs(fs, args, stderr)
+	pos, code := parseArgs(fs, args, stdout, stderr)
 	if code >= 0 {
 		return code
 	}

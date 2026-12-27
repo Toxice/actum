@@ -17,7 +17,11 @@ import (
 func (m *model) View() tea.View {
 	screen, cursor := m.draw()
 	v := tea.NewView(screen)
-	v.AltScreen, v.WindowTitle, v.Cursor = true, "Actum", cursor
+	title := "Actum"
+	if n := m.waits(); n > 0 {
+		title = "◆ " + strconv.Itoa(n) + " pending — Actum"
+	}
+	v.AltScreen, v.WindowTitle, v.Cursor = true, title, cursor
 	return v
 }
 
@@ -145,20 +149,118 @@ func (m *model) filled(c lipgloss.Style) lipgloss.Style {
 	return lipgloss.NewStyle().Background(c.GetForeground()).Foreground(lipgloss.Color(on))
 }
 
-// allKeys is what ? shows.
-var allKeys = []string{
-	"Tab, Shift+Tab, ← →   switch tab", "↑ ↓   select", "PgUp PgDn   scroll details",
-	"Sessions: Enter message both, Esc keep draft and close",
-	"Sessions: p pause or resume", "Sessions: y allow, a ask each time, n refuse",
-	"Sessions, People: i invite peer", "People: l paste link, Enter edit, x open or close",
-	"People: y confirm, n refuse, p pause or resume", "Permissions: space tick, y send or save, Esc back",
-	"Agents: s stop or start, r reload", "Narrow window: Enter details, Esc back",
-	"o open web UI   ? this list   q quit",
+type keyGroup struct {
+	title string
+	items [][2]string
+}
+
+var helpGroups = []keyGroup{
+	{
+		title: "Navigation",
+		items: [][2]string{
+			{"Tab / ← →", "Switch tab"},
+			{"↑ ↓", "Select row"},
+			{"PgUp / PgDn", "Scroll details"},
+			{"o", "Open web UI"},
+			{"?", "Toggle shortcuts"},
+			{"q", "Detach / quit"},
+		},
+	},
+	{
+		title: "Sessions",
+		items: [][2]string{
+			{"Enter", "Message both"},
+			{"Esc", "Keep draft & close"},
+			{"p", "Pause / resume"},
+			{"y / a / n", "Allow / ask / refuse"},
+			{"i", "Invite peer"},
+			{"Ctrl+A/E/U/W", "Edit composer"},
+		},
+	},
+	{
+		title: "People",
+		items: [][2]string{
+			{"i / l", "Invite / paste link"},
+			{"x", "Open / close outside"},
+			{"Enter", "Edit permissions"},
+			{"y / n", "Confirm / refuse"},
+			{"Space", "Tick permission"},
+			{"p", "Pause / resume"},
+		},
+	},
+	{
+		title: "Agents",
+		items: [][2]string{
+			{"s", "Stop / start agent"},
+			{"r", "Reload agent file"},
+			{"Enter / Esc", "Narrow details / back"},
+		},
+	},
+}
+
+// helpLines renders the borderless hairline-anchored grouped shortcuts drawer.
+func (m *model) helpLines(room int) []string {
+	l := m.look()
+	if m.w < 16 || room <= 0 {
+		return wrap([]string{"Keyboard shortcuts: Tab switch, ↑↓ select, PgUp/PgDn scroll, ? close, q quit"}, max(1, m.w))
+	}
+	out := []string{"  " + l.Rule(max(0, m.w-4), "Keyboard shortcuts", "any key to close")}
+	if m.h >= 20 {
+		out = append(out, "")
+	}
+	renderGroup := func(g keyGroup, colW int) []string {
+		lines := []string{l.Accent.Bold(true).Render(g.title)}
+		keyW := 13
+		if colW < 30 {
+			keyW = 10
+		}
+		for _, it := range g.items {
+			k := pad(l.Bold.Render(look.Cut(it[0], keyW)), keyW)
+			desc := l.Dim.Render(look.Cut(it[1], max(1, colW-keyW-3)))
+			lines = append(lines, "  "+k+" "+desc)
+		}
+		return lines
+	}
+	if m.w >= 76 {
+		colW := (m.w - 6) / 2
+		for pair := 0; pair < len(helpGroups); pair += 2 {
+			left := renderGroup(helpGroups[pair], colW)
+			var right []string
+			if pair+1 < len(helpGroups) {
+				right = renderGroup(helpGroups[pair+1], colW)
+			}
+			n := max(len(left), len(right))
+			for i := range n {
+				var lcol, rcol string
+				if i < len(left) {
+					lcol = left[i]
+				}
+				if i < len(right) {
+					rcol = right[i]
+				}
+				out = append(out, "  "+pad(lcol, colW)+"  "+rcol)
+			}
+			if pair+2 < len(helpGroups) && m.h >= 20 {
+				out = append(out, "")
+			}
+		}
+	} else {
+		colW := max(1, m.w-4)
+		for i, g := range helpGroups {
+			for _, ln := range renderGroup(g, colW) {
+				out = append(out, "  "+ln)
+			}
+			if i+1 < len(helpGroups) && m.h >= 24 {
+				out = append(out, "")
+			}
+		}
+	}
+	return out
 }
 
 func (m *model) footer() (foot []string, input int) {
 	l := m.look()
-	rule := "  " + l.Rule(max(0, m.w-4), "", "")
+	rule := "  " + l.Hairline(max(0, m.w-4), m.footerMeta())
 	leave := "detach"
 	if m.stops {
 		leave = "quit"
@@ -214,16 +316,21 @@ func (m *model) footer() (foot []string, input int) {
 		if m.writing != "" && line != "" {
 			input = len(foot)
 		}
-		below := "  " + l.Keys(max(0, m.w-2), hints...)
+		below := "  " + l.Keys(max(0, m.w-4), hints...)
 		// the warning takes the two lines there are, so that the box above does not move
-		if m.writing == "" && m.drawn != nil && m.box.armed != "" {
-			text := wrap([]string{"This text may not be shown whole here. Press " + m.box.armed + " again to allow it anyway."}, max(1, m.w-2))
+		armed := m.writing == "" && m.drawn != nil && m.box.armed != ""
+		if armed {
+			text := wrap([]string{"This text may not be shown whole here. Press " + m.box.armed + " again to allow it anyway."}, max(1, m.w-4))
 			line, below = "  "+l.Waits.Bold(true).Render(text[0]), ""
 			if len(text) > 1 {
 				below = "  " + l.Waits.Bold(true).Render(strings.Join(text[1:], " "))
 			}
 		}
-		foot = append(foot, line, below)
+		if line != "" && !armed && m.h >= 16 && (m.writing != "" || m.tab == sessionsTab) && strings.Contains(ansi.Strip(line), "❯ ") {
+			foot = append(foot, line, "  "+l.Hairline(max(0, m.w-4), ""), below)
+		} else {
+			foot = append(foot, line, below)
+		}
 		if m.h >= 16 {
 			foot = append(foot, "")
 		}
@@ -241,11 +348,35 @@ func (m *model) footer() (foot []string, input int) {
 		}
 		hints = append(hints, [2]string{"o", "web UI"}, [2]string{"↑↓", "select"}, [2]string{"Tab", "next"}, [2]string{"?", "keys"}, [2]string{"q", leave})
 	}
-	foot = append(foot, "  "+l.Keys(max(0, m.w-2), hints...))
+	foot = append(foot, "  "+l.Keys(max(0, m.w-4), hints...))
 	if m.h >= 16 {
 		foot = append(foot, "")
 	}
 	return foot, input
+}
+
+// footerMeta returns short right-aligned context embedded into the footer hairline.
+func (m *model) footerMeta() string {
+	if m.w < 58 || m.state == nil {
+		return ""
+	}
+	switch {
+	case entering(m.writing):
+		if m.writing == "@name" {
+			return "Enter ok · Esc back"
+		}
+		return "Enter ok · Esc cancel"
+	case m.writing != "":
+		return "Enter send · Esc keep draft"
+	case m.tab == sessionsTab:
+		if r, ok := m.selected(); ok && r.talk != nil && len(held(r.talk)) == 0 && (m.w >= narrow || m.detail) {
+			if r.talk.State == "paused" {
+				return "paused · p to resume"
+			}
+			return "Enter to write"
+		}
+	}
+	return ""
 }
 
 // alertLines styles the footer notice line by semantic kind with hanging indent.
@@ -261,7 +392,12 @@ func (m *model) alertLines(message string, kind alertKind) []string {
 	case alertSuccess:
 		prefix, style = l.Good.Render("✓ "), l.Dim
 	case alertProgress:
-		prefix, style = l.Dim.Render("… "), l.Dim
+		prefix, style = l.Spin(m.spinFrame)+" ", l.Dim
+		if !m.busySince.IsZero() {
+			if secs := int(m.clock().Sub(m.busySince).Seconds()); secs >= 1 {
+				message += " (" + strconv.Itoa(secs) + "s)"
+			}
+		}
 	}
 	padW := 2
 	if prefix != "" {
@@ -295,7 +431,7 @@ func (m *model) draw() (string, *tea.Cursor) {
 	case m.state == nil:
 		mid = []string{"Connecting to hub..."}
 	case m.help:
-		mid = m.boxed("All keys", wrap(allKeys, min(70, m.w)-6), false)
+		mid = m.helpLines(room)
 	case m.ask != nil && !m.ask.refuse:
 		mid = m.confirmLines(room)
 	case m.tab == sessionsTab:
@@ -345,7 +481,10 @@ func (m *model) boxedAt(w int, title string, lines []string, waits bool) []strin
 
 // callout renders a left-rail callout of at most 70 cells, indented where there is room.
 func (m *model) callout(title string, lines []string, waits bool) []string {
-	w := min(70, m.w)
+	return m.calloutAt(min(70, m.w), title, lines, waits)
+}
+
+func (m *model) calloutAt(w int, title string, lines []string, waits bool) []string {
 	if w < 8 {
 		return lines
 	}
@@ -360,8 +499,21 @@ func (m *model) callout(title string, lines []string, waits bool) []string {
 func (m *model) listLines(body int) []string {
 	rows := m.rows()
 	if len(rows) == 0 {
-		empty := [tabs]string{"", "", "No agents.", "Nothing has happened yet."}[m.tab]
-		return wrap([]string{"", "  " + empty}, m.w)
+		l := m.look()
+		switch m.tab {
+		case agentsTab:
+			return wrap([]string{"",
+				"  " + l.Bold.Render("No agents."),
+				"",
+				"  " + l.Dim.Render("Start Actum with a .act file or folder: ") + l.Bold.Render("actum hub agents/"),
+			}, m.w)
+		default:
+			return wrap([]string{"",
+				"  " + l.Bold.Render("Nothing has happened yet."),
+				"",
+				"  " + l.Dim.Render("Connections, approvals, and agent calls appear here."),
+			}, m.w)
+		}
 	}
 	at := max(0, min(m.idx[m.tab], len(rows)-1))
 	if m.w < narrow && m.detail {
@@ -445,11 +597,19 @@ func (m *model) listDetail(r row, room int) []string {
 		case raw == "":
 			d = append(d, "")
 		case strings.HasPrefix(raw, "File: "):
-			for i, ln := range wrap([]string{strings.TrimPrefix(raw, "File: ")}, max(1, tw-6)) {
+			for i, ln := range wrap([]string{strings.TrimPrefix(raw, "File: ")}, max(1, tw-8)) {
 				if i == 0 {
-					d = append(d, "  "+l.Dim.Render("File: ")+ln)
+					d = append(d, "  "+l.Faint.Render("⎿ ")+l.Dim.Render("File: ")+ln)
 				} else {
-					d = append(d, "        "+ln)
+					d = append(d, "          "+ln)
+				}
+			}
+		case strings.HasPrefix(raw, "Agent: "):
+			for i, ln := range wrap([]string{strings.TrimPrefix(raw, "Agent: ")}, max(1, tw-9)) {
+				if i == 0 {
+					d = append(d, "  "+l.Faint.Render("⎿ ")+l.Dim.Render("Agent: ")+ln)
+				} else {
+					d = append(d, "           "+ln)
 				}
 			}
 		case strings.HasPrefix(raw, "Problem: "):
@@ -467,11 +627,15 @@ func (m *model) listDetail(r row, room int) []string {
 			if strings.HasPrefix(who, "shared with ") {
 				whoStyle = l.Accent
 			}
-			d = append(d, "  "+l.Bold.Render(name)+"   "+whoStyle.Render(who))
+			d = append(d, "  "+l.Accent.Render("● ")+l.Bold.Render(name)+"   "+whoStyle.Render(who))
 		case strings.HasPrefix(raw, "\x00desc:"):
 			desc := strings.TrimPrefix(raw, "\x00desc:")
-			for _, ln := range wrap([]string{desc}, max(1, m.w-6)) {
-				d = append(d, "    "+l.Dim.Render(ln))
+			for i, ln := range wrap([]string{desc}, max(1, m.w-8)) {
+				if i == 0 {
+					d = append(d, "    "+l.Faint.Render("⎿ ")+l.Dim.Render(ln))
+				} else {
+					d = append(d, "      "+l.Dim.Render(ln))
+				}
 			}
 		default:
 			for _, ln := range wrap([]string{raw}, tw) {
@@ -482,6 +646,9 @@ func (m *model) listDetail(r row, room int) []string {
 	avail := room - 1
 	m.scroll = max(0, min(m.scroll, len(d)-avail))
 	shown := slices.Clone(window(d, m.scroll, avail))
+	if avail > 2 && m.scroll > 0 && len(shown) > 0 {
+		shown[0] = "  " + l.Dim.Render("(more above)")
+	}
 	if m.scroll+avail < len(d) && len(shown) > 0 {
 		shown[len(shown)-1] = "  " + l.Dim.Render("(more below)")
 	}

@@ -14,6 +14,10 @@ import (
 // cmdHook runs one hook on the event on stdin. Every way out but an answer goes through hook.FailCode, so a
 // broken guard blocks and a broken stop hook does not. stdout holds only the reply.
 func cmdHook(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		printCmdHelp(stdout, "hook")
+		return 0
+	}
 	in, readErr := io.ReadAll(io.LimitReader(stdin, hook.MaxInput+1))
 	if hook.Active(in) {
 		return 0

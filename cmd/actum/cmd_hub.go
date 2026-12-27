@@ -37,7 +37,7 @@ func cmdHub(args []string, stdout, stderr io.Writer) int {
 	uninstall := fs.Bool("uninstall", false, "remove the icons")
 	onDesktop := fs.Bool("desktop", false, "with --install: an icon on the desktop too")
 	atLogin := fs.Bool("at-login", false, "with --install: start when you log in")
-	pos, code := parseArgs(fs, args, stderr)
+	pos, code := parseArgs(fs, args, stdout, stderr)
 	if code >= 0 {
 		return code
 	}
@@ -83,8 +83,13 @@ func hubInstall(o desk.Options, stdout, stderr io.Writer) int {
 		}
 	}
 	made, err := desk.Install(o)
+	l, print, styled := look.Of(stdout)
 	for _, p := range made {
-		fmt.Fprintln(stdout, "Made: "+p)
+		if styled {
+			print(l.Good.Render("✓ ") + l.Dim.Render("Made: ") + p + "\n")
+		} else {
+			fmt.Fprintln(stdout, "Made: "+p)
+		}
 	}
 	if err != nil {
 		return deskFailed(err, stderr)
@@ -100,11 +105,20 @@ func hubUninstall(stdout, stderr io.Writer) int {
 	if err != nil {
 		return deskFailed(err, stderr)
 	}
+	l, print, styled := look.Of(stdout)
 	for _, p := range have {
-		fmt.Fprintln(stdout, "Removed: "+p)
+		if styled {
+			print(l.Good.Render("✓ ") + l.Dim.Render("Removed: ") + p + "\n")
+		} else {
+			fmt.Fprintln(stdout, "Removed: "+p)
+		}
 	}
 	if len(have) == 0 {
-		fmt.Fprintln(stdout, "There was no icon to remove.")
+		if styled {
+			print(l.Dim.Render("There was no icon to remove.") + "\n")
+		} else {
+			fmt.Fprintln(stdout, "There was no icon to remove.")
+		}
 	}
 	return 0
 }
@@ -228,7 +242,7 @@ func (f *firstWrite) Write(p []byte) (int, error) {
 func cmdConnect(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("connect", flag.ContinueOnError)
 	as := fs.String("as", "", "the name you give them")
-	pos, code := parseArgs(fs, args, stderr)
+	pos, code := parseArgs(fs, args, stdout, stderr)
 	if code >= 0 {
 		return code
 	}
@@ -260,25 +274,30 @@ func cmdConnect(args []string, stdout, stderr io.Writer) int {
 	}
 	// for someone we reach already, the link was one for their changed address: nothing waits for a yes
 	if slices.ContainsFunc(before.Reach, func(r hub.Reachable) bool { return r.Name == *as }) {
+		if l, print, styled := look.Of(stdout); styled {
+			print(l.Good.Render("✓ ") + "Saved the new address of " + l.Bold.Render(look.Clean(*as)) + ".\n")
+			return 0
+		}
 		fmt.Fprintln(stdout, "Saved the new address of "+look.Clean(*as)+".")
 		return 0
 	}
-	check := ""
+	checkCode := ""
 	if after, e := c.State(); e == nil {
 		if i := slices.IndexFunc(after.Pending, func(p hub.PendingLink) bool { return p.Name == *as }); i >= 0 && after.Pending[i].Check != "" {
-			check = "Check code: " + look.Clean(after.Pending[i].Check) + ". Verify this code out of band."
+			checkCode = look.Clean(after.Pending[i].Check)
 		}
 	}
 	if l, print, ok := look.Of(stdout); ok {
-		if check != "" {
-			check = "    " + check + "\n"
+		check := ""
+		if checkCode != "" {
+			check = "    " + l.Dim.Render("Check code: ") + l.Bold.Render(checkCode) + l.Dim.Render(". Verify this code out of band.") + "\n"
 		}
 		print("\n  " + l.Good.Render("✓ ") + "Requested connection to " + look.Clean(*as) + "'s hub.\n    " + l.Dim.Render("Waiting for approval. Check status with: actum hub --terminal") + "\n" + check)
 		return 0
 	}
 	fmt.Fprintln(stdout, "Request sent. Waiting for approval; check status in actum hub --terminal.")
-	if check != "" {
-		fmt.Fprintln(stdout, check)
+	if checkCode != "" {
+		fmt.Fprintln(stdout, "Check code: "+checkCode+". Verify this code out of band.")
 	}
 	return 0
 }

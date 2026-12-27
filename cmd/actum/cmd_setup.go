@@ -34,7 +34,7 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 	agentFilter := fs.String("agent", "", "only set up or remove one harness (e.g. claude, antigravity, codex, gemini, opencode, cursor)")
 	remove := fs.Bool("remove", false, "remove the plugins")
 	yes := fs.Bool("yes", false, "do not ask")
-	pos, code := parseArgs(fs, args, stderr)
+	pos, code := parseArgs(fs, args, stdout, stderr)
 	if code >= 0 {
 		return code
 	}
@@ -45,9 +45,15 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 	if err != nil {
 		return sessionFailed(asErr(err), stderr)
 	}
+	el, eprint, estyled := look.Of(stderr)
 	if !*remove { // the skills call actum by name, so the name must lead here
 		if problem := onPath(self); problem != "" {
-			fmt.Fprintf(stderr, "No changes made: %s.\nPut %s first on PATH, or replace the old actum binary, then run setup again.\n", problem, filepath.Dir(self))
+			if estyled {
+				eprint(el.Bad.Bold(true).Render("✗ No changes made: ") + problem + ".\n" +
+					el.Dim.Render("Put "+filepath.Dir(self)+" first on PATH, or replace the old actum binary, then run setup again.") + "\n")
+			} else {
+				fmt.Fprintf(stderr, "No changes made: %s.\nPut %s first on PATH, or replace the old actum binary, then run setup again.\n", problem, filepath.Dir(self))
+			}
 			return 1
 		}
 	}
@@ -94,7 +100,11 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 		}
 		if a.check != nil {
 			if err := a.check(); err != nil {
-				fmt.Fprintf(stderr, "%s is skipped: %v.\n", a.name, err)
+				if estyled {
+					eprint(el.Dim.Render("· ") + el.Bold.Render(a.name) + el.Dim.Render(" is skipped: "+err.Error()+".") + "\n")
+				} else {
+					fmt.Fprintf(stderr, "%s is skipped: %v.\n", a.name, err)
+				}
 				code = 1
 				continue
 			}
@@ -185,7 +195,11 @@ next:
 			cmd := exec.Command(a.path, c...)
 			cmd.Stdout, cmd.Stderr = stdout, stderr
 			if err := cmd.Run(); err != nil {
-				fmt.Fprintf(stderr, "failed: %s (%v)\n", commandLine(a.program, c), err)
+				if estyled {
+					eprint(el.Bad.Bold(true).Render("✗ failed: ") + commandLine(a.program, c) + " " + el.Dim.Render("("+err.Error()+")") + "\n")
+				} else {
+					fmt.Fprintf(stderr, "failed: %s (%v)\n", commandLine(a.program, c), err)
+				}
 				code, failed = 1, true
 				if !*remove { // the next command needs this one; a removal tries them all
 					break
