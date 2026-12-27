@@ -16,7 +16,7 @@ import (
 	"github.com/toxice/actum/internal/program"
 )
 
-const version = "0.5.0"
+const version = "0.5.1"
 
 const usage = `Actum ` + version + ` - local hub for coding agents and sandboxed .act tools
 
