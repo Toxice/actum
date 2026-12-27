@@ -286,6 +286,52 @@ func (h *Hub) ensureDoor() *door {
 	return h.ensureDoorLocked()
 }
 
+// ProjectPeer summarizes one teammate paired in the active Actumfile project.
+type ProjectPeer struct {
+	Name    string `json:"name"`
+	Role    string `json:"role"`
+	Paused  bool   `json:"paused,omitempty"`
+	Online  bool   `json:"online"`
+	PerHour int    `json:"per_hour"`
+	Actions int    `json:"actions"`
+}
+
+// ProjectOverview combines the active project status with its paired peers and shared sessions.
+type ProjectOverview struct {
+	ProjectStatus
+	Peers    []ProjectPeer  `json:"peers,omitempty"`
+	Sessions []Session      `json:"sessions,omitempty"`
+	Remote   []RemotePerson `json:"remote,omitempty"`
+}
+
+// ProjectOverview returns the full status view used by `actum status` and GET /api/project/status.
+func (h *Hub) ProjectOverview() ProjectOverview {
+	ov := ProjectOverview{ProjectStatus: h.ActiveProject()}
+	if h.talks != nil {
+		ov.Sessions, _ = h.talks.Snapshot()
+		ov.Remote = h.talks.People()
+	}
+	onlineBy := map[string]bool{}
+	for _, rp := range ov.Remote {
+		if rp.Online {
+			onlineBy[rp.Name] = true
+		}
+	}
+	if ov.Active {
+		for _, c := range h.book.ConnectionsFor(ov.ID) {
+			ov.Peers = append(ov.Peers, ProjectPeer{
+				Name:    c.Name,
+				Role:    c.Role,
+				Paused:  c.Paused,
+				Online:  onlineBy[c.Name],
+				PerHour: c.PerHour,
+				Actions: len(c.Allowed),
+			})
+		}
+	}
+	return ov
+}
+
 // DoorSealedHandler exposes the door's sealed handler for relay wiring and tests.
 func (h *Hub) DoorSealedHandler() relay.EnvelopeHandler {
 	return h.ensureDoor()

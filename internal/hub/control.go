@@ -351,6 +351,7 @@ func (h *Hub) control() http.Handler {
 		respond(w, done, e)
 	})
 	h.talkRoutes(keyed)
+	h.projectRoutes(keyed)
 	keyed("/api/", func(w http.ResponseWriter, _ *http.Request) { nothingHere(w) })
 	mux.HandleFunc("/", h.pageFile)
 

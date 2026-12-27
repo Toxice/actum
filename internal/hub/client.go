@@ -264,3 +264,69 @@ func (c *Client) Answer(talk, how string, seen []string) *errs.Error {
 func (c *Client) Write(talk, text string) *errs.Error {
 	return c.call("POST", "/api/talks/"+url.PathEscape(talk)+"/write", writeForm{text}, nil)
 }
+
+// MountProject mounts an approved Actumfile project on the running hub.
+func (c *Client) MountProject(path string, allowInsecureLocalRelay bool) (ProjectStatus, *errs.Error) {
+	var got ProjectStatus
+	e := c.call("POST", "/api/project/mount", mountProjectForm{Path: path, AllowInsecureLocalRelay: allowInsecureLocalRelay}, &got)
+	return got, e
+}
+
+// UnmountProject unmounts the currently active Actumfile project on the running hub.
+func (c *Client) UnmountProject() *errs.Error {
+	return c.call("POST", "/api/project/unmount", nil, nil)
+}
+
+// ProjectStatus returns the active Actumfile project status, paired peers, and shared sessions.
+func (c *Client) ProjectStatus() (ProjectOverview, *errs.Error) {
+	var got ProjectOverview
+	e := c.call("GET", "/api/project/status", nil, &got)
+	return got, e
+}
+
+// UnpairProject revokes a teammate for the active Actumfile project.
+func (c *Client) UnpairProject(name string) *errs.Error {
+	return c.call("DELETE", "/api/project/peers/"+url.PathEscape(name), nil, nil)
+}
+
+// PairCreate generates a 15-minute single-use pairing code for the active project and role.
+func (c *Client) PairCreate(role, asName string) (PairInvite, *errs.Error) {
+	var got PairInvite
+	e := c.call("POST", "/api/pair/create", pairCreateForm{Role: role, As: asName}, &got)
+	return got, e
+}
+
+// PairWatch checks the current status of an inviter pairing.
+func (c *Client) PairWatch(id string) (PairView, *errs.Error) {
+	var got PairView
+	e := c.call("GET", "/api/pair/"+url.PathEscape(id), nil, &got)
+	return got, e
+}
+
+// PairConfirmInviter records the inviter's confirm or refuse decision.
+func (c *Client) PairConfirmInviter(id, localName string, confirm bool) (PairView, *errs.Error) {
+	var got PairView
+	e := c.call("POST", "/api/pair/"+url.PathEscape(id)+"/confirm", pairConfirmInviterForm{LocalName: localName, Confirm: confirm}, &got)
+	return got, e
+}
+
+// PairPropose initiates a sealed pairing proposal to the inviter's hub.
+func (c *Client) PairPropose(ctx context.Context, code, asName, role string) (PairView, *errs.Error) {
+	var got PairView
+	e := c.callContext(ctx, "POST", "/api/pair/propose", pairProposeControlForm{Code: code, As: asName, Role: role}, &got)
+	return got, e
+}
+
+// PairConfirmJoiner sends the joiner's confirm or refuse decision to the inviter.
+func (c *Client) PairConfirmJoiner(ctx context.Context, id string, confirm bool) (PairView, *errs.Error) {
+	var got PairView
+	e := c.callContext(ctx, "POST", "/api/pair/"+url.PathEscape(id)+"/commit", pairCommitJoinerForm{Confirm: confirm}, &got)
+	return got, e
+}
+
+// PairPollJoiner polls the inviter for the final pairing decision.
+func (c *Client) PairPollJoiner(ctx context.Context, id string) (PairView, *errs.Error) {
+	var got PairView
+	e := c.callContext(ctx, "GET", "/api/pair/"+url.PathEscape(id)+"/poll", nil, &got)
+	return got, e
+}

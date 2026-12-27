@@ -57,6 +57,7 @@ func (h *Hub) door() http.Handler {
 	mux := http.NewServeMux()
 	for path, serve := range map[string]func(*http.Request, *sealedCall) sealedReply{
 		"/connect": d.connect, "/connect/status": d.status, "/connect/moved": d.moved,
+		"/pair/propose": d.pairPropose, "/pair/commit": d.pairCommit, "/pair/status": d.pairStatus,
 	} {
 		mux.HandleFunc("POST "+path, d.sealed(path, sealedRoute{most: connectBody, serve: serve}))
 	}

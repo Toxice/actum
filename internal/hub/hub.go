@@ -82,6 +82,8 @@ type Hub struct {
 	doorInst     *door
 	meetWakeOnce sync.Once
 	meetWake     chan struct{}
+	pairOnce     sync.Once
+	pairSt       *pairStore
 }
 
 const (
