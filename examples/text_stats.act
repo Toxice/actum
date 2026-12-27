@@ -1,0 +1,25 @@
+// Gives a text to a small Python script, text_stats.py, and returns what it counted.
+// Needs Python. Run: actum run text_stats.act text_stats text="Bees dance. Other bees watch the dance."
+server "text_stats" { description = "Facts about a text" }
+
+action "text_stats" {
+  description = "Count the words and sentences of a text, and find its most used words."
+  input { text: str "The text to look at" }
+  output {
+    words:     int       "How many words"
+    sentences: int       "How many sentences"
+    top_words: list<str> "The three most used words of 4 letters or more"
+  }
+  // stdin, not an argument: a long text fits, and nothing in it is read as an option.
+  do { RUN("python", ["text_stats.py"]).stdin(input.text).timeout(10s).json() }
+}
+
+test "the script's JSON becomes the answer" {
+  mock RUN "python" = {words: 7, sentences: 2, top_words: ["bees", "dance", "other"]}
+  expect text_stats(text: "Bees dance. Other bees watch the dance.").words == 7
+}
+
+test "a script that breaks is reported" {
+  mock RUN "python" fails "run_failed"
+  expect text_stats(text: "Hello.") fails "run_failed"
+}
