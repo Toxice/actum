@@ -299,4 +299,5 @@ Each has tests with every outside call mocked.
 ## Learn more
 
 - [The agent guide](../internal/guide/guide.md), also `actum guide`.
-- [The v2 design](superpowers/specs/2026-12-21-actum-v2-design.md), and [the decisions made while building it](v2-rulings.md).
+- [The full language reference](../internal/guide/full.md), also `actum guide --full`.
+- [Syntax guide and examples](../examples/README.md).
