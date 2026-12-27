@@ -17,7 +17,6 @@ import (
 	"github.com/toxice/actum/internal/a2a"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/interp"
-	"github.com/toxice/actum/internal/seal"
 	"github.com/toxice/actum/internal/serve"
 )
 
@@ -52,16 +51,20 @@ type keyed func(w http.ResponseWriter, r *http.Request, c Connection, key string
 
 func (h *Hub) door() http.Handler {
 	d := &door{Hub: h, held: map[string]int{}}
+	h.projMu.Lock()
+	h.doorInst = d
+	h.projMu.Unlock()
 	mux := http.NewServeMux()
 	for path, serve := range map[string]func(*http.Request, *sealedCall) sealedReply{
 		"/connect": d.connect, "/connect/status": d.status, "/connect/moved": d.moved,
+		"/pair/propose": d.pairPropose, "/pair/commit": d.pairCommit, "/pair/status": d.pairStatus,
 	} {
 		mux.HandleFunc("POST "+path, d.sealed(path, sealedRoute{most: connectBody, serve: serve}))
 	}
 	mux.HandleFunc("GET /hello", d.hello)
 	mux.HandleFunc("GET /offers", d.withKey(d.offers))
-	mux.HandleFunc("POST /sessions", d.sealed("/sessions", sealedRoute{most: callBody, once: true, serve: d.sessions,
-		who: func(head seal.Head) (Connection, bool) { return d.book.WhoSession(head.Key) }}))
+	mux.HandleFunc("POST /sessions", d.sealed("/sessions", sealedRoute{most: callBody, once: true, serve: d.sessions, who: d.whoSession}))
+	mux.HandleFunc("POST /rpc", d.sealed("/rpc", sealedRoute{most: callBody, once: true, serve: d.rpc, who: d.whoAction}))
 	mux.HandleFunc("GET /.well-known/agent-card.json", d.sessionCard)
 	mux.HandleFunc("GET "+actionRoute+"/.well-known/agent-card.json", address(d.card))
 	mux.HandleFunc(actionRoute, address(d.withKey(d.call)))
@@ -153,16 +156,17 @@ func (d *door) withKey(next keyed) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		key := serve.Bearer(r)
 		c, ok := d.book.Who(key)
-		if !ok {
+		if !ok || !d.projectAllowed(c) {
 			d.badKeyGiven(key)
 			unauthorized(w)
 			return
 		}
-		if !d.enter(c.Name) {
+		ck := callKey(c.Project, c.Name)
+		if !d.enter(ck) {
 			tooMany(w, busyRetry, "too many requests are in progress")
 			return
 		}
-		defer d.leave(c.Name)
+		defer d.leave(ck)
 		next(w, r, c, key)
 	}
 }
@@ -213,7 +217,7 @@ func (d *door) call(w http.ResponseWriter, r *http.Request, c Connection, key st
 	// the body may take long to arrive, so the key and the tick are looked at again when a task starts
 	allowed := func() bool {
 		now, ok := d.book.Who(key)
-		if !ok || now.Name != c.Name {
+		if !ok || !d.projectAllowed(now) || now.Project != c.Project || now.Name != c.Name {
 			return false
 		}
 		again, ok := d.may(now, agent, action)
@@ -225,19 +229,20 @@ func (d *door) call(w http.ResponseWriter, r *http.Request, c Connection, key st
 		}
 		d.activity.Add(e)
 	}
-	b := counted{d.tasks.For(rt, agent, action, c.Name, allowed, done), d.book, c.Name}
+	b := counted{d.tasks.For(rt, agent, action, c.Name, allowed, done), d.book, c.Project, c.Name}
 	serve.A2AHandler(rt, b, callBody).ServeHTTP(w, r)
 }
 
 // counted takes one call of the hour for each message; reading and cancelling are free.
 type counted struct {
 	serve.Backend
-	book *Book
-	conn string
+	book    *Book
+	project string
+	conn    string
 }
 
 func (b counted) Send(r *http.Request, m a2a.Message, now bool) (a2a.Task, *serve.RPCError) {
-	if _, retry, ok := b.book.Take(b.conn); !ok {
+	if _, retry, ok := b.book.TakeProject(b.project, b.conn); !ok {
 		if retry <= 0 { // removed or paused a moment ago
 			return a2a.Task{}, &serve.RPCError{Code: serve.RPCUnsupported, Message: "this connection may not call this action", Status: http.StatusUnauthorized}
 		}
@@ -246,13 +251,17 @@ func (b counted) Send(r *http.Request, m a2a.Message, now bool) (a2a.Task, *serv
 	}
 	t, bad := b.Backend.Send(r, m, now)
 	if bad == ErrBusy {
-		b.book.GiveBack(b.conn)
+		b.book.GiveBackProject(b.project, b.conn)
 	}
 	return t, bad
 }
 
 // offers is what the connection may use now.
 func (d *door) offers(w http.ResponseWriter, _ *http.Request, c Connection, _ string) {
+	answer(w, http.StatusOK, map[string]any{"actions": d.offersList(c)})
+}
+
+func (d *door) offersList(c Connection) []json.RawMessage {
 	out := []json.RawMessage{}
 	for _, a := range d.agents.List() {
 		for _, o := range a.Actions {
@@ -266,14 +275,14 @@ func (d *door) offers(w http.ResponseWriter, _ *http.Request, c Connection, _ st
 			}
 		}
 	}
-	answer(w, http.StatusOK, map[string]any{"actions": out})
+	return out
 }
 
 // card is the full card for who may call the action, else the bare one, which is built from the request only.
 func (d *door) card(w http.ResponseWriter, r *http.Request) {
 	agent, action := r.PathValue("agent"), r.PathValue("action")
 	url := serve.BaseURL(r) + "/agents/" + agent + "/" + action
-	if c, ok := d.book.Who(serve.Bearer(r)); ok {
+	if c, ok := d.book.Who(serve.Bearer(r)); ok && d.projectAllowed(c) {
 		if rt, ok := d.may(c, agent, action); ok {
 			b, err := json.Marshal(a2a.BuildCard(rt.Prog, action, url, true))
 			if s := []byte(rt.ScrubText(string(b))); err == nil && json.Valid(s) {

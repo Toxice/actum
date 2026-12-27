@@ -231,6 +231,81 @@ var cmdHelps = map[string]helpSpec{
 			"actum guide --full",
 		},
 	},
+	"up": {
+		Name:    "up",
+		Summary: "mount an Actumfile project, its .act tools, and blind E2E relay until Ctrl+C",
+		Usage:   "actum up [-f Actumfile] [--port N] [--no-browser]",
+		Flags: [][2]string{
+			{"-f <path>", "Path to the Actumfile (default: Actumfile)"},
+			{"--port <N>", "Control port if starting an in-process hub (default 7717)"},
+			{"--no-browser", "Do not open the hub control page in a browser"},
+			{"--allow-insecure-local-relay", "Allow http:// loopback relay URLs for local development"},
+		},
+		Examples: []string{
+			"actum up",
+			"actum up -f ./Actumfile",
+		},
+	},
+	"approve": {
+		Name:    "approve",
+		Summary: "review and approve an Actumfile and its .act files after initial clone or drift",
+		Usage:   "actum approve [-f Actumfile]",
+		Flags: [][2]string{
+			{"-f <path>", "Path to the Actumfile (default: Actumfile)"},
+			{"--allow-insecure-local-relay", "Allow http:// loopback relay URLs for local development"},
+		},
+		Examples: []string{
+			"actum approve",
+			"actum approve -f ./Actumfile",
+		},
+	},
+	"pair": {
+		Name:    "pair",
+		Summary: "mutually pair two Actum hubs for the active project with a 12-char check code",
+		Usage:   "actum pair --role <role> [--as <name>]\n  actum pair <code> --as <name> --role <role>",
+		Flags: [][2]string{
+			{"--role <role>", "Role declared in Actumfile to assign to this teammate"},
+			{"--as <name>", "Local snake_case name for this teammate"},
+		},
+		Examples: []string{
+			"actum pair --role teammate --as bob",
+			"actum pair actum-pair://v1/... --as alice --role teammate",
+		},
+	},
+	"unpair": {
+		Name:    "unpair",
+		Summary: "revoke a teammate's access for the active Actumfile project",
+		Usage:   "actum unpair <name>",
+		Examples: []string{
+			"actum unpair bob",
+		},
+	},
+	"status": {
+		Name:    "status",
+		Summary: "show the active Actumfile project, relay connectivity, paired teammates, tools, and sessions",
+		Usage:   "actum status",
+		Examples: []string{
+			"actum status",
+		},
+	},
+	"relay": {
+		Name:    "relay",
+		Summary: "run a standalone, stateless blind E2E relay server for Actum hubs",
+		Usage:   "actum relay [--listen :8443] [--public-url https://...] [--allow-key <key>] [--allow-keys-file <path>]",
+		Flags: [][2]string{
+			{"--listen <addr>", "Address to listen on (default :8443)"},
+			{"--public-url <url>", "Canonical origin bound into HPKE auth challenges (e.g. https://relay.example.com)"},
+			{"--allow-key <key>", "Restrict relay usage to listed 43-char hub public keys (repeatable)"},
+			{"--allow-keys-file <path>", "File of newline-separated allowed hub public keys"},
+			{"--max-body <bytes>", "Maximum sealed envelope size in bytes (default 2 MiB)"},
+			{"--rate-per-min <N>", "Per-IP rate limit on /auth/start and /send (default 240)"},
+			{"--trust-proxy", "Honour X-Forwarded-For when behind a reverse proxy"},
+		},
+		Examples: []string{
+			"actum relay --listen :8443 --public-url https://relay.example.com",
+			"actum relay --listen 127.0.0.1:8443",
+		},
+	},
 }
 
 func printCmdHelp(w io.Writer, name string) {

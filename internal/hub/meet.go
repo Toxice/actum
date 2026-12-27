@@ -91,8 +91,8 @@ func (d *door) sessions(r *http.Request, c *sealedCall) sealedReply {
 }
 
 func (d *door) stillHolds(c *sealedCall) bool {
-	now, ok := d.book.WhoSession(c.head.Key)
-	return ok && now.Name == c.conn.Name
+	now, ok := d.whoSession(c.head)
+	return ok && now.Project == c.conn.Project && now.Name == c.conn.Name
 }
 
 // message takes one message, and one call of the hour.
@@ -119,7 +119,7 @@ func (d *door) message(c Connection, id, params json.RawMessage) sealedReply {
 		r.Retry = serve.Seconds(retry)
 		return r
 	}
-	if _, retry, ok := d.book.Take(conn); !ok {
+	if _, retry, ok := d.book.TakeProject(c.Project, conn); !ok {
 		if retry <= 0 { // removed or paused a moment ago
 			return sayError(http.StatusUnauthorized, "unauthorized")
 		}
@@ -133,10 +133,10 @@ func (d *door) message(c Connection, id, params json.RawMessage) sealedReply {
 	case final(e.Code):
 		return rpcRefuse(http.StatusOK, id, e.Code)
 	case e.Code == "too_many_requests": // of the conversation: its retries must not use up the hour
-		d.book.GiveBack(conn)
+		d.book.GiveBackProject(c.Project, conn)
 		return busy(hourRetry)
 	default:
-		d.book.GiveBack(conn)
+		d.book.GiveBackProject(c.Project, conn)
 		return rpcRefuse(http.StatusInternalServerError, id, "internal_error")
 	}
 }
@@ -170,8 +170,9 @@ func (d *door) fetch(r *http.Request, c *sealedCall, id, params json.RawMessage)
 	return rpcAnswer(http.StatusOK, id, "result", fetched{messages, offered, sum})
 }
 
-// meet keeps one loop for each entry of reach.json, until ctx ends.
+// meet keeps one loop for each active entry of reach.json (legacy global + mounted project), until ctx ends.
 func (h *Hub) meet(ctx context.Context) {
+	h.meetWakeOnce.Do(func() { h.meetWake = make(chan struct{}, 1) })
 	type loop struct {
 		reach peers.Reach
 		stop  context.CancelFunc
@@ -180,24 +181,28 @@ func (h *Hub) meet(ctx context.Context) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	for {
-		if list, err := peers.List(h.dir); err == nil { // a damaged file shows as a problem in State
-			for name, l := range running {
+		if list, err := peers.ListActive(h.dir, h.activeProjectID()); err == nil { // a damaged file shows as a problem in State
+			for k, l := range running {
 				if !slices.Contains(list, l.reach) {
 					l.stop()
-					delete(running, name)
+					delete(running, k)
 				}
 			}
 			for _, r := range list {
-				if _, ok := running[r.Name]; !ok && goodName(r.Name) && r.SessionKey != "" { // without one it is from before 0.4
+				k := callKey(r.Project, r.Name)
+				if _, ok := running[k]; !ok && goodName(r.Name) && r.SessionKey != "" { // without one it is from before 0.4
 					child, stop := context.WithCancel(ctx)
-					running[r.Name] = loop{r, stop}
+					running[k] = loop{r, stop}
 					wg.Go(func() { h.fetching(child, r) })
 					wg.Go(func() { h.posting(child, r) })
 				}
 			}
 		}
-		if !pause(ctx, meetScan) {
+		select {
+		case <-ctx.Done():
 			return // which ended the children too
+		case <-h.meetWake:
+		case <-time.After(meetScan):
 		}
 	}
 }
@@ -212,10 +217,10 @@ func pause(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// pausedByUs says whether the user paused the connection of name: then nothing goes there or comes from there.
-func (h *Hub) pausedByUs(name string) bool {
+// pausedByUs says whether the user paused the connection of (project, name): then nothing goes there or comes from there.
+func (h *Hub) pausedByUs(project, name string) bool {
 	conns, _, _ := h.book.Snapshot()
-	return slices.ContainsFunc(conns, func(c Connection) bool { return c.Name == name && c.Paused })
+	return slices.ContainsFunc(conns, func(c Connection) bool { return c.Project == project && c.Name == name && c.Paused })
 }
 
 // heardBack is what the other hub did with one request. ok: it gave a result. code: its last word about a message.
@@ -235,7 +240,7 @@ func (h *Hub) ask(ctx context.Context, r peers.Reach, method string, params any,
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	reply, sealed, err := h.toSealed(ctx, a2a.NoRedirect, r.URL, "/sessions", r.HubKey, seal.Head{Key: r.SessionKey, Version: a2aVersion, Extensions: sessionsURI}, body, meetAnswer)
+	reply, sealed, err := h.toSealedPeer(ctx, a2a.NoRedirect, r, "/sessions", seal.Head{Key: r.SessionKey, Version: a2aVersion, Extensions: sessionsURI}, body, meetAnswer)
 	if err != nil {
 		return s
 	}
@@ -335,7 +340,7 @@ func (h *Hub) fetching(ctx context.Context, r peers.Reach) {
 	var known string
 	var b backoff
 	for ctx.Err() == nil {
-		if h.pausedByUs(r.Name) {
+		if h.pausedByUs(r.Project, r.Name) {
 			h.talks.Lost(r.Name, h.now())
 			pause(ctx, meetScan)
 			continue
@@ -359,7 +364,7 @@ func (h *Hub) fetching(ctx context.Context, r peers.Reach) {
 		ours := !s.ok && held.Err() != nil
 		cancel()
 		done()
-		switch now, e := peers.Find(h.dir, r.Name); {
+		switch now, e := peers.FindProject(h.dir, r.Project, r.Name); {
 		case ours:
 			pause(ctx, meetGap)
 		case !s.ok:
@@ -367,7 +372,7 @@ func (h *Hub) fetching(ctx context.Context, r peers.Reach) {
 				h.talks.Lost(r.Name, asked)
 			}
 			pause(ctx, b.after(s))
-		case e != nil || now != r || h.pausedByUs(r.Name): // forgotten or paused while it was held
+		case e != nil || now != r || h.pausedByUs(r.Project, r.Name): // forgotten or paused while it was held
 			pause(ctx, meetGap)
 		default:
 			var left bool
@@ -427,7 +432,7 @@ func (h *Hub) posting(ctx context.Context, r peers.Reach) {
 	var b backoff
 	for ctx.Err() == nil {
 		var list []Parcel
-		if !h.pausedByUs(r.Name) {
+		if !h.pausedByUs(r.Project, r.Name) {
 			list = h.talks.Outgoing(r.Name)
 		}
 		if len(list) == 0 {
@@ -439,7 +444,7 @@ func (h *Hub) posting(ctx context.Context, r peers.Reach) {
 			continue
 		}
 		// reach.json is read again only now and then by meet: a forgotten or changed entry gets nothing
-		if now, e := peers.Find(h.dir, r.Name); e != nil || now != r {
+		if now, e := peers.FindProject(h.dir, r.Project, r.Name); e != nil || now != r {
 			pause(ctx, meetScan)
 			continue
 		}

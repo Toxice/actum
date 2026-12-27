@@ -82,6 +82,15 @@ type Agents struct {
 // NewAgents loads and starts every file. A file that cannot run is listed as broken, under its file name.
 func NewAgents(files []string, open func(file string) (*interp.Runtime, string, []*errs.Error)) *Agents {
 	a := &Agents{open: open, drainWait: 5 * time.Second}
+	a.all = buildLoaded(files)
+	for _, l := range a.all {
+		a.load(l, true) // the problems are listed
+	}
+	return a
+}
+
+func buildLoaded(files []string) []*loaded {
+	var all []*loaded
 	seen := map[string]bool{}
 	for _, file := range files {
 		if abs, err := filepath.Abs(file); err == nil {
@@ -93,17 +102,17 @@ func NewAgents(files []string, open func(file string) (*interp.Runtime, string, 
 		}
 		if !seen[key] {
 			seen[key] = true
-			a.all = append(a.all, &loaded{file: file})
+			all = append(all, &loaded{file: file})
 		}
 	}
 	// a label has a dot, so it can never equal a server name
 	short := func(file string) string { return filepath.Base(filepath.Dir(file)) + "/" + filepath.Base(file) }
 	bases, shorts := map[string]int{}, map[string]int{}
-	for _, l := range a.all {
+	for _, l := range all {
 		bases[filepath.Base(l.file)]++
 		shorts[short(l.file)]++
 	}
-	for _, l := range a.all {
+	for _, l := range all {
 		switch {
 		case bases[filepath.Base(l.file)] == 1:
 			l.label = filepath.Base(l.file)
@@ -113,10 +122,43 @@ func NewAgents(files []string, open func(file string) (*interp.Runtime, string, 
 			l.label = filepath.ToSlash(l.file)
 		}
 	}
-	for _, l := range a.all {
-		a.load(l, true) // the problems are listed
+	return all
+}
+
+// Replace swaps the running agent set to files (used by MountProject/UnmountProject) without closing Agents
+// permanently and without calling forget on inactive projects. It returns the previous file paths.
+func (a *Agents) Replace(files []string) []string {
+	a.mu.Lock()
+	old := a.all
+	prevFiles := make([]string, 0, len(old))
+	for _, l := range old {
+		prevFiles = append(prevFiles, l.file)
 	}
-	return a
+	a.all = nil
+	a.mu.Unlock()
+
+	for _, l := range old {
+		l.op.Lock()
+		a.halt(l)
+		l.op.Unlock()
+	}
+
+	next := buildLoaded(files)
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return prevFiles
+	}
+	a.all = next
+	a.mu.Unlock()
+
+	prevForget := a.forget
+	a.forget = nil // mounting/unmounting a project must never wipe ticks from inactive projects
+	for _, l := range next {
+		a.load(l, true)
+	}
+	a.forget = prevForget
+	return prevFiles
 }
 
 // List is every file, in the order given.

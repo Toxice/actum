@@ -157,9 +157,26 @@ type Talks struct {
 	failed, woke  map[string]tries           // by session id: of its oldest message that was pushed, its newest that woke it
 	remote        map[string][]RemoteSession // by person: theirs that we may reach. Not saved
 	heard         map[string]time.Time       // by person: when their hub was last in touch; zero after it did not answer
-	ctx           context.Context            // ends when Close is called
+	autoExpose    func(person string, s Session) bool
+	ctx           context.Context // ends when Close is called
 	stop          context.CancelFunc
 	pushes        sync.WaitGroup
+}
+
+// SetAutoExpose installs a lock-free predicate reporting whether person may reach session s through an active
+// Actumfile project. Pass nil to clear auto-exposure (e.g., on UnmountProject).
+func (t *Talks) SetAutoExpose(fn func(person string, s Session) bool) {
+	t.mu.Lock()
+	t.autoExpose = fn
+	t.kick()
+	t.mu.Unlock()
+}
+
+func (t *Talks) canReach(s Session, person string) bool {
+	if slices.Contains(s.People, person) {
+		return true
+	}
+	return t.autoExpose != nil && t.autoExpose(person, s)
 }
 
 // OpenTalks reads dir/talks.json; a damaged one is an error. push writes text to a session that has a Push; an error
@@ -287,7 +304,7 @@ func (t *Talks) kick() {
 	}
 	now := t.now()
 	for _, s := range t.s.sessions {
-		if s.Push != nil && !t.pushing[s.ID] && !t.down[s.ID] && t.failed[s.ID].n < maxTries && t.status(s, now) != "working" && len(t.s.waiting(s.Name)) > 0 {
+		if s.Push != nil && !t.pushing[s.ID] && !t.down[s.ID] && t.failed[s.ID].n < maxTries && t.status(s, now) != "working" && len(t.s.waiting(s.Name, t.autoExpose)) > 0 {
 			t.pushing[s.ID] = true
 			t.pushes.Add(1)
 			go t.pushTo(s.ID)
@@ -312,7 +329,7 @@ func (t *Talks) pushTo(id string) {
 	agents := map[string]string{}
 	if i >= 0 {
 		s = t.s.sessions[i]
-		list = t.s.waiting(s.Name)
+		list = t.s.waiting(s.Name, t.autoExpose)
 		for _, x := range t.s.sessions {
 			agents[x.Name] = x.Agent
 		}
@@ -396,16 +413,19 @@ func (s *talkState) talk(id string) (*talk, *errs.Error) {
 }
 
 // waiting is what name has to get, oldest first. What a person sent is not given out while the session is not ticked
-// for them.
-func (s *talkState) waiting(name string) (list []Message) {
-	var people []string
+// for them (or auto-exposed via an active Actumfile project).
+func (s *talkState) waiting(name string, auto func(person string, x Session) bool) (list []Message) {
+	var sess Session
+	var found bool
 	if i := s.named(name); i >= 0 {
-		people = s.sessions[i].People
+		sess, found = s.sessions[i], true
 	}
 	for _, k := range s.talks {
 		for _, m := range k.Messages {
-			if person, _, far := strings.Cut(m.From, "/"); far && !slices.Contains(people, person) {
-				continue
+			if person, _, far := strings.Cut(m.From, "/"); far {
+				if !found || (!slices.Contains(sess.People, person) && (auto == nil || !auto(person, sess))) {
+					continue
+				}
 			}
 			if m.State == "waiting" && slices.Contains(m.Left, name) && (!k.Stopped || m.From == "") {
 				list = append(list, m.Message)
@@ -487,15 +507,22 @@ func (s *talkState) read(name string, ids []string) {
 // room refuses one more message for a session that has too many to get. What a person sent who may not reach it
 // is not given out, and takes no place.
 func (s *talkState) room(name string) *errs.Error {
-	var people []string
+	return s.roomWith(name, nil)
+}
+
+func (s *talkState) roomWith(name string, auto func(person string, x Session) bool) *errs.Error {
+	var sess Session
+	var found bool
 	if i := s.named(name); i >= 0 {
-		people = s.sessions[i].People
+		sess, found = s.sessions[i], true
 	}
 	n := 0
 	for _, k := range s.talks {
 		for _, m := range k.Messages {
-			if person, _, far := strings.Cut(m.From, "/"); far && !slices.Contains(people, person) {
-				continue
+			if person, _, far := strings.Cut(m.From, "/"); far {
+				if !found || (!slices.Contains(sess.People, person) && (auto == nil || !auto(person, sess))) {
+					continue
+				}
 			}
 			if (m.State == "held" || m.State == "waiting") && slices.Contains(m.Left, name) {
 				n++
@@ -720,7 +747,7 @@ func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
 		var dest Session // stays empty for a session elsewhere: it has no Push, and its own hub holds for it
 		j := -1
 		if person, name, far := strings.Cut(to, "/"); far {
-			if !slices.Contains(s.sessions[i].People, person) {
+			if !t.canReach(s.sessions[i], person) {
 				return errs.New("not_ticked", "this session is not ticked for "+strconv.Quote(person), "ask your user to tick this session for "+person+" in Actum")
 			}
 			if _, ok := t.offer(person, name); !ok && s.between(from, to) < 0 {
@@ -765,7 +792,7 @@ func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
 			seconds := int((time.Hour - now.Sub(oldest) + time.Second - 1) / time.Second)
 			return errs.New("too_many_requests", "this conversation had "+strconv.Itoa(perHour)+" messages in an hour; try again in "+strconv.Itoa(seconds)+" seconds", "wait, then send again")
 		}
-		if e := s.room(to); e != nil {
+		if e := s.roomWith(to, t.autoExpose); e != nil {
 			return e
 		}
 		m := letter{Message: Message{ID: token()[:16], From: from, Text: text, At: now, State: "waiting"}, Left: []string{to}}
@@ -870,7 +897,7 @@ func (t *Talks) Wait(ctx context.Context, id string) (n int, again bool) {
 			return 0, true
 		}
 		if s := t.s.sessions[i]; t.status(s, t.now()) != "working" {
-			if list := t.s.waiting(s.Name); len(list) > 0 {
+			if list := t.s.waiting(s.Name, t.autoExpose); len(list) > 0 {
 				// a wake that no read follows is not repeated for ever
 				w, newest := t.woke[id], list[len(list)-1].ID
 				if w.message != newest {
@@ -905,7 +932,7 @@ func (t *Talks) Take(id string) []Message {
 	if i < 0 {
 		return nil
 	}
-	return s.waiting(s.sessions[i].Name)
+	return s.waiting(s.sessions[i].Name, t.autoExpose)
 }
 
 // Ack marks messages as read by the session. Ids that do not wait for it are ignored.
@@ -991,7 +1018,7 @@ func (t *Talks) Write(id, text string) *errs.Error {
 					return e
 				}
 			}
-			if e := s.room(name); e != nil {
+			if e := s.roomWith(name, t.autoExpose); e != nil {
 				return e
 			}
 		}
