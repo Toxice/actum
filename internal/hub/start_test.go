@@ -65,13 +65,13 @@ func TestReportStyled(t *testing.T) {
 	got, r := screen(t, dir, Options{Files: files, Port: port, Open: true, Version: "0.2.0"})
 	address := "http://127.0.0.1:" + strconv.Itoa(port)
 	for _, want := range []string{
-		"\n  ▀██▄              ActumHub 0.2.0\n",
+		"\n    ▀█▄             Actum 0.2.0\n",
 		"Page      " + address + "  opened in your browser\n",
 		"Outside   Closed.\n",
 		"Agents    calendar\n",
-		"\n  ✗ travel.act was not started\n    Line 2: ",
+		"\n  ✗ travel.act failed to start\n    Line 2: ",
 		"\n    Fix: ",
-		"\n  Once: actum setup. Then run /share in your coding agent (or actum share --tmux <name>)\n  to put a session here.\n  Press Ctrl+C to stop the hub.\n",
+		"\n  Run actum setup once, then /share in your coding agent (or actum share --tmux <name>)\n  to add a session.\n  Press Ctrl+C to stop the hub.\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
@@ -87,13 +87,13 @@ func TestReportStyled(t *testing.T) {
 		t.Fatal(e)
 	}
 	got = ansi.Strip(again.String())
-	for _, want := range []string{"\n  The hub runs already.\n", "Agents    calendar\n", "travel.act was not started", "were not added",
+	for _, want := range []string{"\n  Actum hub is already running.\n", "Agents    calendar\n", "travel.act failed to start", "Skipped the files you named",
 		"Page      sign in with the link below\n", "\n  " + address + "/#login="} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "Ctrl+C") || strings.Index(got, "already") > strings.Index(got, "ActumHub") {
+	if strings.Contains(got, "Ctrl+C") || strings.Index(got, "already") > strings.Index(got, "▀█▄") {
 		t.Error(got)
 	}
 	r.stop()
@@ -129,5 +129,33 @@ func TestStartScreenOpen(t *testing.T) {
 			strings.Contains(got, "A new address can take a minute to work.") != slow {
 			t.Error(checked, got)
 		}
+	}
+}
+
+func TestSplashDynamicWidth(t *testing.T) {
+	old := screenWidth
+	t.Cleanup(func() { screenWidth = old })
+
+	s := State{Agents: []AgentState{
+		{Name: "alpha_service", Status: "running"},
+		{Name: "beta_service", Status: "running"},
+		{Name: "gamma_service", Status: "running"},
+		{Name: "delta_service", Status: "running"},
+		{Name: "epsilon_service", Status: "running"},
+	}}
+	// At 80 columns, the long list is cut to ~50 cells.
+	screenWidth = func(io.Writer) int { return 80 }
+	var narrow string
+	startScreen(Options{Version: "0.4.0"}, look.New(false, true), func(x string) { narrow = x }, "http://127.0.0.1:1/#login=x", s, true)
+	if strings.Contains(ansi.Strip(narrow), "epsilon_service") {
+		t.Errorf("80-col splash should truncate long agent list:\n%s", ansi.Strip(narrow))
+	}
+
+	// At 120 columns, all 5 agent names fit cleanly.
+	screenWidth = func(io.Writer) int { return 120 }
+	var wide string
+	startScreen(Options{Version: "0.4.0"}, look.New(false, true), func(x string) { wide = x }, "http://127.0.0.1:1/#login=x", s, true)
+	if !strings.Contains(ansi.Strip(wide), "epsilon_service") {
+		t.Errorf("120-col splash should show full agent list:\n%s", ansi.Strip(wide))
 	}
 }

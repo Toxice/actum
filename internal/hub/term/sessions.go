@@ -22,7 +22,7 @@ const (
 	boxTime  = time.Second // a box must have been on the screen this long before a yes
 	maxDraft = 16 << 10
 	wide     = 90 // from here the rows have the columns of the large screen
-	notHere  = "(not in English, open the session to read it)"
+	notHere  = "(contains right-to-left text; open the session to read it)"
 )
 
 // foreign is what look.Clean puts for a text it cannot show; it points at the page, which has no sessions.
@@ -244,7 +244,12 @@ func (m *model) sessionKey(k string) (cmd tea.Cmd, done bool) {
 			m.box.at += d.view
 			m.box.early = true
 		case m.clock().Sub(m.box.since) < boxTime:
-			m.box.since = m.clock() // a key that is held down starts the second again each time
+			now := m.clock()
+			if !m.box.lastTap.IsZero() && now.Sub(m.box.lastTap) < 150*time.Millisecond {
+				m.box.since = now // a key held down auto-repeating never slips past the safety delay
+			}
+			m.box.lastTap = now
+			m.box.early = true
 		case d.unsure && m.box.armed != k:
 			m.box.armed, m.box.since = k, m.clock()
 		default:
@@ -262,7 +267,7 @@ func (m *model) sessionKey(k string) (cmd tea.Cmd, done bool) {
 		}
 		how, running, ran := "pause", "Pausing...", "Paused."
 		if talk.State == "paused" {
-			how, running, ran = "go_on", "Going on...", "Goes on."
+			how, running, ran = "go_on", "Resuming...", "Resumed."
 		}
 		c, id := m.c, talk.ID
 		return m.answerWith(running, ran, func() *errs.Error { return c.Answer(id, how, nil) }), true
@@ -398,7 +403,7 @@ func (m *model) inputLine() (string, int) {
 	prompt := "  " + l.Dim.Render(label) + l.Accent.Bold(true).Render("> ")
 	if m.writing == "" {
 		if len(d) == 0 {
-			return prompt + l.Faint.Render("Write to both sessions"), 0
+			return prompt + l.Faint.Render("Message both sessions..."), 0
 		}
 		return prompt + l.Dim.Render(look.Cut(string(d), room)), 0
 	}
@@ -414,11 +419,9 @@ func (m *model) inputLine() (string, int) {
 
 // sessionFoot is the input line, empty where there is none, and the key hints.
 func (m *model) sessionFoot() (input string, keys [][2]string) {
-	leave := "leave"
+	leave := "detach"
 	if m.stops {
-		leave = "stop the hub"
-	} else if m.w >= wide {
-		leave = "leave, the hub stays on"
+		leave = "quit"
 	}
 	r, ok := m.selected()
 	waiting := len(held(r.talk)) > 0
@@ -426,7 +429,7 @@ func (m *model) sessionFoot() (input string, keys [][2]string) {
 	switch {
 	case entering(m.writing):
 		input, _ = m.inputLine()
-		back := "leave"
+		back := "cancel"
 		if m.writing == "@name" {
 			back = "back"
 		}
@@ -436,32 +439,28 @@ func (m *model) sessionFoot() (input string, keys [][2]string) {
 		return input, [][2]string{{"Esc", "close"}}
 	case m.writing != "":
 		input, _ = m.inputLine()
-		keys = [][2]string{{"Enter", "send"}, {"Esc", "leave"}}
-		if k := m.talk(m.writing); k != nil && k.State == "paused" && k.Stopped {
-			keys = append(keys, [2]string{"sending this also goes on", "with the conversation"})
-		}
-		return input, keys
+		return input, [][2]string{{"Enter", "send"}, {"Esc", "cancel"}}
 	case !ok:
-		return "", [][2]string{{"Tab", "next"}, {"?", "all keys"}, {"q", leave}}
+		return "", [][2]string{{"Tab", "next"}, {"?", "keys"}, {"q", leave}}
 	case waiting && open:
+		l := m.look()
 		switch d := m.drawn; {
 		case m.box.early && d != nil && (!d.end || !d.last):
-			return "", [][2]string{{"read to the end", "first"}, {"PgDn", "more"}, {"n", "refuse"}, {"q", leave}}
+			return "  " + l.Dim.Render("Read to the end first (PgDn)."), [][2]string{{"PgDn", "more"}, {"↑↓", "select"}, {"Tab", "next"}, {"?", "keys"}, {"q", leave}}
 		case d != nil && d.end && d.last && m.clock().Sub(m.box.since) < boxTime && m.box.armed == "":
-			return "", [][2]string{{"read it", "first"}, {"n", "refuse"}, {"↑↓", "choose"}, {"Tab", "next"}, {"q", leave}}
+			return "  " + l.Dim.Render("Read message first (1s)"), [][2]string{{"↑↓", "select"}, {"Tab", "next"}, {"?", "keys"}, {"q", leave}}
 		}
-		each := "ask me each time"
-		if r.talk.EachTime {
-			each = "no more asking"
+		if d := m.drawn; d != nil && (!d.end || !d.last) {
+			return "", [][2]string{{"PgDn", "more"}, {"↑↓", "select"}, {"Tab", "next"}, {"?", "keys"}, {"q", leave}}
 		}
-		return "", [][2]string{{"y", "allow"}, {"n", "refuse"}, {"a", each}, {"↑↓", "choose"}, {"Tab", "next"}, {"q", leave}}
+		return "", [][2]string{{"↑↓", "select"}, {"Tab", "next"}, {"?", "keys"}, {"q", leave}}
 	}
-	keys = [][2]string{{"↑↓", "choose"}}
+	keys = [][2]string{{"↑↓", "select"}}
 	if r.talk != nil && open {
 		input, _ = m.inputLine()
 		pause := "pause"
 		if r.talk.State == "paused" {
-			pause = "go on"
+			pause = "resume"
 		}
 		keys = append(keys, [2]string{"Enter", "write"}, [2]string{"p", pause})
 	} else if !open {
@@ -470,30 +469,79 @@ func (m *model) sessionFoot() (input string, keys [][2]string) {
 	if m.w >= wide {
 		keys = append(keys, [2]string{"i", "invite"})
 	}
-	return input, append(keys, [2]string{"Tab", "next"}, [2]string{"?", "all keys"}, [2]string{"q", leave})
+	return input, append(keys, [2]string{"Tab", "next"}, [2]string{"?", "keys"}, [2]string{"q", leave})
 }
 
 /* drawing */
 
+// sessionLayout shares exact column budgets between the Sessions header and rowLine.
+type sessionLayout struct {
+	compact    bool
+	showHeader bool
+	showAgentA bool
+	showWho    bool
+	showAgentB bool
+	nameA      int
+	agentA     int
+	wire       int
+	nameB      int
+	who        int
+	talksCol   int
+}
+
+func sessionCols(w, h int) sessionLayout {
+	switch {
+	case w < narrow:
+		return sessionLayout{compact: true}
+	case w >= wide:
+		// Left prefix " ┃ ● " is 5 cells; nameA(11)+1+agentA(13)+1+wire(11)+2 = 39 -> Talks to at col 44.
+		return sessionLayout{
+			showHeader: h >= 30,
+			showAgentA: true,
+			showWho:    true,
+			showAgentB: true,
+			nameA:      11,
+			agentA:     13,
+			wire:       11,
+			nameB:      16,
+			who:        6,
+			talksCol:   44,
+		}
+	case w >= 76:
+		return sessionLayout{
+			showWho:    true,
+			showAgentB: true,
+			nameA:      13,
+			wire:       8,
+			nameB:      16,
+			who:        6,
+		}
+	default:
+		// 60..75 cols: drop "you" and agent names so rows never clip "you" into "yo…" or pad spaces into "…".
+		// Left prefix (5) + dot (3) + nameA (14) + sp (1) + wire (6) + sp (2) + dot (2) = 33; leave room for Last ("paused" = 6).
+		return sessionLayout{
+			nameA: 14,
+			wire:  6,
+			nameB: max(12, w-42),
+		}
+	}
+}
+
 func (m *model) sessionLines(room int) []string {
 	rows := m.sessionRows()
 	if len(rows) == 0 {
-		return wrap([]string{"", "  No session is shared yet.", "",
-			"  To begin: run actum setup once.", "  Then run /share in your coding agent (or actum share --tmux <name>) to put a session here."}, m.w)
+		return wrap([]string{"", "  No shared sessions.", "",
+			"  Run actum setup once, then /share in your coding agent (or actum share --tmux <name>)."}, m.w)
 	}
 	if m.w < narrow && m.detail {
 		return m.panel(room)
 	}
 	at := max(0, min(m.idx[sessionsTab], len(rows)-1))
+	cols := sessionCols(m.w, m.h)
 	var out []string
-	if m.w >= wide && m.h >= 30 {
+	if cols.showHeader {
 		l := m.look()
-		legend := " working  ○ idle"
-		if slices.ContainsFunc(m.state.Sessions, func(s hub.Session) bool { return s.Status == "away" }) {
-			legend += "  · away"
-		}
-		head := pad("   "+l.Faint.Render("This computer"), 44) + l.Faint.Render("Talks to")
-		head = pad(head, 62) + l.Good.Render("●") + l.Faint.Render(legend)
+		head := pad("   "+l.Faint.Render("This computer"), cols.talksCol) + l.Faint.Render("Talks to")
 		out = append(out, pad(head, m.w-6)+l.Faint.Render("Last"))
 	}
 	n := len(rows)
@@ -579,30 +627,34 @@ func (m *model) rowLine(r sessionRow, sel bool) string {
 	if p, _ := far(r.b); p != "" {
 		who = tidy(show(p))
 	}
+	cols := sessionCols(m.w, m.h)
 	switch {
-	case m.w < narrow:
+	case cols.compact:
 		if r.talk != nil {
 			name += " ╌ " + whose(r.b)
 		}
 		line += on(l.Bold).Render(name)
-	case m.w >= wide:
-		line += cell(l.Bold, name, 11) + sp(1) + cell(l.Dim, tidy(a.Agent), 13) + sp(1)
-		if r.talk == nil {
-			line += on(l.Faint).Render("no conversation yet")
-			break
-		}
-		b := m.session(r.b)
-		line += on(wire).Render(strings.Repeat("╌", 11)) + sp(2) + dot(b.Status) + sp(1) +
-			cell(l.Bold, titled(r.b), 16) + sp(1) + cell(lipgloss.NewStyle(), who, 6) + on(l.Dim).Render(tidy(b.Agent))
 	default:
-		line += cell(l.Bold, name, 13) + sp(1)
+		line += cell(l.Bold, name, cols.nameA) + sp(1)
+		if cols.showAgentA {
+			line += cell(l.Dim, tidy(a.Agent), cols.agentA) + sp(1)
+		}
 		if r.talk == nil {
 			line += on(l.Faint).Render("no conversation yet")
 			break
 		}
 		b := m.session(r.b)
-		line += on(wire).Render(strings.Repeat("╌", 8)) + sp(2) + dot(b.Status) + sp(1) +
-			cell(l.Bold, titled(r.b), 16) + sp(1) + cell(lipgloss.NewStyle(), who, 6) + on(l.Dim).Render(tidy(b.Agent))
+		bName := titled(r.b)
+		if !cols.showWho {
+			bName = whose(r.b)
+		}
+		line += on(wire).Render(strings.Repeat("╌", cols.wire)) + sp(2) + dot(b.Status) + sp(1) + cell(l.Bold, bName, cols.nameB)
+		if cols.showWho {
+			line += sp(1) + cell(lipgloss.NewStyle(), who, cols.who)
+		}
+		if cols.showAgentB {
+			line += on(l.Dim).Render(tidy(b.Agent))
+		}
 	}
 	tail := l.Faint
 	if waits {
@@ -633,7 +685,7 @@ func (m *model) warnings(names ...string) (out []string) {
 	for _, n := range names {
 		s := m.session(n)
 		if s.Blind {
-			out = append(out, titled(n)+": ActumHub cannot see whether this session asks before it acts.")
+			out = append(out, titled(n)+": Actum cannot verify whether this session asks before acting.")
 		}
 		if s.Asks {
 			out = append(out, titled(n)+" can act without asking you: every message to it waits for you.")
@@ -648,9 +700,9 @@ func (m *model) status(k *hub.Talk) string {
 	case k.State == "refused":
 		return "You refused this conversation."
 	case k.State == "paused" && k.Stopped:
-		return "Paused by you. p goes on."
+		return "Paused. Press p to resume."
 	case k.State == "paused":
-		return "Paused after 20 messages. p goes on."
+		return "Auto-paused after 20 messages. Press p to resume."
 	case len(k.Messages) == 0:
 		return ""
 	}
@@ -762,9 +814,10 @@ func author(x hub.Message) string {
 type boxState struct {
 	talk, ids       string
 	width, at, high int
-	early           bool      // y or a was pressed before the end
+	early           bool      // y or a was pressed before the end or before 1s
 	page            string    // what the last page shows, "" while it is not shown
 	since           time.Time // when that page came on the screen
+	lastTap         time.Time // previous early y/a tap, to detect held-down key repeats
 	armed           string    // the key that was pressed once on a text that may not be shown whole
 }
 
@@ -803,7 +856,7 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 	list := held(k)
 	w := min(70, m.w)
 	tw := w - 6
-	small := []string{"Make the window bigger to read what waits for you."}
+	small := []string{"Widen the terminal to read the pending message."}
 	if w < 20 {
 		return wrap(small, m.w)
 	}
@@ -845,7 +898,7 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 	case k.State != "asked":
 		intro = wrote
 		if k.EachTime {
-			foot = []string{"Each message here waits for your yes."}
+			foot = []string{"Each message here requires your approval."}
 		}
 	}
 	foot = append(foot, m.warnings(k.A, k.B)...)
@@ -893,9 +946,9 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 	for i := range dim {
 		dim[i] = l.Dim.Render(dim[i])
 	}
-	// borders, two blanks around the text, one before the buttons, and the buttons
+	// top header rule, two blanks around the text, one before the buttons, and the buttons
 	full := len(dim) == 0
-	r := room - len(head) - len(dim) - 6
+	r := room - len(head) - len(dim) - 5
 	if !full && r >= min(len(content), 3) || full && r+1 >= min(len(content), 3) {
 		full = true
 		if len(dim) == 0 {
@@ -904,7 +957,7 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 	} else {
 		full = false
 		content = append(append(content, ""), dim...) // read with the rest
-		r = room - len(head) - 3
+		r = room - len(head) - 2
 	}
 	total := len(content)
 	r = min(total, r)
@@ -964,5 +1017,5 @@ func (m *model) askedBox(k *hub.Talk, room int) []string {
 	} else {
 		body = append(body, shown...)
 	}
-	return m.boxed("Waits for you", append(body, buttons), true)
+	return m.callout("Approval required", append(body, buttons), true)
 }

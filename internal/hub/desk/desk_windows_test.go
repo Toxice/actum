@@ -20,7 +20,7 @@ func TestShortcuts(t *testing.T) {
 		args   []string
 		show   int
 	}{{f.Menu, args, 1}, {f.Desktop, args, 1}, {f.Login, login, 7}} {
-		got, err := readLink(filepath.Join(c.folder, "ActumHub.lnk"))
+		got, err := readLink(filepath.Join(c.folder, "Actum.lnk"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -35,7 +35,7 @@ func TestNoFilesNoArguments(t *testing.T) {
 	f, o := rig(t)
 	o.Files = nil
 	install(t, o)
-	if got, err := readLink(filepath.Join(f.Menu, "ActumHub.lnk")); err != nil || got.args != "hub" {
+	if got, err := readLink(filepath.Join(f.Menu, "Actum.lnk")); err != nil || got.args != "hub" {
 		t.Fatal(got, err)
 	}
 }

@@ -138,8 +138,8 @@ func TestSessionCommands(t *testing.T) {
 	}
 
 	ok(claude, "", "No other session is shared yet.\n", "people")
-	const shared = ". Your user sees it in ActumHub. Nobody can write to it until your user allows the conversation.\n"
-	if out := ok(claude, "", "", "share", "api_work"); out != `Shared as "api_work"`+shared+"Messages wake this session by themselves once the ActumHub plugin is installed: actum setup\n" {
+	const shared = ". Your user sees it in Actum. Nobody can write to it until your user allows the conversation.\n"
+	if out := ok(claude, "", "", "share", "api_work"); out != `Shared as "api_work"`+shared+"Messages wake this session automatically once the Actum plugin is installed: actum setup\n" {
 		t.Errorf("share: %q", out)
 	}
 	if out := ok(ag, "", "", "share", "web_page"); out != `Shared as "web_page"`+shared {
@@ -152,7 +152,7 @@ func TestSessionCommands(t *testing.T) {
 	if e := c.Mark("claude:c-1", "idle", false); e != nil {
 		t.Fatal(e)
 	}
-	ok(claude, "", "Sent. It waits until your user allows this conversation in ActumHub.\n", "send", "web_page", "which", "fields?")
+	ok(claude, "", "Sent. Waiting for your user to allow this conversation in Actum.\n", "send", "web_page", "which", "fields?")
 	s, e := c.State()
 	if e != nil || len(s.Talks) != 1 || s.Talks[0].Messages[0].Text != "which fields?" {
 		t.Fatal(s.Talks, e)
@@ -386,7 +386,7 @@ func TestReadHandsOutWhatAToolCanShow(t *testing.T) {
 	for _, want := range []struct {
 		first, last string
 		left        int
-	}{{"n0 ", "\n3 more messages wait. Run actum read again.\n", 3}, {"n1 ", "\n1 more message waits. Run actum read again.\n", 1}, {"n3 ", `"your answer"` + "\n", 0}} {
+	}{{"n0 ", "\n3 unread messages left. Run actum read again.\n", 3}, {"n1 ", "\n1 unread message left. Run actum read again.\n", 1}, {"n3 ", `"your answer"` + "\n", 0}} {
 		out, errOut, code := session(t, t.TempDir(), sessionEnv("c-1", ""), "", "read")
 		if code != 0 || !strings.Contains(out, want.first) || !strings.HasSuffix(out, want.last) || len(out) > 24100 {
 			t.Fatal(want, code, len(out), errOut, out[max(0, len(out)-200):])
@@ -402,7 +402,7 @@ func TestHubInASessionGivesNoLink(t *testing.T) {
 	testHub(t)
 	for _, env := range [][]string{sessionEnv("c-1", ""), sessionEnv("", "ab-1")} {
 		out, errOut, code := session(t, t.TempDir(), env, "", "hub", "--no-browser")
-		if code != 0 || strings.Contains(out+errOut, "#login=") || !strings.Contains(out, "The hub runs already.\nHub: http://127.0.0.1:") ||
+		if code != 0 || strings.Contains(out+errOut, "#login=") || !strings.Contains(out, "Actum hub is already running.\nHub: http://127.0.0.1:") ||
 			!strings.Contains(out, "The sign-in link is not shown inside an agent's session.") {
 			t.Error(code, out, errOut)
 		}
@@ -496,7 +496,7 @@ func TestSendToAFriend(t *testing.T) {
 	if out, errOut, _ := session(t, dir, claude, "", "people"); out != "dana/landing_page  Antigravity  idle\ndana/note_1  another agent  idle\n" {
 		t.Errorf("people: %q %q", out, errOut)
 	}
-	if out, errOut, _ := session(t, dir, claude, "", "send", "dana/landing_page", "which", "fields?"); out != "Sent. It waits until your user allows this conversation in ActumHub.\n" {
+	if out, errOut, _ := session(t, dir, claude, "", "send", "dana/landing_page", "which", "fields?"); out != "Sent. Waiting for your user to allow this conversation in Actum.\n" {
 		t.Errorf("send: %q %q", out, errOut)
 	}
 	if _, errOut, code := session(t, dir, claude, "", "send", "dana/landing_page", "it is sk-123456789"); code != 1 || !strings.Contains(errOut, "secret_in_message") {
@@ -551,7 +551,7 @@ func TestShareTmux(t *testing.T) {
 		t.Fatalf("people: exit %d out %q err %q", code, out, errOut)
 	}
 	out, errOut, code = session(t, dir, claude, "", "send", "aider_bot", "check tests")
-	if code != 0 || !strings.Contains(out, "waits until your user allows") {
+	if code != 0 || !strings.Contains(out, "Waiting for your user to allow") {
 		t.Fatalf("send: exit %d out %q err %q", code, out, errOut)
 	}
 	s, e := c.State()
@@ -575,7 +575,7 @@ func TestShareTmux(t *testing.T) {
 	if out, errOut, code := session(t, dir, tmuxEnv, "", "read"); code != 0 || !strings.Contains(out, "Messages arrive here by themselves.") {
 		t.Fatalf("tmux read: exit %d out %q err %q", code, out, errOut)
 	}
-	if out, errOut, code := session(t, dir, tmuxEnv, "", "unshare"); code != 0 || !strings.Contains(out, "not shared") {
+	if out, errOut, code := session(t, dir, tmuxEnv, "", "unshare"); code != 0 || !strings.Contains(out, "Session unshared.") {
 		t.Fatalf("tmux unshare: exit %d out %q err %q", code, out, errOut)
 	}
 	// Missing TMUX_PANE and --target fails cleanly

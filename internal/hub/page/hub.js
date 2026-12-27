@@ -1,5 +1,5 @@
 "use strict";
-// The page of ActumHub. Words from others only ever go in as text.
+// The page of Actum. Words from others only ever go in as text.
 
 const LOGIN = "actum-login", LOGIN_ID = "actum-login-id", OFFERED = "actum-icon-offered";
 const $ = id => document.getElementById(id);
@@ -56,7 +56,7 @@ async function api(method, path, body) {
     res = await fetch(path, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(path === "/api/state" ? 10000 : 50000) });
     data = await res.json();
   } catch {
-    throw { offline: true, message: "ActumHub does not answer.", fix: "Start it with its icon, then try again." };
+    throw { offline: true, message: "Actum does not answer.", fix: "Start it with its icon, then try again." };
   }
   // an old answer must not sign out a login that came after it
   if (res.status === 401 && login === localStorage.getItem(LOGIN)) signOut();
@@ -94,7 +94,7 @@ function view(v) {
   if (shown === v) return;
   shown = v;
   for (const id of ["hub", "signedout", "off"]) $(id).hidden = id !== v;
-  if (v !== "hub") document.title = "ActumHub";
+  if (v !== "hub") document.title = "Actum";
   draw();
 }
 
@@ -174,7 +174,7 @@ const myCheck = (p, who) => p.state === "waiting" && p.check && h("p", { class: 
 function render() {
   if (!state) return;
   const list = people(), asks = state.requests.length;
-  document.title = (asks ? `(${asks}) ` : "") + "ActumHub";
+  document.title = (asks ? `(${asks}) ` : "") + "Actum";
 
   let changed = put($("problems"), state.problems.map(p => h("div", { class: "problem", "data-key": p.code + p.message }, theirs(p.message, "b"), theirs(p.fix))));
 
@@ -227,7 +227,7 @@ function personCard({ name, conn, reach, pending }) {
       h("p", { class: "small uses" }, "Can use: " + (ticks.map(t => pretty(t.split("/")[1])).join(", ") || "nothing yet")));
     if (conn.other) card.append(soft("Not an Actum hub"));
   } else card.append(soft("Cannot reach you"));
-  if (conn?.again || reach?.again) card.append(soft("Remove each other, then connect again: ActumHub changed on one side since you connected."));
+  if (conn?.again || reach?.again) card.append(soft("Remove each other, then connect again: Actum changed on one side since you connected."));
   if (reach?.clock_minutes) card.append(soft(`Your clock and ${who}'s differ by ${reach.clock_minutes} minutes. Nothing is sent until that is fixed.`));
   if (reach) card.append(offerLine(name, who));
   if (pending) card.append(soft({
@@ -578,7 +578,7 @@ $("logins-open").onclick = () => {
   open(d);
   listLogins().catch(e => showError(d.querySelector(".error"), e));
 };
-if (!navigator.userAgent.includes("Windows")) $("offer-title").textContent = "Put ActumHub in your applications?";
+if (!navigator.userAgent.includes("Windows")) $("offer-title").textContent = "Put Actum in your applications?";
 $("offer-add").onclick = () => answerOffer(true);
 $("offer-no").onclick = () => answerOffer(false);
 $("alert-close").onclick = () => showError($("alert"), null);

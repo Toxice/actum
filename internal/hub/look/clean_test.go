@@ -3,10 +3,13 @@ package look
 import "testing"
 
 func TestClean(t *testing.T) {
-	const not = "(not in English, read it on the page)"
+	const rtl = "(contains right-to-left text; open the web UI to read it)"
 	for in, want := range map[string]string{
 		"plain text, 42 + 3 € ok":         "plain text, 42 + 3 € ok",
 		"café Łódź 🎉 👨\u200d👩\u200d👧 ❤️":  "café Łódź 🎉 👨\u200d👩\u200d👧 ❤️",
+		"latency 42 μs, α=0.05":           "latency 42 μs, α=0.05",
+		"привет":                          "привет",
+		"你好":                              "你好",
 		"\x1b[2J\x1b[31mred\x1b[0m":       "red",
 		"\u009b31mred":                    "red",
 		"\x1b]0;title\x07a":               "a",
@@ -20,12 +23,10 @@ func TestClean(t *testing.T) {
 		"a\u200bb\u200dc\ufeffd\u00ade":   "abcde",
 		"one\r\ntwo\n\n\tthree\u2028four": "one two three four",
 		"bad\xff\xfeutf8":                 "badutf8",
-		"hello שלום":                      not,
-		"דנה":                             not,
-		"a \u05be b":                      not,
-		"привет":                          not,
-		"مرحبا":                           not,
-		"你好":                              not,
+		"hello שלום":                      rtl,
+		"דנה":                             rtl,
+		"a \u05be b":                      rtl,
+		"مرحبا":                           rtl,
 		"123 - !?":                        "123 - !?",
 	} {
 		if got := Clean(in); got != want {

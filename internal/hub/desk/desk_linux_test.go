@@ -64,12 +64,12 @@ func TestDesktopFiles(t *testing.T) {
 		f.Desktop: append([]string{o.Exe, "hub"}, o.Files...),
 		f.Login:   append([]string{o.Exe, "hub", "--no-browser"}, o.Files...),
 	} {
-		got := entry(t, filepath.Join(folder, "actumhub.desktop"))
+		got := entry(t, filepath.Join(folder, "actum.desktop"))
 		if have := unquote(t, got["Exec"]); strings.Join(have, "|") != strings.Join(args, "|") {
 			t.Errorf("%s: %q want %q", folder, have, args)
 		}
-		if got["Terminal"] != "true" || got["Type"] != "Application" || got["Name"] != "ActumHub" || got["Path"] != f.Home ||
-			got["Icon"] != filepath.Join(f.Icons, "actumhub.svg") {
+		if got["Terminal"] != "true" || got["Type"] != "Application" || got["Name"] != "Actum" || got["Path"] != f.Home ||
+			got["Icon"] != filepath.Join(f.Icons, "actum.svg") {
 			t.Error(folder, got)
 		}
 	}

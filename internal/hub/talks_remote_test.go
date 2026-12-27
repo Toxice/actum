@@ -55,7 +55,7 @@ func TestTickAndSend(t *testing.T) {
 	tt := newTalks(t, nil)
 	a := tt.claude("api_work")
 	tt.SetRemote("dana", []RemoteSession{{"landing_page", "Antigravity", "idle"}})
-	if _, e := tt.Send(a, far, "x"); e == nil || e.Code != "not_ticked" || e.Fix != "ask your user to tick this session for dana in ActumHub" {
+	if _, e := tt.Send(a, far, "x"); e == nil || e.Code != "not_ticked" || e.Fix != "ask your user to tick this session for dana in Actum" {
 		t.Fatal(e)
 	}
 	// the form of the control route decodes a whole Session: it must not tick
@@ -281,7 +281,7 @@ func TestFriendIsNotYourUser(t *testing.T) {
 			t.Fatal(want, "is not in:\n"+frame)
 		}
 	}
-	if strings.Contains(frame, "your user, on the ActumHub screen") {
+	if strings.Contains(frame, "your user, on the Actum screen") {
 		t.Fatal(frame)
 	}
 	m := Message{From: far, Text: "x", At: tt.clock.now()}

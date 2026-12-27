@@ -112,7 +112,7 @@ func TestSetup(t *testing.T) {
 		tty   bool
 		code  int
 		want  string
-	}{{"n\n", true, 0, "Nothing was changed."}, {"", true, 0, "Nothing was changed."}, {"y\n", false, 1, "--yes"}} {
+	}{{"n\n", true, 0, "Cancelled; no changes made."}, {"", true, 0, "Cancelled; no changes made."}, {"y\n", false, 1, "--yes"}} {
 		out, code := w.run(c.input, c.tty)
 		if code != c.code || !strings.Contains(out, c.want) || w.ran() != "" || len(w.files()) != 0 {
 			t.Fatalf("%+v: %d %q %v", c, code, out, w.files())

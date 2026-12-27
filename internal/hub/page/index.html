@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <meta name="color-scheme" content="light dark">
-<title>ActumHub</title>
+<title>Actum</title>
 <link rel="icon" href="icon.svg">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="hub.css">
@@ -24,14 +24,14 @@
 </defs></svg>
 
 <div id="hub" hidden>
-<header class="top"><img src="icon.svg" alt=""><h1>ActumHub</h1>
+<header class="top"><img src="icon.svg" alt=""><h1>Actum</h1>
   <button type="button" id="logins-open" class="quiet private" aria-label="Signed-in windows"><svg class="i" aria-hidden="true"><use href="#key"/></svg><span>Signed-in windows</span></button></header>
 <main>
 <div id="problems"></div>
 <div id="alert" class="error alert" role="alert" hidden><span class="text"></span><button type="button" id="alert-close" class="quiet">Close</button></div>
 <section id="waiting" class="waiting" aria-labelledby="waiting-title" hidden><h2 id="waiting-title">Waiting for you</h2><ul id="waiting-list"></ul></section>
 
-<section id="offer" class="first offer" aria-labelledby="offer-title" hidden><h2 id="offer-title">Put ActumHub in your Start menu?</h2>
+<section id="offer" class="first offer" aria-labelledby="offer-title" hidden><h2 id="offer-title">Put Actum in your Start menu?</h2>
   <p class="soft">Then one click starts it, also when this page says that it is not running.</p>
   <label class="tick"><input type="checkbox" id="offer-desktop"><span>Also on the desktop</span></label>
   <label class="tick"><input type="checkbox" id="offer-login"><span>Start when I log in</span></label>
@@ -44,7 +44,7 @@
 <section id="people" class="side people" hidden><header><h2>People</h2><div><button type="button" id="invite-open" class="main"><svg class="i" aria-hidden="true"><use href="#invite"/></svg>Invite</button><button type="button" id="connect-open">I got a link</button></div></header>
   <div id="people-list" class="side"></div></section>
 <section class="side agents"><header><h2>Your agents</h2></header>
-  <p id="no-agents" class="soft" hidden>No agents yet. Start ActumHub with your agent files to see them here.</p>
+  <p id="no-agents" class="soft" hidden>No agents yet. Start Actum with your agent files to see them here.</p>
   <div id="agent-list" class="side"></div></section>
 </div>
 
@@ -53,13 +53,13 @@
 <ol id="events" hidden></ol></section>
 </main></div>
 
-<div id="signedout" class="full" hidden><img src="icon.svg" alt=""><h2>This window is not signed in</h2><p class="soft">Click the ActumHub icon on your desktop or in the Start menu. It opens a window that is signed in.</p>
+<div id="signedout" class="full" hidden><img src="icon.svg" alt=""><h2>This window is not signed in</h2><p class="soft">Click the Actum icon on your desktop or in the Start menu. It opens a window that is signed in.</p>
   <form id="signin-form"><label>Or paste a sign-in link<input type="text" id="signin-link" required autocomplete="off" placeholder="The link that actum hub shows"></label><p id="signin-error" class="error" role="alert" hidden></p><button id="signin-go" class="main">Sign in</button></form></div>
-<div id="off" class="full" hidden><img src="icon.svg" alt=""><h2>ActumHub is not running</h2><p class="soft">Click the ActumHub icon on your desktop or in the Start menu to start it. This page comes back by itself.</p></div>
+<div id="off" class="full" hidden><img src="icon.svg" alt=""><h2>Actum is not running</h2><p class="soft">Click the Actum icon on your desktop or in the Start menu to start it. This page comes back by itself.</p></div>
 
 <dialog id="invite-dialog" aria-labelledby="invite-title"><form id="invite-form"><h2 id="invite-title">Invite someone</h2>
   <label>What do you call them?<input type="text" id="invite-name" required autocomplete="off" dir="auto"><span class="small soft">Small letters, digits and _. Your agents see this name, and only you can change it.</span></label>
-  <label class="tick"><input type="checkbox" id="invite-other"><span><b>They do not use ActumHub</b>You get a key and an address to paste into their program</span></label>
+  <label class="tick"><input type="checkbox" id="invite-other"><span><b>They do not use Actum</b>You get a key and an address to paste into their program</span></label>
   <div id="invite-picks" class="picks" hidden></div>
   <p class="error" role="alert" hidden></p>
   <footer><button type="button" class="quiet" data-close>Cancel</button><button id="invite-go" class="main">Make the link</button></footer></form></dialog>

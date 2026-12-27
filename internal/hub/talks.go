@@ -721,7 +721,7 @@ func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
 		j := -1
 		if person, name, far := strings.Cut(to, "/"); far {
 			if !slices.Contains(s.sessions[i].People, person) {
-				return errs.New("not_ticked", "this session is not ticked for "+strconv.Quote(person), "ask your user to tick this session for "+person+" in ActumHub")
+				return errs.New("not_ticked", "this session is not ticked for "+strconv.Quote(person), "ask your user to tick this session for "+person+" in Actum")
 			}
 			if _, ok := t.offer(person, name); !ok && s.between(from, to) < 0 {
 				return errs.New("unknown_session", strconv.Quote(person)+" shares no session named "+strconv.Quote(name)+" with you", "ask your user which sessions "+person+" shares")
@@ -758,7 +758,7 @@ func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
 			return errs.New("talk_refused", "the user refused this conversation", "do not send again; tell your user")
 		}
 		if k.State == "paused" || k.Count >= beforePause {
-			return errs.New("talk_paused", "this conversation is paused", "tell your user: it goes on when they press p in ActumHub")
+			return errs.New("talk_paused", "this conversation is paused", "tell your user: it resumes when they press p in Actum")
 		}
 		hour, oldest := lastHour(k.Messages, now)
 		if hour >= perHour {

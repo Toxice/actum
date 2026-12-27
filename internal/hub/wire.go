@@ -147,7 +147,7 @@ func otherMethod(method string, id json.RawMessage) sealedReply {
 func (d *door) sessionCard(w http.ResponseWriter, _ *http.Request) {
 	text := []string{"text/plain"}
 	answer(w, http.StatusOK, a2a.Card{
-		Name: "ActumHub", Version: "1",
+		Name: "Actum", Version: "1",
 		Description:         "Passes messages between the coding sessions of two people. Connect with a link from the owner.",
 		SupportedInterfaces: []a2a.Interface{{URL: d.doorAddress() + "/sessions", ProtocolBinding: bindingURI, ProtocolVersion: a2aVersion}},
 		Capabilities: a2a.Capabilities{Extensions: []a2a.Extension{{URI: sessionsURI, Required: true,

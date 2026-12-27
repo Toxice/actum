@@ -17,10 +17,10 @@ func cmdGuide(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if len(pos) != 0 {
-		return usageErr(stderr, "guide takes no file")
+		return usageErr(stderr, "usage: actum guide [--full | --agents]")
 	}
 	if *full && *agents {
-		return usageErr(stderr, "guide: choose one of --full and --agents")
+		return usageErr(stderr, "usage: actum guide [--full | --agents] (choose one)")
 	}
 	switch {
 	case *full:

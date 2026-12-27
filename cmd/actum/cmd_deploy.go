@@ -21,7 +21,7 @@ func cmdDeploy(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if len(pos) != 1 {
-		return usageErr(stderr, "deploy needs one file")
+		return usageErr(stderr, "usage: actum deploy <file.act> [--json]")
 	}
 	p, ok := loadChecked(pos[0], true, *asJSON, stderr)
 	if !ok {

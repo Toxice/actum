@@ -109,7 +109,7 @@ func (o Options) shown(link string) (address, note string) {
 		return link, ""
 	}
 	address, _, _ = strings.Cut(link, "#")
-	return address, "The sign-in link is not shown inside an agent's session. Open ActumHub from a terminal of your own: actum hub\n"
+	return address, "The sign-in link is not shown inside an agent's session. Open Actum from a terminal of your own: actum hub\n"
 }
 
 // Run serves the hub until ctx ends. With a hub already running for this folder, it gives that one's page.
@@ -383,7 +383,7 @@ func takeLock(ctx context.Context, lock *os.File, dir string, o Options) (done b
 					return true, nil
 				}
 				address, note := o.shown(link)
-				io.WriteString(o.Out, "The hub runs already.\nHub: "+address+"\n"+note)
+				io.WriteString(o.Out, "Actum hub is already running.\nHub: "+address+"\n"+note)
 				if len(o.Files) > 0 {
 					io.WriteString(o.Out, "The files you named were not added. To add them, stop the running hub and start it with them.\n")
 				}
@@ -423,11 +423,11 @@ func OpenBrowser(link string) error { return openBrowser(link) }
 func openPage(o Options, link string) {
 	if o.Open {
 		if err := openBrowser(link); err != nil {
-			advice := "; open the link yourself."
+			advice := ". Open the link manually."
 			if o.NoLink {
 				advice = "."
 			}
-			io.WriteString(o.Out, "No browser could be opened"+advice+"\n")
+			io.WriteString(o.Out, "Couldn't open a browser"+advice+"\n")
 		}
 	}
 }

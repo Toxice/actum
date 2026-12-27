@@ -44,7 +44,7 @@ func TestReportPlain(t *testing.T) {
 	var o, e strings.Builder
 	code := realMain([]string{"connect", "https://dana.example/connect#x", "--as", "dana"}, &o, &e)
 	out, errOut := o.String(), e.String()
-	if code != 0 || out != "Asked. Waiting for their yes; your hub's page shows it.\n" {
+	if code != 0 || out != "Request sent. Waiting for approval; check status in actum hub --terminal.\n" {
 		t.Errorf("%d %q %q", code, out, errOut)
 	}
 }
@@ -59,7 +59,7 @@ func TestReportStyled(t *testing.T) {
 	var o, e strings.Builder
 	code := realMain([]string{"connect", "https://dana.example/connect#x", "--as", "dana"}, &o, &e)
 	out, errOut := o.String(), e.String()
-	if got := ansi.Strip(out); code != 0 || got != "\n  ✓ Asked dana's hub.\n    They have to say yes. See it with: actum hub --terminal\n" {
+	if got := ansi.Strip(out); code != 0 || got != "\n  ✓ Requested connection to dana's hub.\n    Waiting for approval. Check status with: actum hub --terminal\n" {
 		t.Errorf("%d %q %q", code, got, errOut)
 	}
 }
@@ -92,7 +92,7 @@ func TestConnectShowsTheCheckCode(t *testing.T) {
 	if e != nil || len(s.Pending) != 1 || len(s.Requests) != 1 || s.Pending[0].Check == "" || s.Pending[0].Check != s.Requests[0].Check {
 		t.Fatal(s.Pending, s.Requests, e)
 	}
-	if want := "Check code: " + s.Pending[0].Check + ". Read it to them on the phone.\n"; !strings.Contains(o.String(), want) {
+	if want := "Check code: " + s.Pending[0].Check + ". Verify this code out of band.\n"; !strings.Contains(o.String(), want) {
 		t.Errorf("%q, want %q", o.String(), want)
 	}
 }

@@ -78,7 +78,7 @@ func TestManifest(t *testing.T) {
 	if err := json.Unmarshal([]byte(pageText(t, "manifest.webmanifest")), &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.Name != "ActumHub" || m.Short != "ActumHub" || m.Start != "/" || m.Scope != "/" || m.Display != "standalone" || len(m.Icons) != 2 {
+	if m.Name != "Actum" || m.Short != "Actum" || m.Start != "/" || m.Scope != "/" || m.Display != "standalone" || len(m.Icons) != 2 {
 		t.Fatalf("%+v", m)
 	}
 	for i, size := range []int{192, 512} {
@@ -130,7 +130,7 @@ func TestPageShowsTheCheckCode(t *testing.T) {
 	t.Parallel()
 	js := pageText(t, "hub.js")
 	for _, want := range []string{"Check code", "Confirm only if their screen shows the same code.", "on the phone.",
-		"Remove each other, then connect again: ActumHub changed on one side since you connected.", "Nothing is sent until that is fixed.", "clock_minutes", ".again", ".check"} {
+		"Remove each other, then connect again: Actum changed on one side since you connected.", "Nothing is sent until that is fixed.", "clock_minutes", ".again", ".check"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("hub.js lacks %q", want)
 		}

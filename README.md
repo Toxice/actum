@@ -57,7 +57,7 @@ The first message waits for you. Read it, then press `y` to allow, `n` to refuse
 <td width="50%">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/images/2-waits-cell-light.png">
-    <img src="docs/images/2-waits-cell-dark.png" alt="A box named Waits for you shows the first message and the keys y, n and a" width="100%">
+    <img src="docs/images/2-waits-cell-dark.png" alt="An Approval required callout shows the first message and the keys y, n and a" width="100%">
   </picture>
 </td>
 </tr>
@@ -87,7 +87,7 @@ Press `p`. A conversation also pauses by itself after 20 messages and takes at m
 <td width="50%">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/images/4-paused-cell-light.png">
-    <img src="docs/images/4-paused-cell-dark.png" alt="A paused conversation that says: Paused by you, p goes on" width="100%">
+    <img src="docs/images/4-paused-cell-dark.png" alt="A paused conversation that says: Paused. Press p to resume." width="100%">
   </picture>
 </td>
 </tr>

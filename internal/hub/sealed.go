@@ -109,7 +109,7 @@ func sayBusy(retry time.Duration) sealedReply {
 func (d *door) sealed(path string, s sealedRoute) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct != seal.ContentType {
-			refuse(w, http.StatusUnsupportedMediaType, "not_sealed", "this hub takes only sealed requests here", "update ActumHub on both computers")
+			refuse(w, http.StatusUnsupportedMediaType, "not_sealed", "this hub takes only sealed requests here", "update Actum on both computers")
 			return
 		}
 		o, err := d.seal.Open(path, r.Body)

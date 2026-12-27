@@ -78,7 +78,7 @@ func joined(m *model) string {
 func TestInviteScreen(t *testing.T) {
 	m, _ := people(t, friends(), 100, 30)
 	has(t, m, "Dana may reach Login form, Api tests", "12 of 60 this hour", "Eli may reach nothing yet", "0 of 60 this hour",
-		"i invite l I got a link x close Enter change p pause ↑↓ choose Tab next q leave")
+		"i invite l paste link x close Enter edit p pause ↑↓ select Tab next q detach")
 	for _, size := range [][2]int{{100, 30}, {80, 24}, {59, 20}, {60, 16}} {
 		m, f := people(t, friends(), size[0], size[1])
 		send(t, m, "i")
@@ -118,14 +118,14 @@ func TestInviteScreen(t *testing.T) {
 	// a connected person under the cursor: Enter alone is a new link for them
 	m, f = people(t, friends(), 100, 30)
 	send(t, m, "i")
-	has(t, m, "Enter alone makes a new link for Dana.")
+	has(t, m, "Enter alone creates a new link for Dana")
 	send(t, m, "enter")
 	called(t, f, "invite dana")
 	has(t, m, "Invite Dana", "What Dana may reach stays the")
 }
 
 func TestInviteClosed(t *testing.T) {
-	const words = "ActumHub is closed, so this link works on this computer only. Press x on People to open it, then invite again."
+	const words = "Actum is closed, so this link works on this computer only. Press x on People to open it, then invite again."
 	for _, size := range [][2]int{{100, 30}, {80, 24}} {
 		s := friends()
 		s.Door = "http://127.0.0.1:7771"
@@ -256,7 +256,7 @@ func TestConfirmWithSessions(t *testing.T) {
 	send(t, m, "y")
 	has(t, m, "Confirm Noa?", "[ ] Login form", "[ ] Notes: Read note", "Ticked: 0 of 7")
 	send(t, m, "space")
-	has(t, m, "ActumHub cannot see whether this session asks")
+	has(t, m, "Actum cannot verify whether this session asks")
 	for range 4 {
 		send(t, m, "down")
 	}
@@ -276,7 +276,7 @@ func TestOpenAsks(t *testing.T) {
 	m, f := people(t, s, 100, 30)
 	has(t, m, "x open")
 	send(t, m, "x")
-	has(t, m, "Open ActumHub to the internet? y/n")
+	has(t, m, "Open Actum to the internet? y/n")
 	send(t, m, "n", "x", "esc")
 	called(t, f)
 	send(t, m, "x")
@@ -295,7 +295,7 @@ func TestOpenAsks(t *testing.T) {
 	m, f = people(t, s, 80, 24)
 	send(t, m, "x", "y")
 	called(t, f, "open")
-	has(t, m, "ActumHub is open.")
+	has(t, m, "Actum is open.")
 	f.state, f.calls = friends(), nil
 	load(m, f)
 	send(t, m, "x") // closing asks nothing
@@ -393,7 +393,7 @@ func TestSmallHeaderSaysOpen(t *testing.T) {
 	s.Connections, s.Remote = nil, nil
 	for _, size := range [][2]int{{80, 24}, {120, 29}} {
 		m, _ := screen(t, s, size[0], size[1])
-		has(t, m, "❯_ ActumHub Open")
+		has(t, m, "❯❮ Actum 0.3.0 ● Open")
 		fits(t, m)
 	}
 }
@@ -467,9 +467,9 @@ func TestTickCursorStays(t *testing.T) {
 	f.state = gone
 	load(m, f)
 	send(t, m, "space")
-	has(t, m, "> [ ] Landing page")
+	has(t, m, "┃ [ ] Landing page")
 	send(t, m, "space")
-	has(t, m, "> [x] Landing page")
+	has(t, m, "┃ [x] Landing page")
 }
 
 func TestListWaits(t *testing.T) {
@@ -514,7 +514,7 @@ func TestListWaits(t *testing.T) {
 		yes(t, m)
 		yes(t, m)
 		called(t, f)
-		if !strings.Contains(m.note, "Make the window bigger") {
+		if !strings.Contains(m.note, "Widen the terminal") {
 			t.Error(h, m.note)
 		}
 	}
@@ -544,7 +544,7 @@ func TestCheckCodeOnTheScreen(t *testing.T) {
 		if size[0] < narrow {
 			send(t, m, "enter")
 		}
-		one := strings.Join(strings.Fields(strings.ReplaceAll(shows(m), "│", " ")), " ")
+		one := strings.Join(strings.Fields(strings.NewReplacer("│", " ", "┃", " ").Replace(shows(m))), " ")
 		if !strings.Contains(one, "Check code "+checkCode) || !strings.Contains(one, call) {
 			t.Error(size, shows(m))
 		}
@@ -577,7 +577,7 @@ func TestCheckCodeOnTheScreen(t *testing.T) {
 }
 
 func TestConnectionProblems(t *testing.T) {
-	const again, off = "Remove each other on the page (o opens it), then connect again: ActumHub changed on one side since you connected.", "Your clock and Dana's differ by 14 minutes. Nothing is sent until that is fixed."
+	const again, off = "Remove each other on the page (o opens it), then connect again: Actum changed on one side since you connected.", "Your clock and Dana's differ by 14 minutes. Nothing is sent until that is fixed."
 	for _, x := range []struct {
 		change func(*hub.State)
 		want   string
@@ -589,7 +589,7 @@ func TestConnectionProblems(t *testing.T) {
 		s := friends()
 		x.change(&s)
 		m, _ := people(t, s, 100, 30)
-		one := strings.Join(strings.Fields(strings.ReplaceAll(shows(m), "│", " ")), " ")
+		one := strings.Join(strings.Fields(strings.NewReplacer("│", " ", "┃", " ").Replace(shows(m))), " ")
 		if strings.Count(one, x.want) != 1 {
 			t.Errorf("want %q once:\n%s", x.want, shows(m))
 		}

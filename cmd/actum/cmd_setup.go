@@ -16,6 +16,7 @@ import (
 
 	"github.com/toxice/actum/internal/bridge"
 	"github.com/toxice/actum/internal/disk"
+	"github.com/toxice/actum/internal/hub/look"
 )
 
 type agentSetup struct {
@@ -38,7 +39,7 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 		return code
 	}
 	if len(pos) != 0 {
-		return usageErr(stderr, "use: actum setup [--agent <id>] [--remove] [--yes]")
+		return usageErr(stderr, "usage: actum setup [--agent <id>] [--remove] [--yes]")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -46,7 +47,7 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 	}
 	if !*remove { // the skills call actum by name, so the name must lead here
 		if problem := onPath(self); problem != "" {
-			fmt.Fprintf(stderr, "Nothing was changed: %s.\nPut the folder %s first on the PATH, or replace the old actum with this one, then run setup again.\n", problem, filepath.Dir(self))
+			fmt.Fprintf(stderr, "No changes made: %s.\nPut %s first on PATH, or replace the old actum binary, then run setup again.\n", problem, filepath.Dir(self))
 			return 1
 		}
 	}
@@ -105,15 +106,23 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 		return max(code, 0)
 	}
 
+	l, print, styled := look.Of(stdout)
+	section := func(title string) {
+		if styled {
+			print(l.Dim.Render(title) + "\n")
+		} else {
+			fmt.Fprintln(stdout, title)
+		}
+	}
 	files := bridge.PluginFiles(self)
 	names := slices.Sorted(maps.Keys(files))
 	if *remove {
-		fmt.Fprintln(stdout, "This removes these folders:")
+		section("This removes these folders:")
 		for _, a := range agents {
 			fmt.Fprintln(stdout, "  "+a.dir)
 		}
 	} else {
-		fmt.Fprintln(stdout, "This writes these files:")
+		section("This writes these files:")
 		for _, a := range agents {
 			for _, name := range names {
 				if path := filepath.Join(root, filepath.FromSlash(name)); strings.HasPrefix(path, a.dir+string(filepath.Separator)) {
@@ -130,7 +139,7 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 		}
 	}
 	if hasCmds {
-		fmt.Fprintln(stdout, "and runs these commands:")
+		section("and runs these commands:")
 		for _, a := range agents {
 			for _, c := range a.commands(*remove) {
 				fmt.Fprintln(stdout, "  "+commandLine(a.program, c))
@@ -139,13 +148,13 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 	}
 	if !*yes {
 		if !tty {
-			fmt.Fprintln(stderr, "Nothing was changed: there is no terminal to ask in. To go on without asking: actum setup --yes")
+			fmt.Fprintln(stderr, "No changes made: stdin is not a terminal. Run actum setup --yes to continue non-interactively.")
 			return 1
 		}
 		fmt.Fprint(stdout, "Continue? [y/N] ")
 		answer, _ := bufio.NewReader(stdin).ReadString('\n') // no line is a no
 		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
-			fmt.Fprintln(stdout, "Nothing was changed.")
+			fmt.Fprintln(stdout, "Cancelled; no changes made.")
 			return 0
 		}
 	}
@@ -195,7 +204,11 @@ next:
 		next = append(next, a.after)
 	}
 	if len(next) > 0 {
-		fmt.Fprintln(stdout, "Done. What you do next:")
+		if styled {
+			print(l.Good.Bold(true).Render("✓ Done.") + " " + l.Dim.Render("What you do next:") + "\n")
+		} else {
+			fmt.Fprintln(stdout, "Done. What you do next:")
+		}
 		for _, line := range next {
 			fmt.Fprintln(stdout, "  "+line)
 		}

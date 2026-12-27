@@ -37,12 +37,12 @@ func cmdTypes(args []string, stdout, stderr io.Writer) int {
 	}
 	if *grpcURL != "" {
 		if len(pos) > 1 {
-			return usageErr(stderr, "types --grpc takes at most one file")
+			return usageErr(stderr, "usage: actum types [file.act] --grpc <grpcs://host:port> [--auth SECRET] [--refresh] [--json]")
 		}
 		return typesGRPC(*grpcURL, *auth, *refresh, pos, *asJSON, stdout, stderr)
 	}
 	if len(pos) != 1 {
-		return usageErr(stderr, "types needs one file")
+		return usageErr(stderr, "usage: actum types <file.act> [--mcp name] [--json]")
 	}
 	p, ok := loadChecked(pos[0], false, *asJSON, stderr)
 	if !ok {

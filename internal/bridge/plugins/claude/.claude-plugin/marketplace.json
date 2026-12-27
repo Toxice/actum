@@ -1,7 +1,7 @@
 {
   "name": "actum",
-  "owner": { "name": "ActumHub" },
+  "owner": { "name": "Actum" },
   "plugins": [
-    { "name": "actum", "source": "./actum", "description": "Messages between your agent sessions, through ActumHub" }
+    { "name": "actum", "source": "./actum", "description": "Messages between your agent sessions, through Actum" }
   ]
 }

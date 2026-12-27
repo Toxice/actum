@@ -193,7 +193,7 @@ func (claudeAdapter) BuildPush(func(string) string) (*hub.Push, *errs.Error) {
 	return nil, nil
 }
 func (claudeAdapter) ShareNote() string {
-	return "Messages wake this session by themselves once the ActumHub plugin is installed: actum setup"
+	return "Messages wake this session automatically once the Actum plugin is installed: actum setup"
 }
 
 func (claudeAdapter) Detect(env func(string) string) (string, string, bool) {

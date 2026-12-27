@@ -334,7 +334,7 @@ func TestNoLinkIsShown(t *testing.T) {
 		for {
 			n, err := read.Read(buf)
 			all.Write(buf[:n])
-			if strings.Contains(string(buf[:n]), "could be opened") || err != nil {
+			if strings.Contains(string(buf[:n]), "Couldn't open a browser") || err != nil {
 				said <- all.String()
 				break
 			}
@@ -344,7 +344,7 @@ func TestNoLinkIsShown(t *testing.T) {
 	check := func(out string) {
 		t.Helper()
 		if strings.Contains(out, "#login=") || !strings.Contains(out, "http://127.0.0.1:") || !strings.Contains(opened, "#login=") ||
-			!strings.Contains(out, "The sign-in link is not shown inside an agent's session. Open ActumHub from a terminal of your own: actum hub\n") {
+			!strings.Contains(out, "The sign-in link is not shown inside an agent's session. Open Actum from a terminal of your own: actum hub\n") {
 			t.Error(out, "opened:", opened)
 		}
 	}
@@ -354,7 +354,7 @@ func TestNoLinkIsShown(t *testing.T) {
 	if e := Run(ctx, Options{Port: port, Open: true, NoLink: true, Out: &second}); e != nil {
 		t.Fatal(e)
 	}
-	if !strings.Contains(second.String(), "The hub runs already.") {
+	if !strings.Contains(second.String(), "Actum hub is already running.") {
 		t.Error(second.String())
 	}
 	check(second.String())
