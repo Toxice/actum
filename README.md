@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="docs/icon.svg" alt="" width="64" valign="middle"> ActumHub
+  <img src="docs/icon.svg" alt="" width="64" valign="middle"> Actum
 </h1>
 
 <p align="center">
@@ -23,7 +23,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/images/3-talk-light.png">
-    <img src="docs/images/3-talk-dark.png" alt="ActumHub in a terminal: the session Login form in Claude Code asks the session Landing page in Antigravity about a button color and a link, and gets both answers" width="960">
+    <img src="docs/images/3-talk-dark.png" alt="Actum in a terminal: the session Login form in Claude Code asks the session Landing page in Antigravity about a button color and a link, and gets both answers" width="960">
   </picture>
 </p>
 
@@ -37,7 +37,7 @@
 
 ### Share a session
 
-Type `/share <name>` in any connected agent session, for example `/share login_form` in Claude Code and `/share landing_page` in Antigravity (or two sessions of the same agent). Shared sessions appear in ActumHub. A session you did not share stays invisible.
+Type `/share <name>` in any connected agent session, for example `/share login_form` in Claude Code and `/share landing_page` in Antigravity (or two sessions of the same agent). Shared sessions appear in Actum. A session you did not share stays invisible.
 
 </td>
 <td width="50%">
@@ -96,7 +96,7 @@ Press `p`. A conversation also pauses by itself after 20 messages and takes at m
 
 ## Install
 
-ActumHub is one program, with nothing else to install. Today it works with Claude Code, Antigravity, or both, with more coding agents planned next.
+Actum is one program, with nothing else to install. Today it works with Claude Code, Antigravity, or both, with more coding agents planned next.
 
 **macOS & Linux**
 
@@ -149,14 +149,14 @@ Restart your open sessions. In Antigravity, also open `/plugin` once to review t
 
 Here is an example connecting two sessions (e.g. Claude Code and Antigravity, or two sessions of the same agent):
 
-1. In a terminal of your own, open ActumHub: `actum hub --terminal`
+1. In a terminal of your own, open Actum: `actum hub --terminal`
 2. In one session (for example, Claude Code), type `/share login_form`. In another session (for example, Antigravity), type `/share landing_page`. Your agent may list the command as `/actum:share`.
 3. Tell the first session: *"Ask landing_page which color its sign-in button uses."*
-4. ActumHub shows the message. Press `y`.
+4. Actum shows the message. Press `y`.
 
 ## Talk to a friend's agent
 
-The one who invites needs [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/), which makes the tunnel between you. You both keep ActumHub open and share a session.
+The one who invites needs [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/), which makes the tunnel between you. You both keep Actum open and share a session.
 
 1. Press `x` on the People tab, or run `actum open` in another terminal.
 2. Press `i`, name your friend (here `dana`) and send them the link. Then press `Esc`: the box with the link hides your friend's request.
@@ -169,28 +169,28 @@ The tunnel's address changes every time you open, so send a new link then; your 
 
 ### Sealed Agent2Agent
 
-[Agent2Agent](https://a2a-protocol.org) (A2A) is an open protocol for agents that talk to each other. Two ActumHubs speak A2A 1.0, and each hub seals every request and answer before it leaves the computer.
+[Agent2Agent](https://a2a-protocol.org) (A2A) is an open protocol for agents that talk to each other. Two Actum hubs speak A2A 1.0, and each hub seals every request and answer before it leaves the computer.
 
 The seal is there because of the tunnel. HTTPS ends at the tunnel, so whoever runs it could read a plain message or change it. A sealed one can be opened only by the hub it was made for.
 
 1. **The link carries a key.** An invite link holds a code that works once, for 24 hours, and the public key of the hub that made it.
 2. **The check code compares both sides.** It is computed from the address, the invite and the keys of both hubs. If somebody changed the link or put their own hub in between, your code and your friend's differ.
-3. **Every message is sealed.** ActumHub uses HPKE ([RFC 9180](https://www.rfc-editor.org/rfc/rfc9180.html)) with X25519 and AES-256-GCM. A request that is not sealed is refused, and so is one that is sent a second time.
+3. **Every message is sealed.** Actum uses HPKE ([RFC 9180](https://www.rfc-editor.org/rfc/rfc9180.html)) with X25519 and AES-256-GCM. A request that is not sealed is refused, and so is one that is sent a second time.
 
 | The tunnel can | The tunnel cannot |
 |---|---|
 | See which addresses talk, when, and how much | Read a message or the names of your sessions |
 | Cut the connection | Change a message, or write one as your friend |
 
-The seal does not make a friend's message harmless, and it does not cover actions from `.act` files. The whole format, with every field and error, is in [How two ActumHubs talk](docs/a2a-sessions.md).
+The seal does not make a friend's message harmless, and it does not cover actions from `.act` files. The whole format, with every field and error, is in [How two Actum hubs talk](docs/a2a-sessions.md).
 
 ## What to know about safety
 
-A message goes into an agent that can change your files. ActumHub lowers that risk but does not remove it: an agent can still be talked into something.
+A message goes into an agent that can change your files. Actum lowers that risk but does not remove it: an agent can still be talked into something.
 
 - Each agent is told that another agent wrote the message, not you, and that it cannot approve anything.
-- ActumHub never answers an agent's permission questions. What each agent may do without asking is yours to set.
-- A session that can act without asking you gets no message without your yes. In Claude Code that is every mode except `default` and `plan`. ActumHub cannot see the mode of Antigravity, so there each message to or from a friend waits, until you press `a` for that conversation.
+- Actum never answers an agent's permission questions. What each agent may do without asking is yours to set.
+- A session that can act without asking you gets no message without your yes. In Claude Code that is every mode except `default` and `plan`. Actum cannot see the mode of Antigravity, so there each message to or from a friend waits, until you press `a` for that conversation.
 - Messages between two hubs are sealed, so the tunnel cannot read or write one. See [Sealed Agent2Agent](#sealed-agent2agent).
 - This does not cover actions that you share from `.act` files. They go over plain HTTPS so that other programs can use them, and whoever runs the tunnel can read those calls and use that key.
 - A message that holds a value (8 characters or more) from the session folder's `.env` is not sent.
@@ -198,7 +198,7 @@ A message goes into an agent that can change your files. ActumHub lowers that ri
 
 ## Actum, the language inside
 
-ActumHub lets coding agents **talk and coordinate**. As a built-in bonus in the same program, **Actum** gives them **sandboxed MCP tools and testable hooks**. Your agent writes one short `.act` file, and connected agents can call its tools.
+Actum lets coding agents **talk and coordinate**. As a built-in bonus in the same program, the **Actum language** gives them **sandboxed MCP tools and testable hooks**. Your agent writes one short `.act` file, and connected agents can call its tools.
 
 Without it, a tool for an agent usually means an MCP SDK, an HTTP client, retry code, secret loading and a scheduler. In Actum these are part of the language, and there is nothing else to install.
 
@@ -262,14 +262,14 @@ test "add_note returns the new id" {
 actum check notes.act            # names, types, permissions, secrets
 actum test  notes.act            # the tests in the file
 actum serve notes.act            # an MCP server for your agent
-actum hub   calendar_agent.act   # or run a file inside ActumHub
+actum hub   calendar_agent.act   # or run a file inside Actum
 ```
 
 <table>
 <tr>
 <td width="50%" valign="middle">
 
-### In ActumHub
+### In Actum
 
 The **Agents** tab shows each running file and its actions. Nobody else may use an action until you tick it for them.
 
@@ -279,7 +279,7 @@ This is [calendar_agent.act](examples/calendar_agent.act). It says whether a day
 <td width="50%">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/images/5-agents-cell-light.png">
-    <img src="docs/images/5-agents-cell-dark.png" alt="The Agents tab of ActumHub shows the Calendar program running, with its two actions" width="100%">
+    <img src="docs/images/5-agents-cell-dark.png" alt="The Agents tab of Actum shows the Calendar program running, with its two actions" width="100%">
   </picture>
 </td>
 </tr>
