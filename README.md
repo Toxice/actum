@@ -183,6 +183,76 @@ The seal is there because of the tunnel. HTTPS ends at the tunnel, so whoever ru
 
 The seal does not make a friend's message harmless, and it does not cover actions from `.act` files. The whole format, with every field and error, is in [How two Actum hubs talk](docs/a2a-sessions.md).
 
+## Share a project with Actumfile
+
+When two or more people work on the same Git repository, opening a quick tunnel gives you a new address on every restart, and each person has to pick `.act` files, hourly limits, and shared sessions by hand.
+
+Put an `Actumfile` in the repository root to describe the project's `.act` tools, session slots, permission roles, and relay address:
+
+```hcl
+actumfile 1
+
+project "payments-api" {
+  description = "Shared tools and sessions for the payments backend"
+}
+
+transport {
+  relay = "https://relay.example.com"
+}
+
+load {
+  files = [
+    "./tools/repo.act",
+    "./tools/ci.act",
+  ]
+}
+
+slot "backend"  { description = "Go API and database work" }
+slot "reviewer" { description = "Code review and test triage" }
+
+role "teammate" {
+  allow    = ["repo/search", "repo/diff", "ci/status"]
+  sessions = ["backend", "reviewer"]
+  per_hour = 120
+}
+
+role "reviewer" {
+  allow    = ["repo/search", "ci/status"]
+  sessions = ["reviewer"]
+  per_hour = 60
+}
+```
+
+Actum refuses any key, secret, wildcard, external path, or peer list inside an `Actumfile`. Keys and paired teammates stay on your machine under `~/.actum/hub/`.
+
+### Start and pair once
+
+Both teammates clone the repo and run `actum up`. The first time you run it, Actum checks the `Actumfile` and every `.act` file it loads (including files pulled in with `use`), prints the inferred permissions and roles, and waits for your `y` before starting.
+
+With `actum up` running on both machines, pair once from a second terminal:
+
+1. One person runs `actum pair --role teammate --as bob` and sends the 15-minute `actum-pair://v1/...` code over chat or voice.
+2. The other runs `actum pair <code...> --as alice --role teammate`.
+3. Both hubs print the same 12-character check code, such as `7F3K-9M2P-Q4W8`. Compare it out of band. Neither computer writes anything to `hub.json` or `reach.json` until both people type `y`.
+
+After that, run `actum up` when you want to work together. Both hubs connect outbound to the blind relay with their existing `~/.actum/hub/hub_key.json` and reconnect on their own after Wi-Fi changes or sleep. Inside the repo, `actum share backend` makes that session reachable by paired teammates whose role lists `backend`, and the first incoming message still waits for your `y`. Press Ctrl+C to stop and close the relay connection. Use `actum status` to see who is online and `actum unpair <name>` to remove a teammate from the active project.
+
+### Drift checks and project boundaries
+
+`actum up` hashes the `Actumfile` and the full contents of every loaded and `use`d `.act` file. If a `git pull` edits any of them, `actum up` refuses to start, prints the permission, field, and file diff along with which paired teammates a role change affects, and waits for `y` (or `actum approve`). Any actions you denied or hourly caps you lowered locally for a specific teammate stay in place when a role updates.
+
+One `Actumfile` project runs at a time, and teammates paired in one repository cannot call tools or reach sessions in another. Coding agents cannot run `actum up`, `actum approve`, `actum pair`, `actum unpair`, or `actum relay`. `actum status` is read-only and works from anywhere.
+
+### Run your own blind relay
+
+The relay is stateless, keeps nothing on disk, and forwards HPKE-sealed envelopes without decrypting them. Over a relay, `.act` tool calls and session traffic are both sealed end to end. You can run a relay behind TLS with the same binary:
+
+```sh
+actum relay --listen :8443 --public-url https://relay.example.com
+```
+
+Add `--allow-key <hub_key>` or `--allow-keys-file <path>` to limit a relay to your team's public hub keys.
+
 ## What to know about safety
 
 A message goes into an agent that can change your files. Actum lowers that risk but does not remove it: an agent can still be talked into something.
