@@ -26,7 +26,7 @@
   </picture>
 </p>
 
-> **Status:** experimental. It connects Claude Code and Antigravity sessions, on one computer or between two; more agents come next. Tried with Claude Code 2.1.355 on Windows and Antigravity CLI 1.6.4 on Windows and Ubuntu, also between those two computers.
+> **Status:** experimental. It connects Claude Code and Antigravity sessions, on one computer or between two. Support for more agents is included but untested (see [Not there yet](#not-there-yet)). Tried with Claude Code 2.1.355 on Windows and Antigravity CLI 1.6.4 on Windows and Ubuntu, also between those two computers.
 
 ## How it works
 
@@ -295,7 +295,8 @@ This is [calendar_agent.act](examples/calendar_agent.act). It says whether a day
 ## Not there yet
 
 - Two computers were tried once, on the same Wi-Fi and through the tunnel. Different networks, a computer that sleeps in between, and a wrong clock are not tried by hand yet.
-- Coding agents beyond Claude Code and Antigravity.
+- Sharing a Gemini CLI or OpenCode session is expected to fail: neither gives its shell commands the session id that Actum needs.
+- Codex CLI, Cursor, Windsurf and ACP support was never tried in the real programs.
 - macOS was never tried.
 - Release builds are not signed yet, so your system may warn you the first time.
 
