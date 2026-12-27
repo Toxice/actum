@@ -129,16 +129,18 @@ func (d *door) sealed(path string, s sealedRoute) http.HandlerFunc {
 
 func (d *door) opened(r *http.Request, o *seal.Opened, s sealedRoute) sealedReply {
 	c := &sealedCall{head: o.Head, leave: func() {}}
+	ck := ""
 	if s.who != nil {
 		var ok bool
 		if c.conn, ok = s.who(o.Head); !ok {
 			d.badKeyGiven(o.Head.Key)
 			return sayError(http.StatusUnauthorized, "unauthorized")
 		}
-		if !d.enter(c.conn.Name) {
+		ck = callKey(c.conn.Project, c.conn.Name)
+		if !d.enter(ck) {
 			return sayBusy(busyRetry)
 		}
-		c.leave = sync.OnceFunc(func() { d.leave(c.conn.Name) })
+		c.leave = sync.OnceFunc(func() { d.leave(ck) })
 		defer c.leave()
 	}
 	now := d.now()
@@ -146,7 +148,7 @@ func (d *door) opened(r *http.Request, o *seal.Opened, s sealedRoute) sealedRepl
 		return say(http.StatusConflict, map[string]any{"error": map[string]string{"code": "clock"}, "now": now.Unix()})
 	}
 	if s.once {
-		switch again, full := d.seen.add(c.conn.Name, o.ID, now); {
+		switch again, full := d.seen.add(ck, o.ID, now); {
 		case again:
 			return sayError(http.StatusConflict, "repeated")
 		case full:

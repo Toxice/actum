@@ -158,7 +158,7 @@ func (t *Talks) Offered(person string) []RemoteSession {
 	now := t.now()
 	list := []RemoteSession{}
 	for _, x := range t.current(now).sessions {
-		if slices.Contains(x.People, person) {
+		if t.canReach(x, person) {
 			list = append(list, RemoteSession{x.Name, x.Agent, t.status(x, now)})
 		}
 	}
@@ -223,7 +223,7 @@ func (t *Talks) Outgoing(person string) []Parcel {
 	for _, k := range s.talks {
 		ours, theirs, ok := k.farEnd(person)
 		i := s.named(ours)
-		if !ok || i < 0 || !slices.Contains(s.sessions[i].People, person) {
+		if !ok || i < 0 || !t.canReach(s.sessions[i], person) {
 			continue
 		}
 		_, to, _ := strings.Cut(theirs, "/")
@@ -301,7 +301,7 @@ func (t *Talks) Receive(person string, p Parcel) *errs.Error {
 	}
 	return t.change(func(s *talkState, now time.Time) *errs.Error {
 		i := s.named(p.To)
-		if i < 0 || !slices.Contains(s.sessions[i].People, person) { // the same answer, or it would tell which sessions exist
+		if i < 0 || !t.canReach(s.sessions[i], person) { // the same answer, or it would tell which sessions exist
 			return errs.New("not_found", "there is no such session", "write to a session that is shared with you")
 		}
 		from := person + "/" + p.From
@@ -344,7 +344,7 @@ func (t *Talks) Receive(person string, p Parcel) *errs.Error {
 		if hour, _ := lastHour(k.Messages, now); hour >= perHour {
 			return errs.New("too_many_requests", "this conversation had "+strconv.Itoa(perHour)+" messages in an hour", "wait, then send again")
 		}
-		if e := s.room(p.To); e != nil {
+		if e := s.roomWith(p.To, t.autoExpose); e != nil {
 			return e
 		}
 		if e := fits(s.sessions[i], text); e != nil {

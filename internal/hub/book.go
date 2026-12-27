@@ -49,6 +49,12 @@ type Connection struct {
 	// both are empty for a connection of before 0.4 and for one that is not an Actum hub: it has no sessions
 	SessionHash string `json:"session_hash,omitempty"` // of the key for sessions
 	HubKey      string `json:"hub_key,omitempty"`      // the public key of their hub
+
+	// Project-scoped Actumfile fields; all empty for legacy global connections.
+	Project    string   `json:"project,omitempty"`
+	Role       string   `json:"role,omitempty"`
+	Denied     []string `json:"denied,omitempty"`
+	MaxPerHour int      `json:"max_per_hour,omitempty"`
 }
 
 // Request is an invite that was used and waits for the user. State: waiting, confirmed, refused.
@@ -160,13 +166,25 @@ func (b *Book) SetFiles(files []string) *errs.Error {
 
 func (c Connection) clone() Connection {
 	c.Allowed = slices.Clone(c.Allowed)
+	c.Denied = slices.Clone(c.Denied)
 	return c
 }
 
 func (r Request) old(now time.Time) bool { return now.Sub(r.Asked) > requestLife }
 
+func callKey(project, name string) string {
+	if project == "" {
+		return name
+	}
+	return project + "\x00" + name
+}
+
+func (s *state) connectionProject(project, name string) int {
+	return slices.IndexFunc(s.Connections, func(c Connection) bool { return c.Project == project && c.Name == name })
+}
+
 func (s *state) connection(name string) int {
-	return slices.IndexFunc(s.Connections, func(c Connection) bool { return c.Name == name })
+	return s.connectionProject("", name)
 }
 
 // free says whether no connection and no waiting request has the name.
@@ -499,53 +517,241 @@ func (b *Book) recent(name string, now time.Time) []time.Time {
 	return t
 }
 
-// Take counts one call of name. When the hour is full, retry says how long until a call is free.
+// Take counts one call of a legacy global connection. When the hour is full, retry says how long until a call is free.
 func (b *Book) Take(name string) (left int, retry time.Duration, ok bool) {
+	return b.TakeProject("", name)
+}
+
+// TakeProject counts one call of (project, name).
+func (b *Book) TakeProject(project, name string) (left int, retry time.Duration, ok bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	i := b.s.connection(name)
+	i := b.s.connectionProject(project, name)
 	if i < 0 || b.s.Connections[i].Paused {
 		return 0, 0, false
 	}
 	now, limit := b.now(), b.s.Connections[i].PerHour
-	t := b.recent(name, now)
+	ck := callKey(project, name)
+	t := b.recent(ck, now)
 	if len(t) >= limit {
 		if limit > 0 && len(t) > 0 {
 			retry = t[len(t)-limit].Add(time.Hour).Sub(now)
 		}
 		return 0, retry, false
 	}
-	b.calls[name] = append(t, now)
+	b.calls[ck] = append(t, now)
 	return limit - len(t) - 1, 0, true
 }
 
 // GiveBack returns the call that Take counted last, for one that ran nothing.
 func (b *Book) GiveBack(name string) {
+	b.GiveBackProject("", name)
+}
+
+// GiveBackProject returns the call that TakeProject counted last.
+func (b *Book) GiveBackProject(project, name string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if t := b.calls[name]; len(t) > 0 {
-		b.calls[name] = t[:len(t)-1]
+	ck := callKey(project, name)
+	if t := b.calls[ck]; len(t) > 0 {
+		b.calls[ck] = t[:len(t)-1]
 	}
 }
 
-// Forget drops the ticks for actions of agent that it no longer offers. Nothing is saved when none is ticked.
+// Forget drops the ticks for actions of agent that it no longer offers on legacy global connections.
+// It never removes Allowed entries for Actumfile projects.
 func (b *Book) Forget(agent string, stillOffered []string) *errs.Error {
+	return b.ForgetFor("", agent, stillOffered)
+}
+
+// ForgetFor drops the ticks for actions of agent that it no longer offers, scoped strictly to project.
+func (b *Book) ForgetFor(project, agent string, stillOffered []string) *errs.Error {
 	gone := func(a string) bool {
 		of, action, _ := strings.Cut(a, "/")
 		return of == agent && !slices.Contains(stillOffered, action)
 	}
 	b.mu.Lock()
-	ticked := slices.ContainsFunc(b.s.Connections, func(c Connection) bool { return slices.ContainsFunc(c.Allowed, gone) })
+	ticked := slices.ContainsFunc(b.s.Connections, func(c Connection) bool {
+		return c.Project == project && slices.ContainsFunc(c.Allowed, gone)
+	})
 	b.mu.Unlock()
 	if !ticked {
 		return nil
 	}
 	return b.change(func(s *state, _ time.Time) *errs.Error {
 		for i := range s.Connections {
-			s.Connections[i].Allowed = slices.DeleteFunc(s.Connections[i].Allowed, gone)
+			if s.Connections[i].Project == project {
+				s.Connections[i].Allowed = slices.DeleteFunc(s.Connections[i].Allowed, gone)
+			}
 		}
 		return nil
 	})
+}
+
+// AddProjectConnection records a newly paired project-scoped connection atomically.
+func (b *Book) AddProjectConnection(c Connection) *errs.Error {
+	if c.Project == "" {
+		return errs.New("validation_error", "project connection requires a project id", "pair inside an active Actumfile project")
+	}
+	if e := CheckName(c.Name); e != nil {
+		return e
+	}
+	if !hexHash.MatchString(c.KeyHash) {
+		return errs.New("validation_error", "the key fingerprint is not usable", "generate a 256-bit action key")
+	}
+	if c.SessionHash != "" && (!hexHash.MatchString(c.SessionHash) || c.SessionHash == c.KeyHash) {
+		return errs.New("validation_error", "the session key fingerprint is not usable", "generate a distinct 256-bit session key")
+	}
+	if c.HubKey != "" && !seal.ValidPublic(c.HubKey) {
+		return errs.New("validation_error", "the peer hub_key is not valid", "use a valid 43-character X25519 public key")
+	}
+	if c.PerHour == 0 {
+		c.PerHour = perHour
+	}
+	if e := checkLimit(c.PerHour); e != nil {
+		return e
+	}
+	allowed, e := ticks(c.Allowed)
+	if e != nil {
+		return e
+	}
+	denied, e := ticks(c.Denied)
+	if e != nil {
+		return e
+	}
+	c.Allowed, c.Denied = allowed, denied
+	return b.change(func(s *state, now time.Time) *errs.Error {
+		if s.connectionProject(c.Project, c.Name) >= 0 {
+			return errs.New("duplicate_name", "the name "+strconv.Quote(c.Name)+" is already paired in this project", "choose another --as name, or run actum unpair "+c.Name+" first")
+		}
+		if slices.ContainsFunc(s.Connections, func(x Connection) bool {
+			return x.KeyHash == c.KeyHash || (c.SessionHash != "" && x.SessionHash == c.SessionHash)
+		}) {
+			return errs.New("validation_error", "this key is already in use", "generate fresh keys and pair again")
+		}
+		if c.Since.IsZero() {
+			c.Since = now
+		}
+		s.Connections = append(s.Connections, c.clone())
+		return nil
+	})
+}
+
+// RemoveProject deletes the connection scoped to (project, name).
+func (b *Book) RemoveProject(project, name string) *errs.Error {
+	e := b.change(func(s *state, _ time.Time) *errs.Error {
+		i := s.connectionProject(project, name)
+		if i < 0 {
+			return unknown(name)
+		}
+		s.Connections = slices.Delete(s.Connections, i, i+1)
+		return nil
+	})
+	if e == nil {
+		b.mu.Lock()
+		delete(b.calls, callKey(project, name))
+		b.mu.Unlock()
+	}
+	return e
+}
+
+// UpdateProject changes a project-scoped connection and records local human downgrades in Denied / MaxPerHour
+// so subsequent SyncRole calls preserve them.
+func (b *Book) UpdateProject(project, name string, allowed *[]string, limit *int, paused *bool) *errs.Error {
+	return b.change(func(s *state, _ time.Time) *errs.Error {
+		i := s.connectionProject(project, name)
+		if i < 0 {
+			return unknown(name)
+		}
+		c := &s.Connections[i]
+		if allowed != nil {
+			a, e := ticks(*allowed)
+			if e != nil {
+				return e
+			}
+			// Track locally denied actions (dropped from previous Allowed) and clear re-enabled ones.
+			denied := slices.Clone(c.Denied)
+			for _, prev := range c.Allowed {
+				if !slices.Contains(a, prev) && !slices.Contains(denied, prev) {
+					denied = append(denied, prev)
+				}
+			}
+			denied = slices.DeleteFunc(denied, func(x string) bool { return slices.Contains(a, x) })
+			slices.Sort(denied)
+			c.Denied = slices.Compact(denied)
+			c.Allowed = a
+		}
+		if limit != nil {
+			if e := checkLimit(*limit); e != nil {
+				return e
+			}
+			c.PerHour = *limit
+			c.MaxPerHour = *limit
+		}
+		if paused != nil {
+			c.Paused = *paused
+		}
+		return nil
+	})
+}
+
+// SyncRole propagates an approved Actumfile role definition to all paired peers in project bound to role,
+// while strictly preserving each peer's local Denied actions and MaxPerHour cap.
+func (b *Book) SyncRole(project, role string, roleAllow []string, rolePerHour int) ([]string, *errs.Error) {
+	if project == "" || role == "" {
+		return nil, nil
+	}
+	if rolePerHour == 0 {
+		rolePerHour = perHour
+	}
+	if e := checkLimit(rolePerHour); e != nil {
+		return nil, e
+	}
+	base, e := ticks(roleAllow)
+	if e != nil {
+		return nil, e
+	}
+	var affected []string
+	err := b.change(func(s *state, _ time.Time) *errs.Error {
+		for i := range s.Connections {
+			c := &s.Connections[i]
+			if c.Project != project || c.Role != role {
+				continue
+			}
+			effAllow := make([]string, 0, len(base))
+			for _, a := range base {
+				if !slices.Contains(c.Denied, a) {
+					effAllow = append(effAllow, a)
+				}
+			}
+			effLimit := rolePerHour
+			if c.MaxPerHour > 0 && c.MaxPerHour < effLimit {
+				effLimit = c.MaxPerHour
+			}
+			c.Allowed = effAllow
+			c.PerHour = effLimit
+			affected = append(affected, c.Name)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(affected)
+	return affected, nil
+}
+
+// ConnectionsFor returns clones of all connections belonging to project ("" for legacy global connections).
+func (b *Book) ConnectionsFor(project string) []Connection {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []Connection
+	for _, c := range b.s.Connections {
+		if c.Project == project {
+			out = append(out, c.clone())
+		}
+	}
+	return out
 }
 
 // Snapshot is what the page shows: copies, without the waiting codes' hashes, and each name's calls of the last hour.

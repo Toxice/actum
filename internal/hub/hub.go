@@ -31,6 +31,7 @@ import (
 	"github.com/toxice/actum/internal/interp"
 	"github.com/toxice/actum/internal/peers"
 	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/actum/internal/relay"
 	"github.com/toxice/actum/internal/seal"
 )
 
@@ -73,6 +74,14 @@ type Hub struct {
 
 	outside sync.Mutex
 	out     *opening // nil while we are closed to other computers
+
+	// Active Actumfile project + blind relay state (single active project at a time).
+	projMu       sync.Mutex
+	proj         *mountedProject
+	relaySender  relay.Sender
+	doorInst     *door
+	meetWakeOnce sync.Once
+	meetWake     chan struct{}
 }
 
 const (
@@ -502,7 +511,8 @@ func (h *Hub) stop(page, door *http.Server, doorLn net.Listener, followed <-chan
 	gone := make(chan struct{})
 	go func() {
 		defer close(gone)
-		doorLn.Close()  // no new caller from here on
+		doorLn.Close() // no new caller from here on
+		_ = h.UnmountProject()
 		h.Shut()        // cloudflared too
 		h.talks.Close() // ends the held waits and the pushes, so that nothing waits for them
 		answered := make(chan struct{})
