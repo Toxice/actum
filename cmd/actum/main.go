@@ -27,6 +27,15 @@ Hub & Sessions:
   actum open [--url https://...]                   expose this hub until Ctrl+C
   actum connect <link> --as <name>                 pair with a peer's hub
 
+Projects & Relay (Actumfile):
+  actum up [-f Actumfile] [--port N]               mount project, tools, and blind relay until Ctrl+C
+  actum approve [-f Actumfile]                     review and approve Actumfile / .act changes
+  actum pair --role <role> [--as <name>]           generate one-time pairing code (inviter)
+  actum pair <code> --as <name> --role <role>      pair with teammate via mutual check code (joiner)
+  actum unpair <name>                              revoke a teammate from the active project
+  actum status                                     show active project, relay, peers, and sessions
+  actum relay [--listen :8443] [--public-url URL]  run a stateless blind E2E relay server
+
 Inside an Agent Session:
   actum share [--tmux [--target <pane>]] <name>    share the current session
   actum unshare                                    stop sharing the current session
@@ -115,6 +124,18 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 		return cmdConnect(rest, stdout, stderr)
 	case "open":
 		return cmdOpen(rest, stdout, stderr)
+	case "up":
+		return cmdUp(rest, os.Stdin, stdout, stderr)
+	case "approve":
+		return cmdApprove(rest, os.Stdin, stdout, stderr)
+	case "pair":
+		return cmdPair(rest, os.Stdin, stdout, stderr)
+	case "unpair":
+		return cmdUnpair(rest, stdout, stderr)
+	case "status":
+		return cmdStatus(rest, stdout, stderr)
+	case "relay":
+		return cmdRelay(rest, stdout, stderr)
 	case "session-hook": // run by the plugins, so it is not in the usage
 		return cmdSessionHook(rest, os.Stdin, stdout, stderr)
 	case "setup":
