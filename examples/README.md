@@ -1,5 +1,7 @@
 # Actum v2.1 Syntax Guide & Examples
 
+<!-- Actum has no GitHub Linguist grammar yet; Swift's grammar colors it closest (matching .gitattributes and README.md). -->
+
 Actum v2.1 adds six syntax simplifications on top of v2 to make `.act` files cleaner to read and easier to write on the first try.
 
 Every change is **100% backward compatible** with existing v2 `.act` files, and all static safety guarantees remain unchanged:
@@ -29,14 +31,14 @@ You can read a record field or list index directly after any step, literal, or p
 `.get("a.b")` remains available whenever you want **null-safe** or dynamic-path lookup (reading `.id` on `null` still raises `null_access`).
 
 **Before (v2):**
-```actum
+```swift
 PUT(gh, "/repos/{input.owner}/{input.repo}/contents/" + input.path, {message: input.message, content: ""})
   .retry(2, safe)
   .get("content")
 ```
 
 **After (v2.1):**
-```actum
+```swift
 PUT(gh, "/repos/{input.owner}/{input.repo}/contents/" + input.path, {message: input.message, content: ""})
   .retry(2, safe)
   .content
@@ -44,7 +46,7 @@ PUT(gh, "/repos/{input.owner}/{input.repo}/contents/" + input.path, {message: in
 
 In tests and expressions, chained field/index access and parenthesized heads work uniformly:
 
-```actum
+```swift
 server "scores" { description = "Score helpers" }
 
 type Score = {player: str, points: int}
@@ -85,7 +87,7 @@ For guards or branching logic with two or more arms, `when` now supports a block
 > Stray `=>` outside a `when { ... }` block (such as `map(x => x.id)`) is still rejected as a `parse_error` (`"there are no lambdas"`).
 
 **Before (v2):**
-```actum
+```swift
 input.args.command.or("").when(
   _.matches("rm -rf /|git push --force"), DENY("Blocked: {_}"),
   _.matches("DROP TABLE|TRUNCATE"),       CONFIRM("This command deletes data: {_}")
@@ -93,7 +95,7 @@ input.args.command.or("").when(
 ```
 
 **After (v2.1):**
-```actum
+```swift
 hook "block_danger" {
   description = "Stop destructive shell commands before they run."
   on    = before_tool
@@ -115,7 +117,7 @@ test "block_danger guards destructive commands" {
 
 You can also use `when { ... }` as the head of an expression (for example inside `map(...)` or as the final expression of `do { ... }`):
 
-```actum
+```swift
 action "classify" {
   description = "Label a list of numbers."
   input { nums: list<int> "Numbers to label" }
@@ -144,7 +146,7 @@ Prefixing a string with `r` disables escape processing and `{...}` interpolation
 - Multi-line or quoted raw text uses `r"""..."""`: `r"""{"ok": true}"""`
 - Literal `{NAME}` inside a raw string is plain text, never an interpolation or secret reference.
 
-```actum
+```swift
 action "validate_date" {
   description = "Check whether a string is a YYYY-MM-DD date."
   input { value: str "Date string to validate" }
@@ -174,7 +176,7 @@ test "raw strings work for regexes, JSON, and paths" {
 
 Because step calls always require `(...)`, naming a value `.as(text)`, `.as(query)`, `.as(model)`, `.as(limit)`, or `.as(first)` has zero ambiguity and is now allowed. Only UPPERCASE effect/decision steps (`GET`, `LLM`, `DENY`, …), `_`, `input`, `caller`, and declared names (`action`, `script`, `hook`, `api`, `secret`, `setting`) remain reserved.
 
-```actum
+```swift
 action "word_count" {
   description = "Count words in a file under ./docs."
   input { path: str "Relative file name inside ./docs" }
@@ -206,7 +208,7 @@ When an action computes several named intermediate values, you can write immutab
 - Single-chain `do { ... }` bodies without `let` continue to work identically.
 
 **Before (v2):**
-```actum
+```swift
 do {
   KV("events", []).as(events)
     .then(events.filter(_.day == input.day).len()).as(booked)
@@ -215,7 +217,7 @@ do {
 ```
 
 **After (v2.1):**
-```actum
+```swift
 action "check_day" {
   description = "Report whether a date has any booked events."
   input { day: str "Date as YYYY-MM-DD" }
@@ -247,7 +249,7 @@ String interpolation `{...}` now accepts any **pure expression** that references
 - UPPERCASE effect/decision steps, options, and action/script calls are disallowed inside `{...}` (keep side effects in the chain or `let` lines).
 - Bare literals like `"\d{2}"` are still rejected so forgotten raw strings or `\{` escapes are caught at parse time.
 
-```actum
+```swift
 action "page_summary" {
   description = "Describe the current page of results."
   input {
@@ -268,7 +270,7 @@ test "pure expressions work inside interpolation" {
 
 ## 7. Complete Example Combining All v2.1 Features
 
-```actum
+```swift
 server "release_notes" { description = "Validate and store release notes" }
 
 type Release = {version: str, summary: str, changes: list<str>}
