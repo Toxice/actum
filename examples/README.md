@@ -4,7 +4,7 @@
 
 Actum v2.1 adds six syntax simplifications on top of v2 to make `.act` files cleaner to read and easier to write on the first try.
 
-Every change is **100% backward compatible** with existing v2 `.act` files, and all static safety guarantees remain unchanged:
+Every change is 100% backward compatible with existing v2 `.act` files, and all static safety guarantees remain unchanged:
 - `secret_leak` prevention (secrets only in `auth()`, `basic()`, `header()`, inline `env({...})`, and `api`/`mcp`/`llm` `auth`)
 - Static permission inference and `unreachable` checks
 - Atomic `KV(...)` → `SAVE(...)` key locking and lock warnings
@@ -22,13 +22,11 @@ Every change is **100% backward compatible** with existing v2 `.act` files, and 
 | Immutable `let` in `do { }` | `.then(...).as(a).then(...).as(b)` | `let a = ...` / `let b = ...` before the final expression |
 | Pure `{expr}` interpolation | `.then(n + 1).as(m).then("{m}")` | `"{n + 1}"`, `"{items.first().title}"`, `"{xs.take(2).len()}"` |
 
----
-
 ## 1. Uniform `.field` / `.0` Access & `(expr).step()`
 
-You can read a record field or list index directly after any step, literal, or parenthesized expression—not just after `input`, `_`, or a named reference. Static type-checking and typo detection now apply to those accesses too.
+You can read a record field or list index directly after any step, literal, or parenthesized expression, not just after `input`, `_`, or a named reference. Static type-checking and typo detection apply to those accesses too.
 
-`.get("a.b")` remains available whenever you want **null-safe** or dynamic-path lookup (reading `.id` on `null` still raises `null_access`).
+`.get("a.b")` remains available for null-safe or dynamic-path lookup (reading `.id` on `null` still raises `null_access`).
 
 **Before (v2):**
 ```swift
@@ -78,13 +76,9 @@ test "uniform field and paren step access" {
 }
 ```
 
----
-
 ## 2. Multi-Branch `when { cond => expr }` Blocks
 
-For guards or branching logic with two or more arms, `when` now supports a block form using `=>`, with arms separated by newlines and/or commas and an optional final `else => expr`. Single-line `.when(cond, expr)` remains valid.
-
-> Stray `=>` outside a `when { ... }` block (such as `map(x => x.id)`) is still rejected as a `parse_error` (`"there are no lambdas"`).
+For guards or branching logic with two or more arms, `when` supports a block form using `=>`, with arms separated by newlines and/or commas and an optional final `else => expr`. Single-line `.when(cond, expr)` remains valid. The parser still rejects stray `=>` outside `when { ... }` (such as `map(x => x.id)`) with `parse_error` (`"there are no lambdas"`).
 
 **Before (v2):**
 ```swift
@@ -136,11 +130,9 @@ test "classify labels each number" {
 }
 ```
 
----
-
 ## 3. Raw String Literals (`r"..."` and `r"""..."""`)
 
-Prefixing a string with `r` disables escape processing and `{...}` interpolation completely:
+Prefixing a string with `r` disables escape processing and `{...}` interpolation:
 - Regular expressions need no double backslashes or `\{`: `r"^\d{4}-\d{2}-\d{2}$"`
 - Windows paths terminate cleanly even with a trailing backslash: `r"C:\Users\docs\"`
 - Multi-line or quoted raw text uses `r"""..."""`: `r"""{"ok": true}"""`
@@ -170,11 +162,9 @@ test "raw strings work for regexes, JSON, and paths" {
 }
 ```
 
----
-
 ## 4. Lowercase Step & Option Names in `.as(name)`
 
-Because step calls always require `(...)`, naming a value `.as(text)`, `.as(query)`, `.as(model)`, `.as(limit)`, or `.as(first)` has zero ambiguity and is now allowed. Only UPPERCASE effect/decision steps (`GET`, `LLM`, `DENY`, …), `_`, `input`, `caller`, and declared names (`action`, `script`, `hook`, `api`, `secret`, `setting`) remain reserved.
+Because step calls always require `(...)`, you can name a value `.as(text)`, `.as(query)`, `.as(model)`, `.as(limit)`, or `.as(first)`. Only UPPERCASE effect/decision steps (`GET`, `LLM`, `DENY`, …), `_`, `input`, `caller`, and declared names (`action`, `script`, `hook`, `api`, `secret`, `setting`) remain reserved.
 
 ```swift
 action "word_count" {
@@ -197,14 +187,12 @@ test "word_count uses .as(text) cleanly" {
 }
 ```
 
----
-
 ## 5. Immutable `let` Bindings in `do { ... }`
 
 When an action computes several named intermediate values, you can write immutable `let name = expr` lines at the top of `do { ... }` before the final expression.
 
 - Bindings are immutable and evaluated top-to-bottom (redefining a name in the same block is `duplicate_name`).
-- `let` uses the exact same naming, `secret_leak`, `KV`→`SAVE` lock tracking, and `LLM` output-schema inference rules as `.as(name)`.
+- `let` follows the same naming, `secret_leak`, `KV`→`SAVE` lock tracking, and `LLM` output-schema inference rules as `.as(name)`.
 - Single-chain `do { ... }` bodies without `let` continue to work identically.
 
 **Before (v2):**
@@ -239,15 +227,13 @@ test "check_day reports free and busy days" {
 }
 ```
 
----
-
 ## 6. Pure Expressions in `{expr}` Interpolation
 
-String interpolation `{...}` now accepts any **pure expression** that references at least one value—including arithmetic, comparisons, `.field` access after steps, and pure steps with arguments—without needing a `.then(...).as(...)` hop first.
+String interpolation `{...}` accepts any pure expression that references at least one value (arithmetic, comparisons, `.field` access after steps, and pure steps with arguments) without needing a `.then(...).as(...)` hop first.
 
-- Quotes and newlines are still disallowed inside `{...}` (strings never nest).
-- UPPERCASE effect/decision steps, options, and action/script calls are disallowed inside `{...}` (keep side effects in the chain or `let` lines).
-- Bare literals like `"\d{2}"` are still rejected so forgotten raw strings or `\{` escapes are caught at parse time.
+- `{...}` cannot contain quotes or newlines (strings never nest).
+- Keep side effects in the chain or `let` lines: `{...}` does not allow UPPERCASE effect/decision steps, options, or action/script calls.
+- The parser still rejects bare literals like `"\d{2}"` so it catches forgotten raw strings or `\{` escapes at parse time.
 
 ```swift
 action "page_summary" {
@@ -265,8 +251,6 @@ test "pure expressions work inside interpolation" {
   expect page_summary(page: 2, items: []) == "Page 3: 0 items (top: 0)"
 }
 ```
-
----
 
 ## 7. Complete Example Combining All v2.1 Features
 
