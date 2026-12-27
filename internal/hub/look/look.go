@@ -16,8 +16,9 @@ import (
 type Look struct {
 	Bold, Dim, Faint, Accent, Good, Bad, Waits, Selected lipgloss.Style
 
-	line lipgloss.Style
-	mark lipgloss.Style
+	line  lipgloss.Style
+	mark  lipgloss.Style
+	color bool
 }
 
 // New is the look with or without color, on a dark or a light background. Without color only bold and underline
@@ -36,7 +37,7 @@ func New(color, dark bool) Look {
 	l := Look{
 		Bold:     lipgloss.NewStyle().Bold(true),
 		Dim:      pick("#9ca3bf", "#545b7a"),
-		Faint:    pick("#636a87", "#7d84a3"),
+		Faint:    pick("#636a87", "#686f91"),
 		Accent:   pick("#7c93f5", "#3b4ba8"),
 		Good:     pick("#4fb286", "#1c7450"),
 		Bad:      pick("#ff7a88", "#b3263a"),
@@ -44,6 +45,7 @@ func New(color, dark bool) Look {
 		Selected: lipgloss.NewStyle(),
 		line:     pick("#2e3454", "#cdd3e6"),
 		mark:     pick("#f7f8fc", "#1b1f3b"),
+		color:    color,
 	}
 	if color {
 		bg := "#1b1f3b"
@@ -132,6 +134,36 @@ func (l Look) Rule(width int, title, tail string) string {
 	}
 	dashes := max(width-ansi.StringWidth(title)-ansi.StringWidth(tail), 0)
 	return l.Bold.Render(title) + l.line.Render(strings.Repeat("─", dashes)) + l.Dim.Render(tail)
+}
+
+// Hairline draws a full-width muted horizontal rule with optional right-aligned embedded metadata
+// (e.g. "────────── 4 of 60 this hour ──"). Always exactly width cells wide.
+func (l Look) Hairline(width int, meta string) string {
+	if width <= 0 {
+		return ""
+	}
+	if meta == "" || width < 8 {
+		return l.line.Render(strings.Repeat("─", width))
+	}
+	const capW = 2
+	// Reserve at least 1 leading dash + " " + meta + " " + 2 trailing dashes = 5 + metaW.
+	meta = Cut(meta, width-capW-3)
+	metaW := ansi.StringWidth(meta)
+	left := max(0, width-metaW-2-capW)
+	return l.line.Render(strings.Repeat("─", left)) + " " + l.Dim.Render(meta) + " " + l.line.Render(strings.Repeat("─", capW))
+}
+
+var spinFrames = []string{"·", "✢", "✳", "✶", "✻", "✽"}
+
+// Spin returns a calm single-character progress glyph for frame; falls back to "…" when color is off.
+func (l Look) Spin(frame int) string {
+	if !l.color {
+		return "…"
+	}
+	if frame < 0 {
+		frame = -frame
+	}
+	return l.Accent.Render(spinFrames[frame%len(spinFrames)])
 }
 
 // Dot shows a session's status: working, idle, or else away.

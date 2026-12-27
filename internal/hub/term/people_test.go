@@ -68,7 +68,7 @@ func yes(t *testing.T, m *model) {
 // joined is the screen without the box's edges and line breaks, to read a link that takes several lines.
 func joined(m *model) string {
 	return strings.Map(func(r rune) rune {
-		if strings.ContainsRune(" \n│", r) {
+		if strings.ContainsRune(" \n│┃", r) {
 			return -1
 		}
 		return r
@@ -78,7 +78,7 @@ func joined(m *model) string {
 func TestInviteScreen(t *testing.T) {
 	m, _ := people(t, friends(), 100, 30)
 	has(t, m, "Dana may reach Login form, Api tests", "12 of 60 this hour", "Eli may reach nothing yet", "0 of 60 this hour",
-		"i invite l paste link x close Enter edit p pause ↑↓ select Tab next q detach")
+		"i invite l paste link x close Enter edit p pause ↑↓ select Tab next ? keys q detach")
 	for _, size := range [][2]int{{100, 30}, {80, 24}, {59, 20}, {60, 16}} {
 		m, f := people(t, friends(), size[0], size[1])
 		send(t, m, "i")
@@ -110,7 +110,7 @@ func TestInviteScreen(t *testing.T) {
 	m, f := screen(t, friends(), 100, 30)
 	f.link, f.no = link, errs.New("bad_name", "\"Noa\" cannot name a connection", "use small letters")
 	send(t, m, "i", "N", "o", "a", "enter")
-	has(t, m, "cannot name a connection", "Name > Noa")
+	has(t, m, "cannot name a connection", "Name ❯ Noa")
 	f.no = nil
 	send(t, m, "home", "delete", "n", "enter")
 	called(t, f, "invite Noa", "invite noa")
@@ -154,11 +154,11 @@ func TestPasteLink(t *testing.T) {
 	m, f := people(t, friends(), 100, 30)
 	send(t, m, "l")
 	m.Update(tea.PasteMsg{Content: " https://a.example/con\r\n nect#AB \n"})
-	has(t, m, "Link > https://a.example/connect#AB")
+	has(t, m, "Link ❯ https://a.example/connect#AB")
 	send(t, m, "space", "enter", "q", "x", "esc")
-	has(t, m, "Link > https://a.example/connect#AB") // back from the name to the link
+	has(t, m, "Link ❯ https://a.example/connect#AB") // back from the name to the link
 	send(t, m, "enter")
-	has(t, m, "Name > qx") // the name is still there
+	has(t, m, "Name ❯ qx") // the name is still there
 	send(t, m, "enter")
 	called(t, f, "connect https://a.example/connect#AB qx false")
 	has(t, m, "Asked Qx's hub. They have to say yes.")
@@ -173,7 +173,7 @@ func TestPasteLink(t *testing.T) {
 	has(t, m, "Saved the new address of Dana.")
 	f.no = errs.New("bad_invite", "this invite cannot be used", "ask them for a new link")
 	send(t, m, "l", "z", "enter", "n", "enter")
-	has(t, m, "this invite cannot be used", "Name > n")
+	has(t, m, "this invite cannot be used", "Name ❯ n")
 	send(t, m, "esc", "esc")
 	if m.writing != "" || len(m.draft["@link"]) > 0 {
 		t.Error("the link is kept")
@@ -476,13 +476,20 @@ func TestListWaits(t *testing.T) {
 	s := friends()
 	s.Requests = []hub.Waiting{{ID: "r1", Name: "noa"}, {ID: "r2", Name: "uri"}}
 	m, f := people(t, s, 100, 30)
-	send(t, m, "y", "y", "y") // a held key
-	pass(m, 600*time.Millisecond)
+	// Held-down repeating key (<150ms interval) never slips past the 1s safety guard.
 	send(t, m, "y")
-	pass(m, 600*time.Millisecond)
+	for range 25 {
+		pass(m, 50*time.Millisecond)
+		send(t, m, "y")
+	}
+	called(t, f)
+	// A single intentional early tap at 400ms does NOT reset the 1s timer.
+	m, f = people(t, s, 100, 30)
+	send(t, m, "y")
+	pass(m, 400*time.Millisecond)
 	send(t, m, "y")
 	called(t, f)
-	wait(m)
+	pass(m, 700*time.Millisecond)
 	send(t, m, "y")
 	called(t, f, "confirm r1 ")
 
@@ -594,4 +601,37 @@ func TestConnectionProblems(t *testing.T) {
 			t.Errorf("want %q once:\n%s", x.want, shows(m))
 		}
 	}
+}
+
+func TestInviteSurfacesIncomingRequest(t *testing.T) {
+	m, f := people(t, friends(), 80, 24)
+	send(t, m, "i", "a", "l", "i", "c", "e", "enter")
+	has(t, m, "Invite Alice")
+	if strings.Contains(shows(m), "╭─") || strings.Contains(shows(m), "╰─") {
+		t.Errorf("invite should use left-rail callout, not rounded box:\n%s", shows(m))
+	}
+	// Peer uses the invite while the invite callout is still open.
+	f.state.Requests = []hub.Waiting{{ID: "req-alice", Name: "alice", SaidName: "Alice", Asked: clock(14, 3)}}
+	load(m, f)
+	fits(t, m)
+	has(t, m, "Alice wants to connect", "Enter to review", "Enter review")
+	// Pressing Enter dismisses the invite callout and selects Alice's request for review.
+	send(t, m, "enter")
+	if m.invited != nil {
+		t.Fatal("invite overlay stayed open after Enter")
+	}
+	has(t, m, "Approval required", "Alice wants to connect", "y confirm", "n refuse")
+}
+
+func TestPeopleEmptyFooterAndFluidNames(t *testing.T) {
+	m, _ := people(t, hub.State{}, 100, 30)
+	has(t, m, "No connected peers.", "i invite", "l paste link", "? keys", "q detach")
+	if strings.Contains(shows(m), "Enter edit") || strings.Contains(shows(m), "p pause") {
+		t.Errorf("empty People tab should not show Enter edit / p pause:\n%s", shows(m))
+	}
+	s := friends()
+	s.Connections[0].Name = "alexandria_dev"
+	m, _ = people(t, s, 125, 30)
+	fits(t, m)
+	has(t, m, "Alexandria dev")
 }

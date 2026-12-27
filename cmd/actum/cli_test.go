@@ -586,9 +586,47 @@ func TestRootHelpAndVersion(t *testing.T) {
 		{[]string{"connect"}, "usage: actum connect"},
 	} {
 		_, errOut, code := run(t, nil, tc.args...)
-		if code != 2 || !strings.HasPrefix(errOut, tc.want) {
-			t.Errorf("%v: exit %d stderr %q, want prefix %q", tc.args, code, errOut, tc.want)
+		if code != 2 || !strings.HasPrefix(errOut, tc.want) || strings.Contains(errOut, "Actum Language (.act files):") {
+			t.Errorf("%v: exit %d stderr %q, want concise prefix %q", tc.args, code, errOut, tc.want)
 		}
+	}
+}
+
+func TestSubcommandHelpAllCommands(t *testing.T) {
+	cmds := []string{
+		"hub", "open", "connect", "setup",
+		"share", "unshare", "people", "send", "read",
+		"check", "test", "run", "serve", "deploy", "types", "hooks", "hook", "guide",
+	}
+	for _, cmd := range cmds {
+		for _, args := range [][]string{{cmd, "--help"}, {cmd, "-h"}, {"help", cmd}} {
+			var o, e bytes.Buffer
+			code := realMain(args, &o, &e)
+			out, errOut := o.String(), e.String()
+			if code != 0 || errOut != "" {
+				t.Fatalf("%v: exit %d stderr %q", args, code, errOut)
+			}
+			if !strings.Contains(out, "actum "+cmd+" - ") || !strings.Contains(out, "Usage:") || strings.Contains(out, "\x1b[") {
+				t.Errorf("%v: bad plain help stdout:\n%s", args, out)
+			}
+		}
+	}
+	// Subprocess smoke check for send, hook (must not hang on stdin), and help <cmd>.
+	for _, args := range [][]string{{"send", "--help"}, {"hook", "--help"}, {"help", "check"}} {
+		out, errOut, code := run(t, nil, args...)
+		if code != 0 || errOut != "" || !strings.Contains(out, "Usage:") {
+			t.Fatalf("subprocess %v: exit %d out=%q err=%q", args, code, out, errOut)
+		}
+	}
+	// Styled TTY per-command help includes Dialogue mark and ANSI escapes.
+	old := look.Of
+	look.Of = func(w io.Writer) (look.Look, func(string), bool) {
+		return look.New(true, true), func(s string) { io.WriteString(w, s) }, true
+	}
+	t.Cleanup(func() { look.Of = old })
+	var o, e bytes.Buffer
+	if code := realMain([]string{"share", "--help"}, &o, &e); code != 0 || e.Len() != 0 || !strings.Contains(o.String(), "\x1b[") || !strings.Contains(ansi.Strip(o.String()), "❯❮ Actum share — ") {
+		t.Fatalf("styled share --help: code=%d err=%q out=%q", code, e.String(), o.String())
 	}
 }
 

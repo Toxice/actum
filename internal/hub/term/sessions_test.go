@@ -95,7 +95,7 @@ func TestSessionsScreen(t *testing.T) {
 		"Login form Claude Code ╌╌╌╌╌╌╌╌╌╌╌ ● Landing page you Antigravity now", "Database sc", "20 min", "1 h",
 		"Login form and Landing page", "12 of 60 messages this hour",
 		"14:02 Login form Which color does the sign-in button use", "14:03 Landing page /login. The link is in Header.tsx, line 18.",
-		"Login form has Landing page's last message and is working.", "> Message both sessions...",
+		"Login form has Landing page's last message and is working.", "❯ Message both sessions...",
 		"↑↓ select Enter write p pause i invite Tab next ? keys q detach")
 	if strings.Contains(shows(m), "● working  ○ idle") {
 		t.Error("status legend should not crowd the column header row")
@@ -224,14 +224,24 @@ func TestWriteToBoth(t *testing.T) {
 	m, f := screen(t, mockup(), 100, 30)
 	send(t, m, "enter", "q", "p", "y", "n", "a", "?", "tab", "space", "o", "k")
 	called(t, f)
-	has(t, m, "> qpyna? ok", "Enter send", "Esc")
+	has(t, m, "❯ qpyna? ok", "Enter send", "Esc")
 	send(t, m, "left", "left", "backspace", "home", "delete", "end", "!")
-	has(t, m, "> pyna?ok!")
-	if c := m.View().Cursor; c == nil || c.X != 4+len("pyna?ok!") || c.Y != 27 {
+	has(t, m, "❯ pyna?ok!")
+	if c := m.View().Cursor; c == nil || c.X != 4+len("pyna?ok!") || c.Y != 26 {
 		t.Error("cursor:", c)
 	}
+	// Readline shortcuts: Ctrl+A (home), Ctrl+E (end), Ctrl+W (delete word), Ctrl+U (clear to cursor).
+	send(t, m, "space", "w", "o", "r", "d")
+	m.Update(tea.KeyPressMsg{Code: 'w', Mod: tea.ModCtrl})
+	has(t, m, "❯ pyna?ok! ")
+	m.Update(tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl})
+	send(t, m, "X")
+	m.Update(tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl})
+	has(t, m, "❯ Xpyna?ok!")
+	m.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+	m.Update(tea.PasteMsg{Content: "pyna?ok!"})
 	send(t, m, "esc")
-	has(t, m, "> pyna?ok!")
+	has(t, m, "❯ pyna?ok!")
 	if m.View().Cursor != nil {
 		t.Error("a cursor after leaving")
 	}
@@ -246,7 +256,7 @@ func TestWriteToBoth(t *testing.T) {
 	if len(f.calls) != 1 || len(f.calls[0]) != len("write t1 ")+16<<10 {
 		t.Error("not cut at 16 KB:", len(f.calls))
 	}
-	has(t, m, "> Message both sessions...")
+	has(t, m, "❯ Message both sessions...")
 }
 
 func TestPausedShows(t *testing.T) {
@@ -326,7 +336,10 @@ func TestCleanSessions(t *testing.T) {
 func TestHelpAndSizes(t *testing.T) {
 	m, f := screen(t, asking(ask), 80, 24)
 	send(t, m, "?")
-	has(t, m, "All keys", "PgUp PgDn")
+	has(t, m, "Keyboard shortcuts", "Navigation", "Sessions", "People", "Agents", "PgUp / PgDn")
+	if strings.Contains(shows(m), "╭─") || strings.Contains(shows(m), "╰─") {
+		t.Errorf("? shortcuts drawer should be borderless hairline, not rounded box:\n%s", shows(m))
+	}
 	send(t, m, "y")
 	has(t, m, "Approval required")
 	called(t, f)
@@ -351,8 +364,13 @@ func (white) RGBA() (r, g, b, a uint32) { return 0xffff, 0xffff, 0xffff, 0xffff 
 func TestHeaderSaysWhetherOpen(t *testing.T) {
 	line := func(m *model, i int) string { return strings.TrimSpace(strings.Split(shows(m), "\n")[i]) }
 	m, _ := screen(t, mockup(), 100, 30)
-	if v := m.View(); v.WindowTitle != "Actum" {
-		t.Errorf("WindowTitle = %q, want %q", v.WindowTitle, "Actum")
+	if v := m.View(); v.WindowTitle != "◆ 1 pending — Actum" {
+		t.Errorf("WindowTitle = %q, want %q", v.WindowTitle, "◆ 1 pending — Actum")
+	}
+	clear := mockup()
+	clear.Requests = nil
+	if v := func() tea.View { c, _ := screen(t, clear, 100, 30); return c.View() }(); v.WindowTitle != "Actum" {
+		t.Errorf("idle WindowTitle = %q, want %q", v.WindowTitle, "Actum")
 	}
 	// No 4-row half-block pixel banner in the live TUI at 100x30.
 	if strings.Contains(shows(m), "▀█▄") {
@@ -371,6 +389,9 @@ func TestHeaderSaysWhetherOpen(t *testing.T) {
 			t.Errorf("header line 0: %q, missing %q", first, want)
 		}
 	}
+	if rule := line(m, 3); strings.Contains(rule, "Enter to write") || strings.Contains(rule, "paused") {
+		t.Errorf("header rule should stay plain without footer metadata: %q", rule)
+	}
 	s := mockup()
 	s.Door, s.Connections = "http://127.0.0.1:7771", nil
 	m, _ = screen(t, s, 100, 30)
@@ -384,7 +405,10 @@ func TestHeaderSaysWhetherOpen(t *testing.T) {
 
 func TestAllowKeyIsFilled(t *testing.T) {
 	m, _ := screen(t, asking(ask), 100, 30)
-	// bold, dark letters on amber; white on the light theme's amber
+	// During the 1-second safety hold, the Allow pill stays muted with a subtle hold cue.
+	has(t, m, "Allow · 1s")
+	wait(m)
+	// Once ready: bold dark letters on amber; white on the light theme's amber.
 	if !strings.Contains(m.View().Content, "\x1b[1;38;2;19;17;28;48;2;245;165;36m y ") {
 		t.Errorf("%q", m.View().Content)
 	}
@@ -394,6 +418,24 @@ func TestAllowKeyIsFilled(t *testing.T) {
 	}
 	m.color = false
 	has(t, m, "[y] Allow")
+}
+
+func TestFluidWideColumnsAndScrollCues(t *testing.T) {
+	s := mockup()
+	s.Sessions[0].Name = "billing_service_worker"
+	s.Talks[1].A = "billing_service_worker"
+	for i := range 25 {
+		s.Talks[1].Messages = append(s.Talks[1].Messages, msg(fmt.Sprintf("x%d", i), "landing_page", clock(14, 3), "read", fmt.Sprintf("Message line %d", i)))
+	}
+	m, _ := screen(t, s, 130, 26)
+	fits(t, m)
+	// Wide screen expands nameA so long names aren't clipped to 11 chars.
+	has(t, m, "Billing service wo", "earlier lines (PgUp)")
+	send(t, m, "pgup")
+	has(t, m, "newer lines (PgDn)")
+	// Mixed urgency groups show NEEDS YOU / ACTIVE headers when tall enough.
+	ma, _ := screen(t, asking(ask), 100, 30)
+	has(t, ma, "NEEDS YOU", "ACTIVE")
 }
 
 // wait lets the time of m go on by more than the second that a box must be on the screen.
@@ -558,7 +600,7 @@ func TestTypingWhenGone(t *testing.T) {
 	f.state = s
 	load(m, f)
 	send(t, m, "y", "q", "n", "enter")
-	has(t, m, "> hiyqn", "That conversation is gone. Esc closes this line.")
+	has(t, m, "❯ hiyqn", "That conversation is gone. Esc closes this line.")
 	called(t, f)
 	m.Update(stateMsg{e: errs.New("hub_not_running", "the hub does not answer", "start it again: actum hub")})
 	m.View()
@@ -567,7 +609,7 @@ func TestTypingWhenGone(t *testing.T) {
 		t.Fatal("q is a command while typing")
 	}
 	send(t, m, "enter")
-	has(t, m, "> hiyqnq", "That conversation is gone. Esc closes this line.", "Actum is not running")
+	has(t, m, "❯ hiyqnq", "That conversation is gone. Esc closes this line.", "Actum is not running")
 	called(t, f)
 	send(t, m, "esc")
 	if strings.Contains(shows(m), "hiyqnq") {

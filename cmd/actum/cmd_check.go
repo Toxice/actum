@@ -22,7 +22,7 @@ type toolInfo struct {
 func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "print one JSON record of the errors and the tools")
-	pos, code := parseArgs(fs, args, stderr)
+	pos, code := parseArgs(fs, args, stdout, stderr)
 	if code >= 0 {
 		return code
 	}

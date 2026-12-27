@@ -17,6 +17,7 @@ import (
 	"github.com/toxice/actum/internal/ast"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/actum/internal/hub/look"
 	"github.com/toxice/actum/internal/mcpserve"
 )
 
@@ -28,7 +29,7 @@ func cmdTypes(args []string, stdout, stderr io.Writer) int {
 	auth := fs.String("auth", "", "with --grpc: send this secret as the bearer token")
 	refresh := fs.Bool("refresh", false, "with --grpc: fetch again")
 	asJSON := fs.Bool("json", false, "print JSON schemas instead of text; errors as JSON too")
-	pos, code := parseArgs(fs, args, stderr)
+	pos, code := parseArgs(fs, args, stdout, stderr)
 	if code >= 0 {
 		return code
 	}
@@ -57,9 +58,32 @@ func cmdTypes(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	for _, a := range p.Tools() {
-		fmt.Fprintln(stdout, p.Signature(a))
+		printTypeLine(stdout, p.Signature(a))
 	}
 	return 0
+}
+
+// printTypeLine styles a single tool/skill/method signature on TTY while keeping piped stdout plain.
+func printTypeLine(w io.Writer, sig string) {
+	l, print, styled := look.Of(w)
+	if !styled {
+		fmt.Fprintln(w, sig)
+		return
+	}
+	head, comment, hasComment := strings.Cut(sig, "  // ")
+	var styledHead string
+	if name, rest, hasParen := strings.Cut(head, "("); hasParen {
+		styledHead = l.Bold.Render(name) + "(" + rest
+	} else if name, rest, hasColon := strings.Cut(head, ": "); hasColon {
+		styledHead = l.Bold.Render(name) + ": " + l.Dim.Render(rest)
+	} else {
+		styledHead = l.Bold.Render(head)
+	}
+	if hasComment {
+		print(styledHead + "  " + l.Dim.Render("// "+comment) + "\n")
+		return
+	}
+	print(styledHead + "\n")
 }
 
 // typesA2A prints a remote agent's skills. The card is another party's text, so control characters are dropped.
@@ -84,13 +108,13 @@ func typesA2A(url string, asJSON bool, stdout, stderr io.Writer) int {
 			return r
 		}, s)), " ")
 	}
-	fmt.Fprintln(stdout, line(card.Name)+" "+line(card.Version)+"  // "+line(card.Description))
+	printTypeLine(stdout, line(card.Name)+" "+line(card.Version)+"  // "+line(card.Description))
 	for _, s := range card.Skills {
 		out := line(s.ID) + ": " + line(s.Description)
 		if len(s.Tags) > 0 {
 			out += " [" + line(strings.Join(s.Tags, ", ")) + "]"
 		}
-		fmt.Fprintln(stdout, out)
+		printTypeLine(stdout, out)
 	}
 	return 0
 }
@@ -152,7 +176,7 @@ func typesMCP(name string, decls map[string]*ast.MCP, dir string, hide []string,
 		if d := strings.Join(strings.Fields(t.Description), " "); d != "" {
 			line += "  // " + d
 		}
-		fmt.Fprintln(stdout, scrubber(secrets)(line))
+		printTypeLine(stdout, scrubber(secrets)(line))
 	}
 	return 0
 }

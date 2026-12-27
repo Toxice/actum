@@ -185,7 +185,7 @@ func TestRequestGone(t *testing.T) {
 func TestAgents(t *testing.T) {
 	m, f := newTest(false)
 	send(t, m, "tab", "tab")
-	has(t, m, "Agents 3", "◆ 2 pending", "Notes", "running", "Read note", "shared with Avi", "o web UI", "q detach")
+	has(t, m, "Agents 3", "◆ 2 pending", "Notes", "running", "● Read note", "⎿ Read one note", "shared with Avi", "o web UI", "q detach")
 	if strings.Contains(shows(m), "> Notes") || strings.Contains(shows(m), " │ ") {
 		t.Errorf("Agents tab should use unified ┃ + top/bottom layout, not raw > / │:\n%s", shows(m))
 	}
@@ -283,6 +283,48 @@ func TestSemanticFooterAlerts(t *testing.T) {
 	if !strings.Contains(shows(m), "✗ Problem: hub file broken") {
 		t.Errorf("error alert missing ✗ prefix:\n%s", shows(m))
 	}
+}
+
+func TestIdleFreeSpinnerAndFooterMargin(t *testing.T) {
+	m, f := newTest(false)
+	m.w = 58
+	ticks := 0
+	m.spin = func() tea.Cmd {
+		ticks++
+		return func() tea.Msg { return spinMsg{} }
+	}
+	send(t, m, "tab", "tab")
+	// Footer at 58 cols leaves a 2-cell right margin matching the rules above.
+	lines := strings.Split(shows(m), "\n")
+	for _, ln := range lines {
+		if strings.Contains(ln, "q detach") && strings.TrimRight(ln, " ") != "" {
+			if trail := m.w - ansi.StringWidth(strings.TrimRight(ln, " ")); trail < 2 {
+				t.Errorf("footer lacks 2-cell right margin at 58 cols (trail=%d): %q", trail, ln)
+			}
+		}
+	}
+	// Start async agent stop: spinner ticks while busy, shows elapsed time, stops when done.
+	_, cmd := m.Update(key("s"))
+	if cmd == nil || ticks == 0 {
+		t.Fatalf("expected spinner tick to start while busy (ticks=%d)", ticks)
+	}
+	m.Update(spinMsg{})
+	pass(m, 4*time.Second)
+	has(t, m, "Stopping Notes... (4s)")
+	// Finish operation: next spinMsg stops scheduling ticks.
+	m.Update(doneMsg{note: "Stopped Notes."})
+	prev := ticks
+	_, after := m.Update(spinMsg{})
+	if after != nil || ticks != prev {
+		t.Errorf("spinner kept ticking after idle: after=%v ticks=%d prev=%d", after, ticks, prev)
+	}
+	has(t, m, "✓ Stopped Notes.")
+	// Stale alertSuccess must not leak onto subsequent hint note.
+	m.setNote("Plain hint.", alertHint)
+	if strings.Contains(shows(m), "✓ Plain hint.") || strings.Contains(shows(m), "✗ Plain hint.") {
+		t.Errorf("stale alert icon leaked onto hint:\n%s", shows(m))
+	}
+	_ = f
 }
 
 func TestOpenPage(t *testing.T) {

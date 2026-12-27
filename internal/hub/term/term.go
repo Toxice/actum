@@ -21,8 +21,9 @@ import (
 )
 
 const (
-	every  = 2 * time.Second
-	narrow = 60 // below it, only the list
+	every     = 2 * time.Second
+	spinEvery = 120 * time.Millisecond
+	narrow    = 60 // below it, only the list
 )
 
 const (
@@ -74,6 +75,9 @@ func Run(ctx context.Context, c *hub.Client, out *os.File, stops bool, note, ver
 		redraw: func() tea.Cmd {
 			return tea.Tick(boxTime+50*time.Millisecond, func(time.Time) tea.Msg { return redrawMsg{} })
 		},
+		spin: func() tea.Cmd {
+			return tea.Tick(spinEvery, func(time.Time) tea.Msg { return spinMsg{} })
+		},
 		tick: func() tea.Cmd { return tea.Tick(every, func(time.Time) tea.Msg { return tickMsg{} }) },
 		dial: func() (client, *errs.Error) {
 			c, e := hub.Dial(dir)
@@ -93,6 +97,7 @@ func Run(ctx context.Context, c *hub.Client, out *os.File, stops bool, note, ver
 type (
 	tickMsg   struct{}
 	redrawMsg struct{}
+	spinMsg   struct{}
 )
 
 type stateMsg struct {
@@ -145,20 +150,23 @@ type model struct {
 	opening  int         // the number of the opening that runs, 0 while none does
 	openings int
 
-	version  string
-	now      func() time.Time // nil: time.Now
-	light    bool             // the terminal's background
-	help     bool             // all keys are shown
-	refusing string           // the conversation that "Refuse? y/n" is about
-	writing  string           // the conversation that the input line writes to
-	draft    map[string][]rune
-	cur      int      // the cursor in the draft
-	back     int      // lines of the conversation that are scrolled away at the end
-	box      boxState // how far the held messages were shown
-	drawn    *drawnBox
-	answered bool           // no further answer until a state that was asked for after it
-	swallow  bool           // the next key was meant for a question that is gone
-	redraw   func() tea.Cmd // draws again when a box has been shown long enough; nil in tests
+	version   string
+	now       func() time.Time // nil: time.Now
+	light     bool             // the terminal's background
+	help      bool             // all keys are shown
+	refusing  string           // the conversation that "Refuse? y/n" is about
+	writing   string           // the conversation that the input line writes to
+	draft     map[string][]rune
+	cur       int      // the cursor in the draft
+	back      int      // lines of the conversation that are scrolled away at the end
+	box       boxState // how far the held messages were shown
+	drawn     *drawnBox
+	answered  bool           // no further answer until a state that was asked for after it
+	swallow   bool           // the next key was meant for a question that is gone
+	redraw    func() tea.Cmd // draws again when a box has been shown long enough; nil in tests
+	spin      func() tea.Cmd // advances the progress spinner while busy/opening; nil in tests
+	spinFrame int
+	busySince time.Time
 }
 
 func (m *model) Init() tea.Cmd { return tea.Batch(m.fetch(), m.tick(), tea.RequestBackgroundColor) }
@@ -206,6 +214,12 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tickMsg:
 		return m, tea.Batch(m.fetch(), m.tick())
+	case spinMsg:
+		if m.busy || m.opening != 0 {
+			m.spinFrame++
+			return m, m.spinTick()
+		}
+		return m, nil
 	case stateMsg:
 		m.asking = false
 		m.got(msg)
@@ -221,22 +235,33 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.n != m.opening { // it was closed meanwhile
 			return m, nil
 		}
-		m.opening, m.note, m.noteKind = 0, "Actum is open.", alertSuccess
+		m.opening = 0
+		if !m.busy {
+			m.busySince = time.Time{}
+		}
 		if msg.e != nil {
-			m.note, m.noteKind = says(msg.e), alertError
+			m.setNote(says(msg.e), alertError)
+		} else {
+			m.setNote("Actum is open.", alertSuccess)
 		}
 		m.again = m.asking
 		return m, m.fetch()
 	case doneMsg:
-		m.busy, m.note, m.noteKind = false, msg.note, alertSuccess
+		m.busy = false
+		if m.opening == 0 {
+			m.busySince = time.Time{}
+		}
 		if msg.e != nil {
-			m.note, m.noteKind = says(msg.e), alertError
-		} else if msg.talk != "" && string(m.draft[msg.talk]) == msg.text {
-			delete(m.draft, msg.talk)
-			if msg.talk == "@name" { // the link is not kept
-				delete(m.draft, "@link")
-				if m.writing == msg.talk || m.writing == "@link" {
-					m.writing = ""
+			m.setNote(says(msg.e), alertError)
+		} else {
+			m.setNote(msg.note, alertSuccess)
+			if msg.talk != "" && string(m.draft[msg.talk]) == msg.text {
+				delete(m.draft, msg.talk)
+				if msg.talk == "@name" { // the link is not kept
+					delete(m.draft, "@link")
+					if m.writing == msg.talk || m.writing == "@link" {
+						m.writing = ""
+					}
 				}
 			}
 		}
@@ -250,9 +275,11 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *model) got(msg stateMsg) {
 	if msg.e != nil {
-		m.lost, m.state, m.ask, m.note, m.detail = msg.e, nil, nil, "", false
+		m.lost, m.state, m.ask, m.detail = msg.e, nil, nil, false
+		m.setNote("", alertHint)
 		m.swallow = m.swallow || m.refusing != "" || m.opens || m.ask != nil
 		m.refusing, m.drawn, m.invited, m.opens, m.opening = "", nil, nil, false, 0
+		m.busySince = time.Time{}
 		return
 	}
 	m.c, m.lost, m.state = msg.c, nil, &msg.s
@@ -284,13 +311,39 @@ func (m *model) pick(tab, i int, rows []row) {
 	}
 }
 
+// setNote updates the footer notice and its semantic kind together so stale icons never linger.
+func (m *model) setNote(msg string, kind alertKind) {
+	m.note, m.noteKind = msg, kind
+}
+
+// startProgress marks the start of an async operation and returns a spinner tick if enabled.
+func (m *model) startProgress() tea.Cmd {
+	if m.busySince.IsZero() {
+		m.busySince = m.clock()
+		m.spinFrame = 0
+	}
+	return m.spinTick()
+}
+
+func (m *model) spinTick() tea.Cmd {
+	if m.spin == nil {
+		return nil
+	}
+	return m.spin()
+}
+
 // do runs a change of the hub; only one at a time.
 func (m *model) do(running, ran string, f func() *errs.Error) tea.Cmd {
 	if m.busy {
 		return nil
 	}
-	m.busy, m.note, m.noteKind = true, running, alertProgress
-	return func() tea.Msg { return doneMsg{note: ran, e: f()} }
+	m.busy = true
+	m.setNote(running, alertProgress)
+	run := func() tea.Msg { return doneMsg{note: ran, e: f()} }
+	if sp := m.startProgress(); sp != nil {
+		return tea.Batch(run, sp)
+	}
+	return run
 }
 
 func (m *model) press(msg tea.KeyPressMsg) tea.Cmd {
@@ -325,7 +378,7 @@ func (m *model) press(msg tea.KeyPressMsg) tea.Cmd {
 		return m.linkKey(k)
 	}
 	if !m.busy {
-		m.note, m.noteKind = "", alertHint
+		m.setNote("", alertHint)
 	}
 	rows := m.rows()
 	var at row
@@ -395,11 +448,11 @@ func (m *model) press(msg tea.KeyPressMsg) tea.Cmd {
 			case "stopped":
 				op = "start"
 			default:
-				m.note = at.name + " has an error; fix its file, then press r."
+				m.setNote(at.name+" has an error; fix its file, then press r.", alertError)
 				return nil
 			}
 		} else if a.Status == "stopped" {
-			m.note = at.name + " is stopped; press s to start it."
+			m.setNote(at.name+" is stopped; press s to start it.", alertHint)
 			return nil
 		}
 		c := m.c
