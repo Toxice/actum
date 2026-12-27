@@ -93,7 +93,8 @@ func actumEnv(t *testing.T, env []string, args ...string) (out, errOut string, c
 // TestExamplesCheckAndTest is design 8: each example passes check and test, with every outside call mocked.
 func TestExamplesCheckAndTest(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join("examples", "*.act"))
-	want := []string{"billing", "calendar_agent", "codemode_script", "csv_clean", "daily_digest", "extract", "github", "guard", "mcp_proxy", "notes", "research_desk", "todo", "triage_agent", "webhook"}
+	want := []string{"billing", "calendar_agent", "codemode_script", "csv_clean", "daily_digest", "extract", "github", "guard", "mcp_proxy", "notes", "research_desk", "todo", "triage_agent", "webhook",
+		"site_watch", "weekly_commits"}
 	var got []string
 	for _, f := range files {
 		got = append(got, strings.TrimSuffix(filepath.Base(f), ".act"))

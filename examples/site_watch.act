@@ -1,0 +1,43 @@
+// Checks a page every hour and saves a note when it is down.
+// Run: actum serve site_watch.act --http 127.0.0.1:8080
+server "site_watch" { description = "Watches one page" }
+
+type Note = {at: str, problem: str}
+
+script "save_note" {
+  input { problem: str "What went wrong" }
+  output = str
+  do { KV("notes", []).append({at: NOW(), problem: input.problem}).SAVE("notes").then("down") }
+}
+
+action "check_page" {
+  description = "Check the page now. Saves a note when it is down."
+  output = str
+  do {
+    // Catch by code, so that a mistake in this file is not reported as a page that is down.
+    then(GET("https://example.com/").timeout(10s).then("up"))
+      .catch("http_error", save_note(problem: _.message))
+      .catch("timeout", save_note(problem: _.message))
+  }
+}
+
+action "list_notes" {
+  description = "List the times the page was down, oldest first."
+  output = list<Note>
+  do { KV("notes", []) }
+}
+
+schedule "hourly" { every = 1h, action = check_page }
+
+test "a page that answers leaves no note" {
+  mock GET "example.com/" = "<h1>Hello</h1>"
+  expect check_page() == "up"
+  expect list_notes() == []
+}
+
+test "a page that is down leaves a note" {
+  mock NOW = "2026-12-28T09:00:00Z"
+  mock GET "example.com/" fails "http_error"
+  expect check_page() == "down"
+  expect list_notes().0.at == "2026-12-28T09:00:00Z"
+}
