@@ -290,7 +290,7 @@ This is [calendar_agent.act](examples/calendar_agent.act). It says whether a day
 
 **When to use something else:** Actum is for tools around agents. It does not suit apps, user interfaces or heavy computation, and it has no package manager. It can call other languages by running their command line.
 
-**[Learn Actum →](docs/actum.md)** &nbsp;·&nbsp; **[14 examples →](examples/)**
+**[Learn Actum →](docs/actum.md)** &nbsp;·&nbsp; **[30 examples →](examples/)**
 
 ## Not there yet
 

@@ -279,22 +279,38 @@ In `actum test`, a mocked call is checked against the `.proto` file or the cache
 
 Each has tests with every outside call mocked.
 
-| File | Shows |
-|---|---|
-| [notes.act](../examples/notes.act) | MCP server, HTTP, a secret, `retry(3, safe)` |
-| [todo.act](../examples/todo.act) | The store |
-| [github.act](../examples/github.act) | An `api` block |
-| [csv_clean.act](../examples/csv_clean.act) | Calling a Python script with `RUN` |
-| [daily_digest.act](../examples/daily_digest.act) | A daily schedule |
-| [webhook.act](../examples/webhook.act) | A webhook with a token |
-| [extract.act](../examples/extract.act) | LLM extraction into a typed record |
-| [mcp_proxy.act](../examples/mcp_proxy.act) | Calling another MCP server |
-| [codemode_script.act](../examples/codemode_script.act) | A `script` over actions from two other files |
-| [guard.act](../examples/guard.act) | Claude Code hooks |
-| [billing.act](../examples/billing.act) | A gRPC call |
-| [research_desk.act](../examples/research_desk.act) | Asking another agent |
-| [triage_agent.act](../examples/triage_agent.act) | Being asked over A2A |
-| [calendar_agent.act](../examples/calendar_agent.act) | Two offered actions, a record input, `mock caller` in a test |
+| Concept | File | Shows |
+|---|---|---|
+| MCP tools | [notes.act](../examples/notes.act) | MCP server, HTTP, a secret, `retry(3, safe)` |
+| | [github.act](../examples/github.act) | An `api` block |
+| | [billing.act](../examples/billing.act) | A gRPC call |
+| Hooks | [guard.act](../examples/guard.act) | Claude Code hooks |
+| Scheduled jobs | [daily_digest.act](../examples/daily_digest.act) | A daily schedule |
+| | [site_watch.act](../examples/site_watch.act) | An hourly check, `.catch` by error code |
+| | [weekly_commits.act](../examples/weekly_commits.act) | A weekly `cron`, `RUN` with git, writing a file |
+| Webhooks | [webhook.act](../examples/webhook.act) | A webhook with a token |
+| | [remote_pull.act](../examples/remote_pull.act) | A request that runs `git pull` and answers with the result |
+| | [deploy_log.act](../examples/deploy_log.act) | Fixed values for an input, a list of the newest 200 |
+| AI steps | [extract.act](../examples/extract.act) | LLM extraction into a typed record |
+| | [summarize.act](../examples/summarize.act) | A file into a title and three points, `.check` |
+| | [second_opinion.act](../examples/second_opinion.act) | Two models at once, one may fail; `setting` |
+| Agents | [triage_agent.act](../examples/triage_agent.act) | Being asked over A2A |
+| | [calendar_agent.act](../examples/calendar_agent.act) | Two offered actions, a record input, `mock caller` in a test |
+| | [research_desk.act](../examples/research_desk.act) | Asking another agent |
+| | [translator_agent.act](../examples/translator_agent.act) | An agent that needs no key |
+| | [ask_translator.act](../examples/ask_translator.act) | Asking that agent on the same computer |
+| Scripts | [codemode_script.act](../examples/codemode_script.act) | A `script` over actions from two other files |
+| | [seed_tasks.act](../examples/seed_tasks.act) | Filling the list of `todo.act`, safe to run twice |
+| | [morning_brief.act](../examples/morning_brief.act) | Two files joined into one text |
+| Code Mode | [inventory.act](../examples/inventory.act) | Small actions that a model chains in one script |
+| | [expenses.act](../examples/expenses.act) | Totals by category without an action for them |
+| Other tools | [csv_clean.act](../examples/csv_clean.act) | Calling a Python script with `RUN` |
+| | [mcp_proxy.act](../examples/mcp_proxy.act) | Calling another MCP server |
+| | [currency.act](../examples/currency.act) | A web API without a key, `let` |
+| | [text_stats.act](../examples/text_stats.act) | Text to a Python script through `stdin` |
+| Saving data | [todo.act](../examples/todo.act) | The store |
+| | [habit_tracker.act](../examples/habit_tracker.act) | A store key for each habit |
+| | [project_notes.act](../examples/project_notes.act) | `READ` and `WRITE` in one allowed folder |
 
 ## Learn more
 
