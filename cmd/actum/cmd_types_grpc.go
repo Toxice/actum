@@ -88,7 +88,16 @@ func typesGRPC(url, auth string, refresh bool, pos []string, asJSON bool, stdout
 	}
 	var out strings.Builder
 	printMethods(strings.TrimSuffix(url, "/"), files, asJSON, &out)
-	fmt.Fprint(stdout, scrubber(secrets)(out.String()))
+	text := scrubber(secrets)(out.String())
+	if asJSON {
+		fmt.Fprint(stdout, text)
+		return 0
+	}
+	for _, ln := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		if ln != "" {
+			printTypeLine(stdout, ln)
+		}
+	}
 	return 0
 }
 

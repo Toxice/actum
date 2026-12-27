@@ -86,6 +86,7 @@ func TestWidths(t *testing.T) {
 			for _, title := range []string{"", "Waits for you", long} {
 				got := map[string]string{
 					"rule": l.Rule(w, title, "12 of 60"), "long tail": l.Rule(w, title, long),
+					"hairline": l.Hairline(w, title), "hairline plain": l.Hairline(w, ""),
 					"wire": l.Wire(w, "wait"), "keys": l.Keys(w, [2]string{"q", title}, [2]string{"p", "pause"}),
 					"box":     l.Box(w, title, []string{"", title, "text"}, true),
 					"callout": l.Callout(w, title, []string{"", title, "text"}, true),
@@ -111,5 +112,34 @@ func TestWidths(t *testing.T) {
 	}
 	if got := ansi.Strip(l.Mark()); got != "❯❮ Actum" {
 		t.Errorf("Mark() = %q, want %q", got, "❯❮ Actum")
+	}
+}
+
+func TestSpinAndHairline(t *testing.T) {
+	colored := New(true, true)
+	seen := map[string]bool{}
+	for i := range len(spinFrames) {
+		g := colored.Spin(i)
+		if !strings.Contains(g, "\x1b") {
+			t.Errorf("colored Spin(%d) missing ANSI: %q", i, g)
+		}
+		plain := ansi.Strip(g)
+		if ansi.StringWidth(plain) != 1 {
+			t.Errorf("Spin(%d) width = %d: %q", i, ansi.StringWidth(plain), plain)
+		}
+		seen[plain] = true
+	}
+	if len(seen) != len(spinFrames) {
+		t.Errorf("expected %d distinct spinner frames, got %d", len(spinFrames), len(seen))
+	}
+	plain := New(false, false)
+	if got := plain.Spin(2); got != "…" {
+		t.Errorf("NO_COLOR Spin() = %q, want %q", got, "…")
+	}
+	for _, w := range []int{0, 4, 8, 20, 58, 90} {
+		got := ansi.Strip(colored.Hairline(w, "4 of 60 this hour"))
+		if n := ansi.StringWidth(got); n != w {
+			t.Errorf("Hairline(%d) width = %d: %q", w, n, got)
+		}
 	}
 }

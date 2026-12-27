@@ -188,7 +188,7 @@ func TestSessionCommands(t *testing.T) {
 			t.Error(args, code, errOut)
 		}
 	}
-	for _, args := range [][]string{{"share"}, {"share", "a", "b"}, {"send"}, {"send", "--help"}, {"people", "x"}, {"read", "x"}, {"unshare", "x"}} {
+	for _, args := range [][]string{{"share"}, {"share", "a", "b"}, {"send"}, {"send", "--nope"}, {"people", "x"}, {"read", "x"}, {"unshare", "x"}} {
 		if _, errOut, code := session(t, dir, claude, "", args...); code != 2 {
 			t.Error(args, code, errOut)
 		}

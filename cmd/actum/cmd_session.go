@@ -19,6 +19,7 @@ import (
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
 	"github.com/toxice/actum/internal/hub"
+	"github.com/toxice/actum/internal/hub/look"
 	"github.com/toxice/actum/internal/peers"
 )
 
@@ -65,9 +66,9 @@ func reach() (*hub.Client, hub.State, *errs.Error) {
 }
 
 // sessionArgs parses a command that has want arguments and finds its session. code is -1 to go on.
-func sessionArgs(name, use string, want int, args []string, stderr io.Writer) (pos []string, a bridge.Adapter, id string, code int) {
+func sessionArgs(name, use string, want int, args []string, stdout, stderr io.Writer) (pos []string, a bridge.Adapter, id string, code int) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	if pos, code = parseArgs(fs, args, stderr); code >= 0 {
+	if pos, code = parseArgs(fs, args, stdout, stderr); code >= 0 {
 		return nil, nil, "", code
 	}
 	if len(pos) != want {
@@ -103,7 +104,7 @@ func cmdShare(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("share", flag.ContinueOnError)
 	useTmux := fs.Bool("tmux", false, "share a tmux pane as a universal terminal agent")
 	tmuxTarget := fs.String("target", "", "with --tmux: tmux pane or target (defaults to $TMUX_PANE)")
-	pos, code := parseArgs(fs, args, stderr)
+	pos, code := parseArgs(fs, args, stdout, stderr)
 	if code >= 0 {
 		return code
 	}
@@ -159,12 +160,13 @@ func cmdShare(args []string, stdout, stderr io.Writer) int {
 	if e != nil {
 		return sessionFailed(e, stderr)
 	}
-	fmt.Fprintf(stdout, "Shared as %q. Your user sees it in Actum. Nobody can write to it until your user allows the conversation.\n", s.Name)
-	if shareNote != "" {
-		fmt.Fprintln(stdout, shareNote)
-	}
+	printShareOutcome(stdout, s.Name, shareNote)
 	if strings.HasPrefix(s.ID, "claude:") && claudeHookBypass(os.Getenv) {
-		fmt.Fprintln(stderr, "warning: Claude Code appears to be running in a hook-bypass mode (--bare or -p); Actum status and auto-wake hooks will not fire automatically.")
+		if l, print, styled := look.Of(stderr); styled {
+			print(l.Waits.Bold(true).Render("warning:") + " Claude Code appears to be running in a hook-bypass mode (--bare or -p); Actum status and auto-wake hooks will not fire automatically.\n")
+		} else {
+			fmt.Fprintln(stderr, "warning: Claude Code appears to be running in a hook-bypass mode (--bare or -p); Actum status and auto-wake hooks will not fire automatically.")
+		}
 	}
 	return 0
 }
@@ -175,7 +177,7 @@ func claudeHookBypass(env func(string) string) bool {
 }
 
 func cmdUnshare(args []string, stdout, stderr io.Writer) int {
-	_, _, id, code := sessionArgs("unshare", "actum unshare", 0, args, stderr)
+	_, _, id, code := sessionArgs("unshare", "actum unshare", 0, args, stdout, stderr)
 	if code >= 0 {
 		return code
 	}
@@ -186,12 +188,101 @@ func cmdUnshare(args []string, stdout, stderr io.Writer) int {
 	if e != nil {
 		return sessionFailed(e, stderr)
 	}
-	fmt.Fprintln(stdout, "Session unshared.")
+	printUnshareOutcome(stdout)
 	return 0
 }
 
+type peopleRow struct {
+	name, agent, status string
+}
+
+func printShareOutcome(w io.Writer, name, note string) {
+	if l, print, styled := look.Of(w); styled {
+		print(l.Good.Render("✓ ") + "Shared as " + l.Bold.Render(fmt.Sprintf("%q", name)) + ". " +
+			l.Dim.Render("Your user sees it in Actum. Nobody can write to it until your user allows the conversation.") + "\n")
+		if note != "" {
+			print("  " + l.Dim.Render(note) + "\n")
+		}
+		return
+	}
+	fmt.Fprintf(w, "Shared as %q. Your user sees it in Actum. Nobody can write to it until your user allows the conversation.\n", name)
+	if note != "" {
+		fmt.Fprintln(w, note)
+	}
+}
+
+func printUnshareOutcome(w io.Writer) {
+	if l, print, styled := look.Of(w); styled {
+		print(l.Good.Render("✓ ") + "Session unshared.\n")
+		return
+	}
+	fmt.Fprintln(w, "Session unshared.")
+}
+
+func printPeople(w io.Writer, rows []peopleRow) {
+	if len(rows) == 0 {
+		if l, print, styled := look.Of(w); styled {
+			print(l.Dim.Render("No other session is shared yet.") + "\n")
+			return
+		}
+		fmt.Fprintln(w, "No other session is shared yet.")
+		return
+	}
+	l, print, styled := look.Of(w)
+	if !styled {
+		for _, r := range rows {
+			fmt.Fprintf(w, "%s  %s  %s\n", r.name, r.agent, r.status)
+		}
+		return
+	}
+	nameW, agentW := 0, 0
+	for _, r := range rows {
+		if len(r.name) > nameW {
+			nameW = len(r.name)
+		}
+		if len(r.agent) > agentW {
+			agentW = len(r.agent)
+		}
+	}
+	var b strings.Builder
+	for _, r := range rows {
+		st := l.Faint.Render(r.status)
+		if r.status == "working" {
+			st = l.Good.Render(r.status)
+		}
+		b.WriteString("  " + l.Dot(r.status) + " " +
+			l.Bold.Render(r.name) + strings.Repeat(" ", max(2, nameW-len(r.name)+2)) +
+			l.Dim.Render(r.agent) + strings.Repeat(" ", max(2, agentW-len(r.agent)+2)) +
+			st + "\n")
+	}
+	print(b.String())
+}
+
+func printSendOutcome(w io.Writer, to, state string) {
+	l, print, styled := look.Of(w)
+	if !styled {
+		switch state {
+		case "held":
+			fmt.Fprintln(w, "Sent. Waiting for your user to allow this conversation in Actum.")
+		case "away":
+			fmt.Fprintf(w, "Sent. %s is away and has not read it yet.\n", to)
+		default:
+			fmt.Fprintf(w, "Sent to %s.\n", to)
+		}
+		return
+	}
+	switch state {
+	case "held":
+		print(l.Waits.Bold(true).Render("◆ ") + "Sent. " + l.Dim.Render("Waiting for your user to allow this conversation in Actum.") + "\n")
+	case "away":
+		print(l.Dim.Render("○ ") + "Sent. " + l.Dim.Render(to+" is away and has not read it yet.") + "\n")
+	default:
+		print(l.Good.Render("✓ ") + "Sent to " + l.Bold.Render(to) + ".\n")
+	}
+}
+
 func cmdPeople(args []string, stdout, stderr io.Writer) int {
-	_, _, id, code := sessionArgs("people", "actum people", 0, args, stderr)
+	_, _, id, code := sessionArgs("people", "actum people", 0, args, stdout, stderr)
 	if code >= 0 {
 		return code
 	}
@@ -199,27 +290,27 @@ func cmdPeople(args []string, stdout, stderr io.Writer) int {
 	if e != nil {
 		return sessionFailed(e, stderr)
 	}
-	none := true
+	var rows []peopleRow
 	for _, s := range state.Sessions {
 		if s.ID != id {
-			fmt.Fprintf(stdout, "%s  %s  %s\n", s.Name, s.Agent, s.Status)
-			none = false
+			rows = append(rows, peopleRow{name: s.Name, agent: s.Agent, status: s.Status})
 		}
 	}
 	for _, p := range state.Remote {
 		for _, s := range p.Sessions {
-			fmt.Fprintf(stdout, "%s/%s  %s  %s\n", p.Name, s.Name, s.Agent, s.Status)
-			none = false
+			rows = append(rows, peopleRow{name: p.Name + "/" + s.Name, agent: s.Agent, status: s.Status})
 		}
 	}
-	if none {
-		fmt.Fprintln(stdout, "No other session is shared yet.")
-	}
+	printPeople(stdout, rows)
 	return 0
 }
 
 // cmdSend takes no flags, so that a text may hold anything.
 func cmdSend(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		printCmdHelp(stdout, "send")
+		return 0
+	}
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		return usageErr(stderr, "usage: actum send <name> [text]")
 	}
@@ -247,14 +338,7 @@ func cmdSend(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if e != nil {
 		return sessionFailed(e, stderr)
 	}
-	switch got.State {
-	case "held":
-		fmt.Fprintln(stdout, "Sent. Waiting for your user to allow this conversation in Actum.")
-	case "away":
-		fmt.Fprintf(stdout, "Sent. %s is away and has not read it yet.\n", to)
-	default:
-		fmt.Fprintf(stdout, "Sent to %s.\n", to)
-	}
+	printSendOutcome(stdout, to, got.State)
 	return 0
 }
 
@@ -297,7 +381,7 @@ func noSecret(text, shared string) *errs.Error {
 }
 
 func cmdRead(args []string, stdout, stderr io.Writer) int {
-	_, a, id, code := sessionArgs("read", "actum read", 0, args, stderr)
+	_, a, id, code := sessionArgs("read", "actum read", 0, args, stdout, stderr)
 	if code >= 0 {
 		return code
 	}

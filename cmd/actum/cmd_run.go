@@ -18,7 +18,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	argsJSON := fs.String("args", "", "action arguments as a JSON object")
 	asJSON := fs.Bool("json", false, "print errors as JSON")
-	pos, code := parseArgs(fs, args, stderr)
+	pos, code := parseArgs(fs, args, stdout, stderr)
 	if code >= 0 {
 		return code
 	}

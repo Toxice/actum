@@ -145,12 +145,22 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 }
 
 // parseArgs parses flags that may come before or after the positional arguments.
-func parseArgs(fs *flag.FlagSet, args []string, stderr io.Writer) (pos []string, code int) {
+// --help / -h writes structured help to stdout and returns code 0.
+func parseArgs(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) (pos []string, code int) {
 	fs.SetOutput(stderr)
+	fs.Usage = func() {}
 	for {
 		if err := fs.Parse(args); err != nil {
 			if err == flag.ErrHelp {
+				printCmdHelp(stdout, fs.Name())
 				return nil, 0
+			}
+			if _, ok := cmdHelps[fs.Name()]; ok {
+				if l, print, styled := look.Of(stderr); styled {
+					print(l.Dim.Render("Run 'actum "+fs.Name()+" --help' for details.") + "\n")
+				} else {
+					fmt.Fprintf(stderr, "Run 'actum %s --help' for details.\n", fs.Name())
+				}
 			}
 			return nil, 2
 		}
@@ -163,7 +173,23 @@ func parseArgs(fs *flag.FlagSet, args []string, stderr io.Writer) (pos []string,
 }
 
 func usageErr(stderr io.Writer, msg string) int {
-	fmt.Fprintln(stderr, msg+"\n"+usage)
+	hint := "Run 'actum --help' for details."
+	if rest, ok := strings.CutPrefix(msg, "usage: actum "); ok {
+		if cmd, _, _ := strings.Cut(rest, " "); cmd != "" {
+			if _, known := cmdHelps[cmd]; known {
+				hint = "Run 'actum " + cmd + " --help' for details."
+			}
+		}
+	}
+	if l, print, styled := look.Of(stderr); styled {
+		if rest, ok := strings.CutPrefix(msg, "usage: "); ok {
+			print(l.Dim.Render("usage: ") + l.Bold.Render(rest) + "\n" + l.Dim.Render(hint) + "\n")
+		} else {
+			print(l.Bad.Bold(true).Render("error: ") + msg + "\n" + l.Dim.Render(hint) + "\n")
+		}
+		return 2
+	}
+	fmt.Fprintf(stderr, "%s\n%s\n", msg, hint)
 	return 2
 }
 

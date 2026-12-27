@@ -44,7 +44,7 @@ func cmdOpen(args []string, stdout, stderr io.Writer) int {
 func openUntil(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("open", flag.ContinueOnError)
 	own := fs.String("url", "", "an https address of your own that reaches this hub, instead of cloudflared")
-	pos, code := parseArgs(fs, args, stderr)
+	pos, code := parseArgs(fs, args, stdout, stderr)
 	if code >= 0 {
 		return code
 	}
