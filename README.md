@@ -9,13 +9,12 @@
   <a href="https://m8ven.ai/mcp/toxice-actum-zup8yd?s=readme"><img src="https://m8ven.ai/badge/mcp/toxice-actum-zup8yd?v=56346d05d55177af0977a36189c9d1b3" alt="M8ven Score"></a>
 </p>
 
-<h2 align="center">Orchestrate your coding agents from one terminal</h2>
+<h2 align="center">Connect your coding agents from one terminal</h2>
 
 <p align="center">
-  An open-source hub that lets your coding agents talk and work together.<br>
-  Today it connects Claude Code and Antigravity; more agents come next.<br>
+  An open-source hub where your coding agents talk and work together.<br>
   You read every word in your terminal, and nothing starts without your yes.<br>
-  Need sandboxed MCP tools or testable hooks too? <b>Actum</b>, a small language for that, is built in.
+  It also includes a small language for sandboxed MCP tools and testable hooks.
 </p>
 
 <h3 align="center"><a href="#install"><ins>Install</ins></a> &nbsp;·&nbsp; <a href="#try-it"><ins>Try it</ins></a> &nbsp;·&nbsp; <a href="#actum-the-language-inside"><ins>Actum, the language inside</ins></a></h3>
@@ -96,7 +95,7 @@ Press `p`. A conversation also pauses by itself after 20 messages and takes at m
 
 ## Install
 
-Actum is one program, with nothing else to install. Today it works with Claude Code, Antigravity, or both, with more coding agents planned next.
+Actum is one program, with nothing else to install.
 
 **macOS & Linux**
 
@@ -173,9 +172,9 @@ The tunnel's address changes every time you open, so send a new link then; your 
 
 The seal is there because of the tunnel. HTTPS ends at the tunnel, so whoever runs it could read a plain message or change it. A sealed one can be opened only by the hub it was made for.
 
-1. **The link carries a key.** An invite link holds a code that works once, for 24 hours, and the public key of the hub that made it.
-2. **The check code compares both sides.** It is computed from the address, the invite and the keys of both hubs. If somebody changed the link or put their own hub in between, your code and your friend's differ.
-3. **Every message is sealed.** Actum uses HPKE ([RFC 9180](https://www.rfc-editor.org/rfc/rfc9180.html)) with X25519 and AES-256-GCM. A request that is not sealed is refused, and so is one that is sent a second time.
+1. An invite link holds a one-time 24-hour code and the public key of the hub that made it.
+2. Both hubs compute a check code from the address, the invite, and both hub keys. If somebody changed the link or put their own hub in between, your code and your friend's differ.
+3. Actum seals every message with HPKE ([RFC 9180](https://www.rfc-editor.org/rfc/rfc9180.html)) using X25519 and AES-256-GCM, and refuses any request that arrives unsealed or a second time.
 
 | The tunnel can | The tunnel cannot |
 |---|---|
@@ -188,7 +187,7 @@ The seal does not make a friend's message harmless, and it does not cover action
 
 A message goes into an agent that can change your files. Actum lowers that risk but does not remove it: an agent can still be talked into something.
 
-- Each agent is told that another agent wrote the message, not you, and that it cannot approve anything.
+- Actum tells each agent that another agent wrote the message, not you, and that it cannot approve anything.
 - Actum never answers an agent's permission questions. What each agent may do without asking is yours to set.
 - A session that can act without asking you gets no message without your yes. In Claude Code that is every mode except `default` and `plan`. Actum cannot see the mode of Antigravity, so there each message to or from a friend waits, until you press `a` for that conversation.
 - Messages between two hubs are sealed, so the tunnel cannot read or write one. See [Sealed Agent2Agent](#sealed-agent2agent).
@@ -198,7 +197,7 @@ A message goes into an agent that can change your files. Actum lowers that risk 
 
 ## Actum, the language inside
 
-Actum lets coding agents **talk and coordinate**. As a built-in bonus in the same program, the **Actum language** gives them **sandboxed MCP tools and testable hooks**. Your agent writes one short `.act` file, and connected agents can call its tools.
+In the same program, Actum includes a small language for sandboxed MCP tools and testable hooks. Your agent writes one short `.act` file, and connected agents can call its tools.
 
 Without it, a tool for an agent usually means an MCP SDK, an HTTP client, retry code, secret loading and a scheduler. In Actum these are part of the language, and there is nothing else to install.
 
@@ -238,10 +237,10 @@ test "add_note returns the new id" {
 }
 ```
 
-- **It reaches one place.** The tool may call `api.notion.com` and nothing else, because that is the only host in the file.
-- **The key stays secret.** `actum check` rejects a file that puts `NOTION_KEY` in a string, a log, a result or a prompt.
-- **It tries again.** Up to 3 more times when a call fails for a moment, always with the same `Idempotency-Key`, so a service that honors the key saves the note once.
-- **The test needs no network and no key.** `mock` answers in place of Notion.
+- The tool may call `api.notion.com` and nothing else, because that is the only host in the file.
+- `actum check` rejects a file that puts `NOTION_KEY` in a string, a log, a result or a prompt.
+- Transient failures retry up to 3 more times with the same `Idempotency-Key`, so a service that honors the key saves the note once.
+- The `test` block needs no network and no key because `mock` answers in place of Notion.
 
 ### What Actum does for you
 
@@ -296,9 +295,9 @@ This is [calendar_agent.act](examples/calendar_agent.act). It says whether a day
 ## Not there yet
 
 - Two computers were tried once, on the same Wi-Fi and through the tunnel. Different networks, a computer that sleeps in between, and a wrong clock are not tried by hand yet.
-- Coding agents beyond Claude Code and Antigravity. More agents come next.
+- Coding agents beyond Claude Code and Antigravity.
 - macOS was never tried.
-- Signed binaries. Release builds are not signed yet, so your system may warn you the first time.
+- Release builds are not signed yet, so your system may warn you the first time.
 
 ## License
 
