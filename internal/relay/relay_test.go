@@ -693,3 +693,42 @@ func TestLoadAllowKeys(t *testing.T) {
 		t.Errorf("expected error for invalid key, got %v", e)
 	}
 }
+
+func TestRelayFilesRouteAllowed(t *testing.T) {
+	_, ts := startRelay(t, nil)
+	bobKey := genKey(t)
+
+	startMailbox(t, ts.URL, bobKey, handlerFunc(func(ctx context.Context, route string, envelope []byte) ([]byte, *errs.Error) {
+		if route != "/files" {
+			t.Errorf("route = %q, want /files", route)
+		}
+		r := bytes.NewReader(envelope)
+		opened, err := bobKey.Open(route, r)
+		if err != nil {
+			t.Errorf("bob open: %v", err)
+			return nil, errs.New("not_sealed", err.Error(), "")
+		}
+		body, err := opened.Body(r, 1<<20)
+		if err != nil {
+			t.Errorf("bob body: %v", err)
+			return nil, errs.New("bad_request", err.Error(), "")
+		}
+		return seal.Answer(opened.AnswerKey, append([]byte("chunk:"), body...)), nil
+	}))
+
+	env, ak, err := seal.Request(bobKey.Public(), "/files", seal.Head{Time: time.Now().Unix()}, []byte(`{"op":"get_chunk","transfer_id":"t1","index":0}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, e := relay.NewClient().Send(context.Background(), ts.URL, bobKey.Public(), "/files", env)
+	if e != nil {
+		t.Fatalf("Send /files failed: %v", e)
+	}
+	plain, err := seal.OpenAnswer(ak, raw)
+	if err != nil {
+		t.Fatalf("OpenAnswer: %v", err)
+	}
+	if string(plain) != `chunk:{"op":"get_chunk","transfer_id":"t1","index":0}` {
+		t.Fatalf("unexpected reply: %q", plain)
+	}
+}

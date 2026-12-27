@@ -103,8 +103,8 @@ func (d *door) message(c Connection, id, params json.RawMessage) sealedReply {
 	if f.Message.TaskID != "" {
 		return otherMethod("GetTask", id)
 	}
-	if err == nil && slices.ContainsFunc(f.Message.Parts, func(p wirePart) bool { return p.Text == "" }) {
-		return a2aRefuse(id, -32005, "CONTENT_TYPE_NOT_SUPPORTED", "send one part of text")
+	if err == nil && len(f.Message.Parts) > 0 && !validWireParts(f.Message.Parts) {
+		return a2aRefuse(id, -32005, "CONTENT_TYPE_NOT_SUPPORTED", "send one part of text, optionally followed by file pointers")
 	}
 	p, ok, fits := f.Message.parcel(ours, c.HubKey)
 	if err != nil || !ok {
@@ -129,7 +129,7 @@ func (d *door) message(c Connection, id, params json.RawMessage) sealedReply {
 	switch {
 	case e == nil:
 		return rpcAnswer(http.StatusOK, id, "result", messageForm{wireMessage{ID: token()[:16], ContextID: f.Message.ContextID,
-			Role: "ROLE_AGENT", Parts: []wirePart{{"received"}}}})
+			Role: "ROLE_AGENT", Parts: []wirePart{{Text: "received"}}}})
 	case final(e.Code):
 		return rpcRefuse(http.StatusOK, id, e.Code)
 	case e.Code == "too_many_requests": // of the conversation: its retries must not use up the hour

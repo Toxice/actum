@@ -19,6 +19,7 @@ import (
 
 	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/files"
 )
 
 const (
@@ -80,12 +81,13 @@ type Session struct {
 
 // Message is one text in a conversation. State: held, waiting, read, refused, sent (the other hub has it).
 type Message struct {
-	ID     string    `json:"id"`
-	From   string    `json:"from"` // a session's name, or "" for the user
-	Text   string    `json:"text"`
-	At     time.Time `json:"at"`
-	State  string    `json:"state"`
-	Person bool      `json:"person,omitempty"` // written by the other user, not by their agent
+	ID          string          `json:"id"`
+	From        string          `json:"from"` // a session's name, or "" for the user
+	Text        string          `json:"text"`
+	At          time.Time       `json:"at"`
+	State       string          `json:"state"`
+	Person      bool            `json:"person,omitempty"`      // written by the other user, not by their agent
+	Attachments []files.FileRef `json:"attachments,omitempty"` // compact file pointers (no raw payloads)
 }
 
 // Talk is the conversation of two sessions. State: asked, open, refused, paused.
@@ -100,8 +102,13 @@ type Talk struct {
 	Messages []Message `json:"messages"`
 }
 
-// Receipt says what became of a sent message. State: held, waiting, or away when nobody listens there.
-type Receipt struct{ Talk, Message, State string }
+// Receipt says what became of a sent message. State: held, waiting, away, choose_transport, or cancelled.
+type Receipt struct {
+	Talk        string `json:"Talk"`
+	Message     string `json:"Message"`
+	State       string `json:"State"`
+	PendingSend string `json:"pending_send,omitempty"`
+}
 
 // talk and letter are a Talk and a Message with what only the store needs.
 type talk struct {
@@ -256,6 +263,7 @@ func (t *Talks) current(now time.Time) talkState {
 		k.Messages = slices.DeleteFunc(slices.Clone(k.Messages), func(m letter) bool { return now.Sub(m.At) > talkLife })
 		for j := range k.Messages {
 			k.Messages[j].Left = slices.Clone(k.Messages[j].Left)
+			k.Messages[j].Attachments = slices.Clone(k.Messages[j].Attachments)
 		}
 	}
 	s.talks = slices.DeleteFunc(s.talks, func(k talk) bool {
@@ -733,6 +741,49 @@ func CleanText(text string) string {
 
 // Send puts a message from the session fromID into its conversation with the session named to.
 func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
+	return t.sendWithAttachments(fromID, to, text, nil, false, false)
+}
+
+// validateSendTarget checks that fromID is shared and may send to target `to`.
+func (t *Talks) validateSendTarget(fromID, to string) (from Session, person string, far bool, e *errs.Error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s := t.current(t.now())
+	i := s.session(fromID)
+	if i < 0 {
+		return Session{}, "", false, notShared()
+	}
+	from = s.sessions[i]
+	if p, name, isRemote := strings.Cut(to, "/"); isRemote {
+		if !t.canReach(from, p) {
+			return Session{}, "", false, errs.New("not_ticked", "this session is not ticked for "+strconv.Quote(p), "ask your user to tick this session for "+p+" in Actum")
+		}
+		if _, ok := t.offer(p, name); !ok && s.between(from.Name, to) < 0 {
+			return Session{}, "", false, errs.New("unknown_session", strconv.Quote(p)+" shares no session named "+strconv.Quote(name)+" with you", "ask your user which sessions "+p+" shares")
+		}
+		return from, p, true, nil
+	}
+	j := s.named(to)
+	if j < 0 {
+		var names []string
+		for _, x := range s.sessions {
+			if x.ID != fromID {
+				names = append(names, x.Name)
+			}
+		}
+		fix := "no other session is shared: share one first"
+		if len(names) > 0 {
+			fix = "write to one of: " + strings.Join(names, ", ")
+		}
+		return Session{}, "", false, errs.New("unknown_session", "no shared session is named "+strconv.Quote(to), fix)
+	}
+	if i == j {
+		return Session{}, "", false, errs.New("validation_error", "a session cannot write to itself", "write to another session")
+	}
+	return from, "", false, nil
+}
+
+func (t *Talks) sendWithAttachments(fromID, to, text string, attachments []files.FileRef, forceHeld, senderApproved bool) (Receipt, *errs.Error) {
 	text, e := cleanText(text)
 	if e != nil {
 		return Receipt{}, e
@@ -795,8 +846,8 @@ func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
 		if e := s.roomWith(to, t.autoExpose); e != nil {
 			return e
 		}
-		m := letter{Message: Message{ID: token()[:16], From: from, Text: text, At: now, State: "waiting"}, Left: []string{to}}
-		if !k.Allowed || k.EachTime || dest.Asks {
+		m := letter{Message: Message{ID: token()[:16], From: from, Text: text, At: now, State: "waiting", Attachments: slices.Clone(attachments)}, Left: []string{to}}
+		if forceHeld || (!senderApproved && (!k.Allowed || k.EachTime || dest.Asks)) {
 			m.State = "held"
 		}
 		k.Messages = append(k.Messages, m)
@@ -948,9 +999,33 @@ func (t *Talks) Ack(id string, messages []string) *errs.Error {
 	})
 }
 
+// heldMessagesForAnswer returns held messages in talkID matching seen that carry remote attachments needing download.
+func (t *Talks) heldMessagesForAnswer(talkID string, seen []string) ([]Message, *errs.Error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s := t.current(t.now())
+	k, e := s.talk(talkID)
+	if e != nil {
+		return nil, e
+	}
+	var out []Message
+	for _, m := range k.Messages {
+		if m.From != "" && m.State == "held" && slices.Contains(seen, m.ID) && len(m.Attachments) > 0 {
+			cp := m.Message
+			cp.Attachments = slices.Clone(m.Attachments)
+			out = append(out, cp)
+		}
+	}
+	return out, nil
+}
+
 // Answer is the user's word on a conversation: allow, each (again: off), refuse, pause, go_on. seen is the ids of the
 // held messages that the user saw: allow and each release those and no other.
 func (t *Talks) Answer(id, how string, seen []string) *errs.Error {
+	return t.answerWithLocalPaths(id, how, seen, nil)
+}
+
+func (t *Talks) answerWithLocalPaths(id, how string, seen []string, localPaths map[string][]string) *errs.Error {
 	return t.change(func(s *talkState, now time.Time) *errs.Error {
 		k, e := s.talk(id)
 		if e != nil {
@@ -979,6 +1054,15 @@ func (t *Talks) Answer(id, how string, seen []string) *errs.Error {
 		case "allow", "each":
 			for i := range k.Messages {
 				if m := &k.Messages[i]; m.From != "" && m.State == "held" && slices.Contains(seen, m.ID) {
+					if paths := localPaths[m.ID]; len(paths) == len(m.Attachments) {
+						atts := slices.Clone(m.Attachments)
+						for idx := range atts {
+							if paths[idx] != "" {
+								atts[idx].LocalPath = paths[idx]
+							}
+						}
+						m.Attachments = atts
+					}
 					m.State = "waiting"
 				}
 			}

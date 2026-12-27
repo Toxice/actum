@@ -77,6 +77,8 @@ func (d *door) sealedRouteFor(route string) (sealedRoute, bool) {
 		return sealedRoute{most: callBody, once: true, who: d.whoSession, serve: d.sessions}, true
 	case "/rpc":
 		return sealedRoute{most: callBody, once: true, who: d.whoAction, serve: d.rpc}, true
+	case "/files":
+		return sealedRoute{most: connectBody, once: true, who: d.whoSession, serve: d.files}, true
 	case "/pair/propose":
 		return sealedRoute{most: connectBody, serve: d.pairPropose}, true
 	case "/pair/commit":

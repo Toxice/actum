@@ -26,6 +26,7 @@ import (
 	"github.com/toxice/actum/internal/check"
 	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/files"
 	"github.com/toxice/actum/internal/host"
 	"github.com/toxice/actum/internal/hub/look"
 	"github.com/toxice/actum/internal/interp"
@@ -84,6 +85,17 @@ type Hub struct {
 	meetWake     chan struct{}
 	pairOnce     sync.Once
 	pairSt       *pairStore
+
+	// File sharing, quarantine, and Shared Space state.
+	filesMu      sync.Mutex
+	quarantine   *files.Quarantine
+	inspector    files.Inspector
+	storage      *files.StorageStore
+	blobFactory  func(files.StorageProfile) (files.BlobStore, *errs.Error)
+	pendingSends map[string]*pendingSendEntry
+	remembered   map[string]rememberedChoice
+	fileGrants   map[string]fileGrant
+	grantsLoaded bool
 }
 
 const (

@@ -3,9 +3,12 @@ package hub
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/toxice/actum/internal/files"
 )
 
 // newMark is what a frame's lines start with: a text written before it was made cannot know it.
@@ -15,10 +18,35 @@ func newMark() string {
 	return hex.EncodeToString(b[:])
 }
 
+func messageContainsMark(m Message, mark string) bool {
+	if strings.Contains(m.Text, mark) {
+		return true
+	}
+	for _, a := range m.Attachments {
+		if strings.Contains(a.Name, mark) || strings.Contains(a.LocalPath, mark) || strings.Contains(a.Warning, mark) {
+			return true
+		}
+	}
+	return false
+}
+
+func formatBytes(n int64) string {
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
+	default:
+		return strconv.FormatInt(n, 10) + " B"
+	}
+}
+
 // Frame is what a model reads: the messages for session me, each between lines that start with mark. agents says which
 // agent a sender is. A text that holds the mark gets the frame another one.
 func Frame(me string, list []Message, agents map[string]string, mark string) string {
-	for mark == "" || slices.ContainsFunc(list, func(m Message) bool { return strings.Contains(m.Text, mark) }) {
+	for mark == "" || slices.ContainsFunc(list, func(m Message) bool { return messageContainsMark(m, mark) }) {
 		mark = newMark()
 	}
 	others, last, who := 0, "", "Another agent"
@@ -54,7 +82,22 @@ func Frame(me string, list []Message, agents map[string]string, mark string) str
 				from += " (" + a + ")"
 			}
 		}
-		b.WriteString("----- " + mark + ": " + from + ", " + m.At.Format("15:04") + " -----\n" + m.Text + "\n----- " + mark + ": end -----\n")
+		b.WriteString("----- " + mark + ": " + from + ", " + m.At.Format("15:04") + " -----\n" + m.Text + "\n")
+		for _, a := range m.Attachments {
+			shortHash := a.SHA256
+			if len(shortHash) > 12 {
+				shortHash = shortHash[:12]
+			}
+			line := "[file] " + a.Name + " (" + a.MediaType + ", " + formatBytes(a.Size) + ", sha256:" + shortHash + ")"
+			if a.LocalPath != "" {
+				line += " -> " + a.LocalPath
+			}
+			b.WriteString(line + "\n")
+			if a.Tier == files.TierWarning && a.Warning != "" {
+				b.WriteString("[warning] " + a.Warning + "\n")
+			}
+		}
+		b.WriteString("----- " + mark + ": end -----\n")
 	}
 	if last != "" {
 		b.WriteString("To answer: actum send " + last + ` "your answer"`)

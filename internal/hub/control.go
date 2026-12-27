@@ -19,6 +19,7 @@ import (
 	"unicode"
 
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/files"
 	"github.com/toxice/actum/internal/hub/desk"
 	"github.com/toxice/actum/internal/peers"
 )
@@ -43,19 +44,21 @@ var pageTypes = map[string]string{
 
 // State is what GET /api/state answers: what the page shows, and nothing secret.
 type State struct {
-	Door        string         `json:"door"`
-	Checked     bool           `json:"door_checked"` // closed, or our check reached us at the public address
-	Agents      []AgentState   `json:"agents"`
-	Connections []Connected    `json:"connections"`
-	Requests    []Waiting      `json:"requests"`
-	Pending     []PendingLink  `json:"pending"`
-	Reach       []Reachable    `json:"reach"`
-	Events      []Event        `json:"events"`   // newest first
-	Problems    []Problem      `json:"problems"` // files of the hub that cannot be read
-	Icon        bool           `json:"icon"`     // is the Start-menu (or applications) icon there
-	Sessions    []Session      `json:"sessions"`
-	Talks       []Talk         `json:"talks"` // each with its last talkShown messages, and all that are held
-	Remote      []RemotePerson `json:"remote"`
+	Door         string                 `json:"door"`
+	Checked      bool                   `json:"door_checked"` // closed, or our check reached us at the public address
+	Agents       []AgentState           `json:"agents"`
+	Connections  []Connected            `json:"connections"`
+	Requests     []Waiting              `json:"requests"`
+	Pending      []PendingLink          `json:"pending"`
+	Reach        []Reachable            `json:"reach"`
+	Events       []Event                `json:"events"`   // newest first
+	Problems     []Problem              `json:"problems"` // files of the hub that cannot be read
+	Icon         bool                   `json:"icon"`     // is the Start-menu (or applications) icon there
+	Sessions     []Session              `json:"sessions"`
+	Talks        []Talk                 `json:"talks"` // each with its last talkShown messages, and all that are held
+	Remote       []RemotePerson         `json:"remote"`
+	PendingSends []PendingSend          `json:"pending_sends,omitempty"`
+	Storage      []files.StorageProfile `json:"storage,omitempty"`
 }
 
 // RemotePerson is another person's hub as it was last heard, and what it shares with us.
@@ -352,6 +355,7 @@ func (h *Hub) control() http.Handler {
 	})
 	h.talkRoutes(keyed)
 	h.projectRoutes(keyed)
+	h.fileRoutes(keyed)
 	keyed("/api/", func(w http.ResponseWriter, _ *http.Request) { nothingHere(w) })
 	mux.HandleFunc("/", h.pageFile)
 
@@ -485,6 +489,8 @@ func (h *Hub) state() State {
 	s.Door, s.Checked = h.doorState()
 	s.Sessions, s.Talks = h.talks.Snapshot()
 	s.Remote = h.talks.People()
+	s.PendingSends = h.pendingSendsSnapshot()
+	s.Storage = h.storageProfilesRedacted()
 	for i, k := range s.Talks {
 		s.Talks[i].Messages = lastShown(k.Messages)
 	}
