@@ -175,7 +175,7 @@ func TestTalkOverTheClient(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("nothing is pushed")
 	}
-	if s := raw(); strings.Contains(s, secret.Token) || strings.Contains(s, secret.Address) {
+	if s := raw(); strings.Contains(s, secret.Token) || strings.Contains(s, secret.Address+`"`) { // the quote: the door can have a port that starts with 9
 		t.Error("a secret is shown:", s)
 	}
 	bad := secret
