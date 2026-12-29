@@ -376,11 +376,6 @@ func TestProjectSessionAutoExposureAndHumanApprovalGate(t *testing.T) {
 }
 
 func TestTwoHubsMeetOverBlindRelay(t *testing.T) {
-	// Speed up meet scan for the test.
-	oldScan, oldWait := meetScan, fetchWait
-	meetScan, fetchWait = 100*time.Millisecond, 500*time.Millisecond
-	t.Cleanup(func() { meetScan, fetchWait = oldScan, oldWait })
-
 	_, relayTS := startTestRelay(t)
 	alice := newTestHub(t)
 	bob := newTestHub(t)
