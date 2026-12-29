@@ -527,3 +527,25 @@ func TestSetupRemembersAnUnfinishedUpdate(t *testing.T) {
 		t.Errorf("%+v", a)
 	}
 }
+
+// The user may have it from a newer ostio, and may have turned it off.
+func TestSetupKeepsANewerPlugin(t *testing.T) {
+	w := newSetup(t, "claude")
+	for _, c := range []struct {
+		enabled, state string
+		code           int
+	}{{"false", "off", 1}, {"true", "on", 0}} {
+		w.lists(`[{"id":"ostio@ostio","scope":"user","version":"99.0.0","enabled":` + c.enabled + `}]`)
+		a := w.status(t, "claude")
+		if a.State != c.state || strings.Contains(a.Problem, "99.0.0") != (c.enabled == "false") {
+			t.Errorf("%+v", a)
+		}
+		out, code := w.run("", false, "--agent", "claude", "--yes")
+		if got := w.ran(); code != c.code || got != "" || len(w.files()) != 0 || !strings.Contains(out, "a newer Ostio plugin (99.0.0)") {
+			t.Errorf("%s: %d ran %q %v\n%s", c.enabled, code, got, w.files(), out)
+		}
+	}
+	if _, code := w.run("", false, "--agent", "claude", "--remove", "--yes"); code != 0 || !strings.Contains(w.ran(), "uninstall") {
+		t.Error("it cannot be removed", code)
+	}
+}

@@ -77,6 +77,9 @@ func (a agentSetup) status(self string) agentStatus {
 		s.State = "old"
 	case has == "" || !enabled:
 		s.State = "off"
+		if older(version, has) {
+			s.Problem = a.newerIsOff(has)
+		}
 	case older(has, version) || !older(version, has) && !a.filesAreOurs(self):
 		s.State = "old"
 	default:

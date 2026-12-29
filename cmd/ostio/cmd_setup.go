@@ -113,7 +113,16 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 			}
 		}
 		if !*remove && a.list != nil {
-			has, _, _ := a.installed() // what cannot be asked counts as not installed
+			has, enabled, _ := a.installed() // what cannot be asked counts as not installed
+			if older(version, has) {
+				if enabled {
+					fmt.Fprintf(stdout, "%s has a newer Ostio plugin (%s): skipped.\n", a.name, has)
+				} else {
+					fmt.Fprintln(stderr, a.newerIsOff(has))
+					code = 1
+				}
+				continue
+			}
 			a.replace = has != ""
 		}
 		agents = append(agents, a)
@@ -259,6 +268,11 @@ next:
 		}
 	}
 	return code
+}
+
+// newerIsOff is for a plugin that a newer ostio installed and the user turned off: ours must not take its place.
+func (a agentSetup) newerIsOff(has string) string {
+	return fmt.Sprintf("%s has a newer Ostio plugin (%s) that is turned off. Turn it on in %s, or update Ostio.", a.name, has, a.name)
 }
 
 // unfinished is a file that is there from the start of an update to its good end. Without it an update that breaks off
