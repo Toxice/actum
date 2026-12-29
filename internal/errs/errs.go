@@ -1,4 +1,4 @@
-// Package errs is the one error record every Actum package returns across its boundary.
+// Package errs is the one error record every Ostio package returns across its boundary.
 package errs
 
 import (

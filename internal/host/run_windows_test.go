@@ -14,7 +14,7 @@ import (
 
 // TestArgsHelper prints the arguments a batch shim handed on to it.
 func TestArgsHelper(t *testing.T) {
-	if os.Getenv("ACTUM_HELPER_ARGS") == "" {
+	if os.Getenv("OSTIO_HELPER_ARGS") == "" {
 		return
 	}
 	b, _ := json.Marshal(os.Args[slices.Index(os.Args, "--")+1:])
@@ -45,7 +45,7 @@ func TestRunBatchRefusesShellCharacters(t *testing.T) {
 	for _, prog := range []string{bat, cmdFile, "tool", "tool.bat", bat + ".", bat + " ", strings.TrimSuffix(bat, ".bat"), strings.ToUpper(bat), filepath.ToSlash(bat)} {
 		for _, a := range bad {
 			cwd := t.TempDir()
-			r, err := h.Run(context.Background(), RunRequest{Cmd: prog, Args: []string{"ok", a}, Cwd: cwd, Env: map[string]string{"ACTUM_HELPER_ARGS": "1"}})
+			r, err := h.Run(context.Background(), RunRequest{Cmd: prog, Args: []string{"ok", a}, Cwd: cwd, Env: map[string]string{"OSTIO_HELPER_ARGS": "1"}})
 			e, _ := err.(*errs.Error)
 			if e == nil || e.Code != "run_failed" || e.Retryable || !strings.Contains(e.Message, "character") || !strings.Contains(e.Fix, ".exe") {
 				t.Fatalf("%q %q: r=%+v err=%#v", prog, a, r, err)
@@ -62,7 +62,7 @@ func TestRunBatchPassesOrdinaryArguments(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	want := []string{"a b", "", "plain", `C:\dir with space\`, `C:\dir\`, "a=b", "c;d,e", `k=v\`, "*?.txt", "שלום עולם", "tab\there", "--x", "it's"}
 	for _, prog := range []string{bat, "tool"} {
-		r, err := NewReal(t.TempDir(), nil).Run(context.Background(), RunRequest{Cmd: prog, Args: want, Env: map[string]string{"ACTUM_HELPER_ARGS": "1"}})
+		r, err := NewReal(t.TempDir(), nil).Run(context.Background(), RunRequest{Cmd: prog, Args: want, Env: map[string]string{"OSTIO_HELPER_ARGS": "1"}})
 		if err != nil || r.Code != 0 {
 			t.Fatalf("%s: r=%+v err=%v", prog, r, err)
 		}
@@ -77,7 +77,7 @@ func TestRunBatchPassesOrdinaryArguments(t *testing.T) {
 // A program that is not a batch file takes these characters as plain text.
 func TestRunExeKeepsShellCharacters(t *testing.T) {
 	want := []string{`"&|<>^!()%PATH%`}
-	r, err := NewReal(t.TempDir(), nil).Run(context.Background(), RunRequest{Cmd: os.Args[0], Args: append([]string{"-test.run=TestArgsHelper", "--"}, want...), Env: map[string]string{"ACTUM_HELPER_ARGS": "1"}})
+	r, err := NewReal(t.TempDir(), nil).Run(context.Background(), RunRequest{Cmd: os.Args[0], Args: append([]string{"-test.run=TestArgsHelper", "--"}, want...), Env: map[string]string{"OSTIO_HELPER_ARGS": "1"}})
 	if err != nil || !strings.Contains(string(r.Out), "%PATH%") {
 		t.Fatalf("r=%+v err=%v", r, err)
 	}

@@ -9,7 +9,7 @@ import (
 // typeBudget bounds how many fields one type spells out; messages that share messages grow exponentially.
 const typeBudget = 2000
 
-// MessageType is the Actum type of a message as a response gives it (design 5.11). A message inside itself,
+// MessageType is the Ostio type of a message as a response gives it (design 5.11). A message inside itself,
 // and one whose fields no longer fit the budget, is any: a record always has all its fields.
 func MessageType(d protoreflect.MessageDescriptor) types.Type {
 	b := &builder{on: map[protoreflect.FullName]bool{}, left: typeBudget}

@@ -83,11 +83,11 @@ func init() {
 		workingEvents: []string{"UserPromptSubmit", "SessionStart"},
 		idleEvents:    []string{"Stop", "AfterAgent"},
 		awayEvents:    []string{"SessionEnd"},
-		shareNote:     "Check for messages with: actum read",
+		shareNote:     "Check for messages with: ostio read",
 		setup: &SetupSpec{
 			Program: "codex",
 			Dir:     "codex",
-			After:   "Load ~/.actum/plugins/codex/skills/share/SKILL.md and hooks.json in Codex CLI, then restart open sessions.",
+			After:   "Load ~/.ostio/plugins/codex/skills/share/SKILL.md and hooks.json in Codex CLI, then restart open sessions.",
 		},
 	})
 
@@ -100,11 +100,11 @@ func init() {
 		workingEvents: []string{"BeforeAgent"},
 		idleEvents:    []string{"AfterAgent", "Stop"},
 		awayEvents:    []string{"SessionEnd"},
-		shareNote:     "Check for messages with: actum read",
+		shareNote:     "Check for messages with: ostio read",
 		setup: &SetupSpec{
 			Program: "gemini",
 			Dir:     "gemini",
-			After:   "Merge ~/.actum/plugins/gemini/hooks.json into ~/.gemini/settings.json and load skills/share/SKILL.md, then restart Gemini CLI.",
+			After:   "Merge ~/.ostio/plugins/gemini/hooks.json into ~/.gemini/settings.json and load skills/share/SKILL.md, then restart Gemini CLI.",
 		},
 	})
 
@@ -116,11 +116,11 @@ func init() {
 		workingEvents: []string{"session.busy", "BeforeTurn"},
 		idleEvents:    []string{"session.idle", "Stop"},
 		awayEvents:    []string{"session.deleted", "SessionEnd"},
-		shareNote:     "Check for messages with: actum read",
+		shareNote:     "Check for messages with: ostio read",
 		setup: &SetupSpec{
 			Program: "opencode",
 			Dir:     "opencode",
-			After:   "Add ~/.actum/plugins/opencode/skills/share/SKILL.md to your OpenCode skills folder, then restart OpenCode.",
+			After:   "Add ~/.ostio/plugins/opencode/skills/share/SKILL.md to your OpenCode skills folder, then restart OpenCode.",
 		},
 	})
 
@@ -133,11 +133,11 @@ func init() {
 		workingEvents: []string{"beforeSubmitPrompt"},
 		idleEvents:    []string{"stop"},
 		awayEvents:    []string{"sessionEnd"},
-		shareNote:     "Check for messages with: actum read",
+		shareNote:     "Check for messages with: ostio read",
 		setup: &SetupSpec{
 			Program: "cursor",
 			Dir:     "cursor",
-			After:   "Merge ~/.actum/plugins/cursor/hooks.json into ~/.cursor/hooks.json and load skills/share/SKILL.md, then restart Cursor.",
+			After:   "Merge ~/.ostio/plugins/cursor/hooks.json into ~/.cursor/hooks.json and load skills/share/SKILL.md, then restart Cursor.",
 		},
 	})
 
@@ -149,7 +149,7 @@ func init() {
 		workingEvents: []string{"pre_user_prompt"},
 		idleEvents:    []string{"post_cascade_response", "stop"},
 		awayEvents:    []string{"session_end"},
-		shareNote:     "Check for messages with: actum read",
+		shareNote:     "Check for messages with: ostio read",
 	})
 
 	Register(&pullHarnessAdapter{
@@ -160,6 +160,6 @@ func init() {
 		workingEvents: []string{"prompt"},
 		idleEvents:    []string{"idle", "stop"},
 		awayEvents:    []string{"end"},
-		shareNote:     "Check for messages with: actum read",
+		shareNote:     "Check for messages with: ostio read",
 	})
 }

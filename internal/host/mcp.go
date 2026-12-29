@@ -30,7 +30,7 @@ func WithMCPServer(ctx context.Context, s MCPServer) context.Context {
 	return context.WithValue(ctx, mcpServerKey{}, s)
 }
 
-// ToolInfo is one remote tool, for `actum types --mcp`.
+// ToolInfo is one remote tool, for `ostio types --mcp`.
 type ToolInfo struct {
 	Name, Description string
 	InputSchema       map[string]any
@@ -74,7 +74,7 @@ func (r *Real) MCP(ctx context.Context, server, tool string, args any) (any, err
 		var je *jsonrpc.Error
 		switch {
 		case errors.As(err, &je):
-			return nil, errs.New("mcp_error", server+"."+tool+" failed: "+je.Message, "check the tool name and arguments with: actum types --mcp "+server)
+			return nil, errs.New("mcp_error", server+"."+tool+" failed: "+je.Message, "check the tool name and arguments with: ostio types --mcp "+server)
 		case ctx.Err() != nil:
 			return nil, ctx.Err()
 		}
@@ -83,7 +83,7 @@ func (r *Real) MCP(ctx context.Context, server, tool string, args any) (any, err
 	}
 	text := resultText(res)
 	if res.IsError {
-		return nil, errs.New("mcp_error", server+"."+tool+" reported an error: "+text, "check the arguments with: actum types --mcp "+server)
+		return nil, errs.New("mcp_error", server+"."+tool+" reported an error: "+text, "check the arguments with: ostio types --mcp "+server)
 	}
 	if res.StructuredContent != nil {
 		b, err := json.Marshal(res.StructuredContent)
@@ -233,7 +233,7 @@ func dial(ctx context.Context, name string, s MCPServer) (*mcp.ClientSession, er
 	// the child. A session that did connect is not tied to dctx, so it outlives the call.
 	dctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	go func() {
-		cs, err := mcp.NewClient(&mcp.Implementation{Name: "actum", Version: "1"}, nil).Connect(dctx, t, nil)
+		cs, err := mcp.NewClient(&mcp.Implementation{Name: "ostio", Version: "1"}, nil).Connect(dctx, t, nil)
 		done <- result{cs, err}
 	}()
 	select {

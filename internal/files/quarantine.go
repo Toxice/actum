@@ -42,7 +42,7 @@ type quarantineImpl struct {
 
 func newQuarantine(cfg QuarantineConfig) (*Quarantine, *errs.Error) {
 	if cfg.Dir == "" {
-		return nil, errs.New("validation_error", "quarantine directory is required", "pass a valid directory under ~/.actum/hub/files")
+		return nil, errs.New("validation_error", "quarantine directory is required", "pass a valid directory under ~/.ostio/hub/files")
 	}
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, errs.New("internal_error", "cannot create quarantine dir: "+err.Error(), "check folder permissions")
@@ -348,7 +348,7 @@ func (q *Quarantine) receiveBlob(ctx context.Context, ref FileRef, store BlobSto
 }
 
 // assemble downloads chunks into a temp file, verifies full-file size + SHA-256, and atomically
-// promotes the result into ~/.actum/hub/files/<id>/<sanitized_name> with 0600 permissions.
+// promotes the result into ~/.ostio/hub/files/<id>/<sanitized_name> with 0600 permissions.
 func (q *Quarantine) assemble(ctx context.Context, ref FileRef, getPlain func(ctx context.Context, idx int) ([]byte, *errs.Error)) (string, *errs.Error) {
 	name := sanitizeFilename(ref.Name)
 	tDir := filepath.Join(q.impl.dir, ref.ID)

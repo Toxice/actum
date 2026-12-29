@@ -112,7 +112,7 @@ func (h *Hub) talkRoutes(keyed func(string, http.HandlerFunc)) {
 		defer cancel()
 		n, again := h.talks.Wait(ctx, r.PathValue("id"))
 		if h.stopping.Load() {
-			refuse(w, http.StatusServiceUnavailable, "hub_not_running", "the hub is stopping", "start it again: actum hub")
+			refuse(w, http.StatusServiceUnavailable, "hub_not_running", "the hub is stopping", "start it again: ostio hub")
 			return
 		}
 		respond(w, waitAnswer{n, again}, nil)

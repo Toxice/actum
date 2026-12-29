@@ -88,7 +88,7 @@ func (h *Hub) Open(own string) (address string, e *errs.Error) {
 	h.outside.Lock()
 	if h.stopping.Load() {
 		h.outside.Unlock()
-		return "", errs.New("hub_stopping", "the hub is stopping", "start it again: actum hub")
+		return "", errs.New("hub_stopping", "the hub is stopping", "start it again: ostio hub")
 	}
 	o := h.out
 	if o == nil {
@@ -128,7 +128,7 @@ func (h *Hub) opened(ctx context.Context, o *opening, own string) {
 	}
 	h.outside.Lock()
 	if h.out != o {
-		e = errs.New("tunnel_failed", "the hub was closed while it was opening", "open it again: actum open")
+		e = errs.New("tunnel_failed", "the hub was closed while it was opening", "open it again: ostio open")
 	}
 	if e == nil {
 		o.address = address
@@ -254,13 +254,13 @@ func installHint() string {
 // shortcut: a hub that is killed leaves cloudflared running; use a job object or a process group if that is seen.
 func (h *Hub) tunnel(ctx context.Context) (address string, ended <-chan struct{}, e *errs.Error) {
 	program, err := exec.LookPath("cloudflared")
-	fix := "use an address of your own: actum open --url https://..., or " + installHint() + ", then start the hub again from a new terminal"
+	fix := "use an address of your own: ostio open --url https://..., or " + installHint() + ", then start the hub again from a new terminal"
 	if err != nil {
 		return "", nil, errs.New("tunnel_missing", "the program cloudflared is not installed", fix)
 	}
 	// a wrapper's own children would go on, with the address, after the hub has closed
 	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(program), ".exe") {
-		return "", nil, errs.New("tunnel_missing", "cloudflared on the PATH is not an .exe ("+program+"), so Actum could not end it", fix)
+		return "", nil, errs.New("tunnel_missing", "cloudflared on the PATH is not an .exe ("+program+"), so Ostio could not end it", fix)
 	}
 	// ours and empty: with a config of the user's own, every request is answered "not found"
 	config := filepath.Join(h.dir, "cloudflared.yml")
@@ -274,7 +274,7 @@ func (h *Hub) tunnel(ctx context.Context) (address string, ended <-chan struct{}
 	cmd.WaitDelay = time.Second
 	fail := func(why string) (string, <-chan struct{}, *errs.Error) {
 		kill()
-		return "", nil, errs.New("tunnel_failed", why, "check your connection, then try again; or use an address of your own: actum open --url https://...")
+		return "", nil, errs.New("tunnel_failed", why, "check your connection, then try again; or use an address of your own: ostio open --url https://...")
 	}
 	if err := cmd.Start(); err != nil {
 		return fail("cloudflared cannot be started: " + plain(err.Error(), 200))

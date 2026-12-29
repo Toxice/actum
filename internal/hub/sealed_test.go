@@ -227,7 +227,7 @@ func TestLinkParts(t *testing.T) {
 	defer s.Close()
 	c := token()
 	for _, x := range []struct{ link, says string }{
-		{s.URL + "/connect#" + c, "older version of Actum"},
+		{s.URL + "/connect#" + c, "older version of Ostio"},
 		{linkTo(s.URL, c, someHubKey[:30]), "not a link"},
 		{linkTo(s.URL, c, someHubKey+"."), "not a link"},
 		{linkTo(s.URL, c, ""), "not a link"},
@@ -249,7 +249,7 @@ func TestOldHubConnects(t *testing.T) {
 	d := newDoorRig(t)
 	invite := invited(t, d.hub.book, "dana")
 	for _, route := range []string{"/connect", "/connect/status", "/connect/moved"} {
-		if r := d.do("POST", route, "", joinBody(invite, "k")); r.status != 415 || !strings.Contains(r.body, "update Actum") {
+		if r := d.do("POST", route, "", joinBody(invite, "k")); r.status != 415 || !strings.Contains(r.body, "update Ostio") {
 			t.Error(route, r)
 		}
 	}
@@ -399,9 +399,9 @@ func TestTunnelCannotSilenceUs(t *testing.T) {
 	}
 }
 
-func TestHubKeyDamaged(t *testing.T) { // not parallel: ACTUM_HUB_DIR
+func TestHubKeyDamaged(t *testing.T) { // not parallel: OSTIO_HUB_DIR
 	dir := t.TempDir()
-	t.Setenv("ACTUM_HUB_DIR", dir)
+	t.Setenv("OSTIO_HUB_DIR", dir)
 	path := filepath.Join(dir, "hub_key.json")
 	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
@@ -489,7 +489,7 @@ func TestFakeServerAtTheAddress(t *testing.T) {
 	}
 }
 
-const emptyFetch = `{"jsonrpc":"2.0","id":1,"method":"actum/fetch","params":{}}`
+const emptyFetch = `{"jsonrpc":"2.0","id":1,"method":"ostio/fetch","params":{}}`
 
 func TestSessionsNeedTheSessionKey(t *testing.T) {
 	t.Parallel()

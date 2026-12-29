@@ -71,7 +71,7 @@ type Hub struct {
 	outside sync.Mutex
 	out     *opening // nil while we are closed to other computers
 
-	// Active Actumfile project + blind relay state (single active project at a time).
+	// Active Ostiofile project + blind relay state (single active project at a time).
 	projMu       sync.Mutex
 	proj         *mountedProject
 	relaySender  relay.Sender
@@ -134,9 +134,15 @@ func Run(ctx context.Context, o Options) *errs.Error {
 	}
 	// or the agents of last time would run for a mistyped folder
 	if len(empty) > 0 {
-		return errs.New("not_found", "no agent (an .act file with a server block) in "+strings.Join(empty, ", "), "name your agents' files or their folder, for example: actum hub planner.act")
+		return errs.New("not_found", "no agent (an .act file with a server block) in "+strings.Join(empty, ", "), "name your agents' files or their folder, for example: ostio hub planner.act")
 	}
 	dir, err := peers.Dir()
+	if home, homeErr := os.UserHomeDir(); err == nil && homeErr == nil && dir == filepath.Join(home, ".ostio", "hub") {
+		err = disk.TakeOverHub(home, dir)
+		if errors.Is(err, disk.ErrOldHubRuns) {
+			return errs.New("already_running", err.Error(), "stop it, then start again: your conversations and connections move over by themselves")
+		}
+	}
 	if err == nil {
 		err = os.MkdirAll(dir, 0o700)
 	}
@@ -145,7 +151,7 @@ func Run(ctx context.Context, o Options) *errs.Error {
 		lock, err = os.OpenFile(filepath.Join(dir, "hub.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	}
 	if err != nil {
-		return errs.New("internal_error", "the hub folder cannot be used: "+err.Error(), "check that it can be written, or set ACTUM_HUB_DIR")
+		return errs.New("internal_error", "the hub folder cannot be used: "+err.Error(), "check that it can be written, or set OSTIO_HUB_DIR")
 	}
 	defer lock.Close()
 	if done, e := takeLock(ctx, lock, dir, o); done || e != nil {
@@ -214,7 +220,7 @@ func Run(ctx context.Context, o Options) *errs.Error {
 	stopFollowing()
 	h.stop(page, door, doorLn, followed)
 	if broke != nil {
-		return errs.New("internal_error", "the hub stopped serving: "+broke.Error(), "start it again: actum hub")
+		return errs.New("internal_error", "the hub stopped serving: "+broke.Error(), "start it again: ostio hub")
 	}
 	return nil
 }
@@ -307,7 +313,7 @@ func actFiles(paths []string) (out, empty []string, e *errs.Error) {
 	return out, empty, nil
 }
 
-// openFile loads one file as `actum serve` does: checked, with its own .env, host and data folder.
+// openFile loads one file as `ostio serve` does: checked, with its own .env, host and data folder.
 func openFile(file string) (*interp.Runtime, string, []*errs.Error) {
 	p, list := program.Load(file)
 	if len(list) == 0 {
@@ -358,7 +364,7 @@ func isHub(port int) bool {
 		return false
 	}
 	resp.Body.Close()
-	return resp.Header.Get("Actum-Hub") != ""
+	return resp.Header.Get("Ostio-Hub") != ""
 }
 
 // takeLock takes hub.lock. While another process holds it, that hub is asked for its state: done says it gave
@@ -368,7 +374,7 @@ func takeLock(ctx context.Context, lock *os.File, dir string, o Options) (done b
 	for end := time.Now().Add(takeWait); ; time.Sleep(50 * time.Millisecond) {
 		free, err := disk.TryLock(lock)
 		if err != nil {
-			return false, errs.New("internal_error", "the hub folder cannot be locked: "+err.Error(), "set ACTUM_HUB_DIR to a folder on this computer's own disk")
+			return false, errs.New("internal_error", "the hub folder cannot be locked: "+err.Error(), "set OSTIO_HUB_DIR to a folder on this computer's own disk")
 		}
 		if free {
 			return false, nil
@@ -377,7 +383,7 @@ func takeLock(ctx context.Context, lock *os.File, dir string, o Options) (done b
 		if e == nil {
 			c.http.Timeout = probeWait
 			if _, e = c.State(); e == nil {
-				io.WriteString(o.Out, "Actum hub is already running.\nHub: "+c.base+"\n")
+				io.WriteString(o.Out, "Ostio hub is already running.\nHub: "+c.base+"\n")
 				if len(o.Files) > 0 {
 					io.WriteString(o.Out, "The files you named were not added. To add them, stop the running hub and start it with them.\n")
 				}
@@ -439,7 +445,7 @@ func (q quiet) Write(p []byte) (int, error) {
 func (h *Hub) stop(page, door *http.Server, doorLn net.Listener, followed <-chan struct{}) {
 	limit, cancel := context.WithTimeout(context.Background(), stopLimit)
 	defer cancel()
-	// first: from here on a new `actum hub` waits for us, and no change is taken
+	// first: from here on a new `ostio hub` waits for us, and no change is taken
 	h.stopping.Store(true)
 	if err := os.Remove(filepath.Join(h.dir, "control.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		log.Print(err)

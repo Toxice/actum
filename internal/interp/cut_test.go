@@ -29,7 +29,7 @@ func TestNoSecretPartSurvivesACut(t *testing.T) {
 		"check(T)":    "secret API_TOKEN\n" + one(`GET("`+ts.URL+`/echo").auth(API_TOKEN).check(int)`),
 		"LLM reply":   one(`LLM("hi")`),
 	} {
-		t.Setenv("ACTUM_ANTHROPIC_URL", ts.URL)
+		t.Setenv("OSTIO_ANTHROPIC_URL", ts.URL)
 		rt := realRT(t, src, map[string]string{"API_TOKEN": secret, "ANTHROPIC_API_KEY": secret})
 		_, err := rt.Call(context.Background(), "t", nil)
 		if err == nil || strings.Contains(err.Message, "sk-made") || len(err.Message) > 2500 {

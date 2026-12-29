@@ -265,12 +265,12 @@ action "other" {
   do { "x" }
 }`
 	_, _, e := build(context.Background(), newRT(t, src, map[string]string{"ANTHROPIC_API_KEY": "fake-key"}), "127.0.0.1:0", t.TempDir())
-	if e == nil || e.Code != "needs_hub" || e.Fix != "run: actum hub <file>" {
+	if e == nil || e.Code != "needs_hub" || e.Fix != "run: ostio hub <file>" {
 		t.Fatalf("want needs_hub, got %v", e)
 	}
 }
 
-// ACTUM_A2A_TOKEN opens /a2a and nothing else, and ACTUM_TOKEN then does not open /a2a.
+// OSTIO_A2A_TOKEN opens /a2a and nothing else, and OSTIO_TOKEN then does not open /a2a.
 func TestA2AToken(t *testing.T) {
 	t.Parallel()
 	const all, own = "tok-123456", "a2a-654321"
@@ -319,14 +319,14 @@ func TestA2AToken(t *testing.T) {
 
 	one, _ := server(map[string]string{tokenEnv: all}, "127.0.0.1:0")
 	if a, b := status(one, "/a2a", all), status(one, "/mcp", all); a != 200 || b == 401 {
-		t.Errorf("only ACTUM_TOKEN: %d %d", a, b)
+		t.Errorf("only OSTIO_TOKEN: %d %d", a, b)
 	}
 
 	local, _ := server(map[string]string{a2aTokenEnv: own}, "127.0.0.1:0")
 	if a, b := status(local, "/a2a", ""), status(local, "/a2a", own); a != 401 || b != 200 {
 		t.Errorf("/a2a with only its own: %d %d", a, b)
 	}
-	if code := foreign(local, card); code != 200 { // public, as with ACTUM_TOKEN
+	if code := foreign(local, card); code != 200 { // public, as with OSTIO_TOKEN
 		t.Errorf("card: %d", code)
 	}
 	for _, path := range []string{"/mcp", "/healthz"} {

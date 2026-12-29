@@ -1,5 +1,5 @@
 // Gives a text to a small Python script, text_stats.py, and returns what it counted.
-// Needs Python. Run: actum run text_stats.act text_stats text="Bees dance. Other bees watch the dance."
+// Needs Python. Run: ostio run text_stats.act text_stats text="Bees dance. Other bees watch the dance."
 server "text_stats" { description = "Facts about a text" }
 
 action "text_stats" {

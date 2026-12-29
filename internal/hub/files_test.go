@@ -200,7 +200,7 @@ func TestRemoteNativeFileTransferOverBlindRelayAndIsolation(t *testing.T) {
 		t.Fatalf("expected 1 PendingSend in State, got %+v", st.PendingSends)
 	}
 
-	// Step 2: Alice's human chooses native Actum transfer with Remember=true.
+	// Step 2: Alice's human chooses native Ostio transfer with Remember=true.
 	rec2, e := alice.ChoosePendingSend(ctx, rec.PendingSend, SendChoice{Mode: "native", Remember: true})
 	if e != nil {
 		t.Fatalf("ChoosePendingSend native: %v", e)
@@ -321,7 +321,7 @@ func TestRemoteGitHubCreateRepoAndZeroTokenReceiver(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"full_name": full, "private": body.Private})
 
-		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/releases/tags/actum-drops"):
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/releases/tags/ostio-drops"):
 			http.Error(w, "not found", http.StatusNotFound)
 
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/releases"):
@@ -416,7 +416,7 @@ func TestRemoteGitHubCreateRepoAndZeroTokenReceiver(t *testing.T) {
 	// Alice chooses: Create a new public encrypted-only GitHub drop repo!
 	_, e = alice.ChoosePendingSend(ctx, rec.PendingSend, SendChoice{
 		Mode:       "github",
-		Repo:       "actum-drops-encrypted",
+		Repo:       "ostio-drops-encrypted",
 		CreateRepo: true,
 		Private:    false,
 		Token:      "ghp_sender_secret",
@@ -427,9 +427,9 @@ func TestRemoteGitHubCreateRepoAndZeroTokenReceiver(t *testing.T) {
 
 	// Verify repo was created and uploaded asset bytes are encrypted (NOT plaintext PNG!).
 	mu.Lock()
-	if _, ok := createdRepos["alice/actum-drops-encrypted"]; !ok {
+	if _, ok := createdRepos["alice/ostio-drops-encrypted"]; !ok {
 		mu.Unlock()
-		t.Fatalf("expected repo alice/actum-drops-encrypted to be created, got %v", createdRepos)
+		t.Fatalf("expected repo alice/ostio-drops-encrypted to be created, got %v", createdRepos)
 	}
 	if len(assets) == 0 {
 		mu.Unlock()
@@ -445,7 +445,7 @@ func TestRemoteGitHubCreateRepoAndZeroTokenReceiver(t *testing.T) {
 
 	// Verify storage profile was saved and is redacted in StorageOverview!
 	ov, e := alice.StorageOverview("")
-	if e != nil || len(ov.Profiles) != 1 || ov.Profiles[0].Repo != "alice/actum-drops-encrypted" || ov.Profiles[0].Token != "" {
+	if e != nil || len(ov.Profiles) != 1 || ov.Profiles[0].Repo != "alice/ostio-drops-encrypted" || ov.Profiles[0].Token != "" {
 		t.Fatalf("unexpected StorageOverview: %+v err=%v", ov, e)
 	}
 

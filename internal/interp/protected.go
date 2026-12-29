@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/toxice/actum/internal/ast"
+	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/peers"
 )
@@ -61,8 +62,8 @@ func linked(p string) []string {
 // protected reports that abs is a file a built path may not reach.
 func (f *frame) protected(abs string) bool {
 	p := f.rt.Prog
-	data := []string{filepath.Join(p.Dir, ".actum")}
-	if env := os.Getenv("ACTUM_DATA_DIR"); env != "" { // as the command reads it
+	data := []string{filepath.Join(p.Dir, ".ostio"), filepath.Join(p.Dir, "."+disk.OldName)}
+	if env := os.Getenv("OSTIO_DATA_DIR"); env != "" { // as the command reads it
 		if d, err := filepath.Abs(env); err == nil {
 			allowed := func(dir string) bool {
 				rel, err := filepath.Rel(dir, d)
@@ -84,7 +85,7 @@ func (f *frame) protected(abs string) bool {
 	targets := linked(abs)
 	for _, t := range targets { // by name, which also covers a file that does not exist yet
 		n := plainName(t)
-		if parts := strings.Split(n, "/"); parts[len(parts)-1] == ".env" || slices.Contains(parts, ".actum") {
+		if parts := strings.Split(n, "/"); parts[len(parts)-1] == ".env" || slices.Contains(parts, ".ostio") || slices.Contains(parts, "."+disk.OldName) {
 			return true
 		}
 		if slices.ContainsFunc(files, func(q string) bool { return plainName(q) == n }) ||
@@ -123,7 +124,7 @@ func (f *frame) protected(abs string) bool {
 // hubClosed is the refusal of a path in the hub folder, which holds the keys of connected agents.
 func (f *frame) hubClosed(verb, p string) *errs.Error {
 	return errs.New("permission_denied", "nothing may "+verb+" "+f.short(filepath.ToSlash(p), 200)+": it is in the hub folder, which no allow opens",
-		"keep your own files in another folder; agents are connected and allowed in the hub: actum hub")
+		"keep your own files in another folder; agents are connected and allowed in the hub: ostio hub")
 }
 
 // followed is p with the links on the way followed, the last part too; parts that do not exist stay as written.

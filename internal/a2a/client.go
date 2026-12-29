@@ -194,7 +194,7 @@ func Ask(ctx context.Context, do Doer, r Request) (any, error) {
 		return nil, err
 	}
 	if r.Peer != "" && origin(s.url) != origin(home) { // the key goes to the stored address only
-		return nil, fail("the card of "+home.Host+" points to another address, "+s.url.Host, "connect to it again in the hub: actum hub")
+		return nil, fail("the card of "+home.Host+" points to another address, "+s.url.Host, "connect to it again in the hub: ostio hub")
 	}
 	if err := allowed(r, s.url); err != nil { // the card may name any host
 		return nil, err

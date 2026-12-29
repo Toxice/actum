@@ -1,4 +1,4 @@
-// Package check is the static checker behind `actum check` (design 5): blocks, names, step placement, types
+// Package check is the static checker behind `ostio check` (design 5): blocks, names, step placement, types
 // and secret leaks. It never runs anything, and it reports only what it is sure of.
 package check
 
@@ -116,7 +116,7 @@ func (c *checker) missingSecrets() {
 	}
 }
 
-// panicError turns a checker panic into one error, so `actum check` never crashes on a program it cannot follow.
+// panicError turns a checker panic into one error, so `ostio check` never crashes on a program it cannot follow.
 func panicError(r any) *errs.Error {
-	return errs.New("internal_error", fmt.Sprint("the checker failed: ", r), "this is a bug in actum; please report it with the program")
+	return errs.New("internal_error", fmt.Sprint("the checker failed: ", r), "this is a bug in ostio; please report it with the program")
 }

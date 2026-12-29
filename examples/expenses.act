@@ -1,5 +1,5 @@
 // Keeps expenses. There is no "total by category" action: with codemode, a model writes that itself.
-// Run: actum serve expenses.act
+// Run: ostio serve expenses.act
 server "expenses" {
   description = "Expenses, in cents"
   codemode    = true // adds the run_script tool

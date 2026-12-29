@@ -43,7 +43,7 @@ type RunResult struct {
 // AskRequest is one ASK of another agent over A2A.
 type AskRequest = a2a.Request
 
-// Store is the key-value store. Values are Actum values (JSON-able).
+// Store is the key-value store. Values are Ostio values (JSON-able).
 type Store interface {
 	Get(k string) (any, bool, error)
 	Set(k string, v any) error

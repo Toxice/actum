@@ -1,4 +1,4 @@
-// Package lexer turns Actum source into tokens (design 5.3).
+// Package lexer turns Ostio source into tokens (design 5.3).
 package lexer
 
 import "github.com/toxice/actum/internal/errs"

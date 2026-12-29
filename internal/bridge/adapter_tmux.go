@@ -17,7 +17,7 @@ func (tmuxAdapter) Delivery() DeliveryMode {
 func (tmuxAdapter) DefaultBlind() bool { return true }
 func (tmuxAdapter) SandboxFix() bool   { return false }
 func (tmuxAdapter) ShareNote() string {
-	return "Messages are pasted into this tmux pane by Actum."
+	return "Messages are pasted into this tmux pane by Ostio."
 }
 func (tmuxAdapter) ParseHook(string, []byte) HookResult { return HookResult{} }
 func (tmuxAdapter) MidTaskLimit() int                   { return 0 }

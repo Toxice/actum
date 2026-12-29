@@ -65,10 +65,10 @@ func (c *checker) grpc(s *ast.Step, pos []ast.Expr, got []types.Type, e env) typ
 			scheme = "grpcs://"
 		}
 		c.warn(s.Pos, "grpc_schema_missing", "there is no schema for "+t.Service+" at "+t.Addr+", so the body is checked only at run time",
-			"run: actum types file.act --grpc "+scheme+t.Addr+`, or add .proto("./file.proto")`)
+			"run: ostio types file.act --grpc "+scheme+t.Addr+`, or add .proto("./file.proto")`)
 		return types.Any
 	case m.IsStreamingClient():
-		c.add(s.Pos, "grpc_error", t.Service+"/"+t.Method+" uses client streaming, which Actum cannot call", "call a unary or server-streaming method")
+		c.add(s.Pos, "grpc_error", t.Service+"/"+t.Method+" uses client streaming, which Ostio cannot call", "call a unary or server-streaming method")
 		return types.Any
 	}
 	c.message(pos[1], got[1], m.Input())

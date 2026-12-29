@@ -1,5 +1,5 @@
 // Checks a page every hour and saves a note when it is down.
-// Run: actum serve site_watch.act --http 127.0.0.1:8080
+// Run: ostio serve site_watch.act --http 127.0.0.1:8080
 server "site_watch" { description = "Watches one page" }
 
 type Note = {at: str, problem: str}

@@ -35,12 +35,12 @@ type fileStore struct {
 // dies, so the file is never deleted and one that was left behind holds nothing.
 func (s *fileStore) lock() (func(), error) {
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
-		return nil, storeErr("cannot create the data folder "+s.dir+": "+err.Error(), "check that the folder is writable, or set ACTUM_DATA_DIR")
+		return nil, storeErr("cannot create the data folder "+s.dir+": "+err.Error(), "check that the folder is writable, or set OSTIO_DATA_DIR")
 	}
 	path := filepath.Join(s.dir, "store.lock")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
-		return nil, storeErr("cannot open the store lock: "+err.Error(), "check that the folder is writable, or set ACTUM_DATA_DIR")
+		return nil, storeErr("cannot open the store lock: "+err.Error(), "check that the folder is writable, or set OSTIO_DATA_DIR")
 	}
 	deadline := time.Now().Add(fileWait)
 	for {
@@ -52,7 +52,7 @@ func (s *fileStore) lock() (func(), error) {
 			s.mu.Unlock()
 			if err != nil {
 				f.Close()
-				return nil, storeErr("cannot lock "+path+": "+err.Error(), "set ACTUM_DATA_DIR to a folder on a local disk; this file system may have no file locks")
+				return nil, storeErr("cannot lock "+path+": "+err.Error(), "set OSTIO_DATA_DIR to a folder on a local disk; this file system may have no file locks")
 			}
 		}
 		if time.Now().After(deadline) {
@@ -89,7 +89,7 @@ func (s *fileStore) read(name string) (map[string]json.RawMessage, error) {
 func (s *fileStore) write(name string, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
-		return storeErr("cannot write the store: "+err.Error(), "report this as a bug in actum")
+		return storeErr("cannot write the store: "+err.Error(), "report this as a bug in ostio")
 	}
 	err = disk.Replace(filepath.Join(s.dir, name), b, 0o600)
 	var le *os.LinkError

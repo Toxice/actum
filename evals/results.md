@@ -1,10 +1,10 @@
-# Actum v2.1 Tier 2 A/B eval (`let` + `{expr}` interpolation, 2026-12-27)
+# Ostio v2.1 Tier 2 A/B eval (`let` + `{expr}` interpolation, 2026-12-27)
 
-Branch `exp/actum-v2.1-tier2-let-interp` (cut from `feat/actum-v2.1-syntax`). Identical setup: 2 × 5 = 10 fresh Haiku agents given only `actum guide` (1,490 words) and one task prompt from `evals/tasks.md`. Programs: `evals/out/v2.1-tier2-run1/` and `evals/out/v2.1-tier2-run2/`.
+Branch `exp/ostio-v2.1-tier2-let-interp` (cut from `feat/ostio-v2.1-syntax`). Identical setup: 2 × 5 = 10 fresh Haiku agents given only `ostio guide` (1,490 words) and one task prompt from `evals/tasks.md`. Programs: `evals/out/v2.1-tier2-run1/` and `evals/out/v2.1-tier2-run2/`.
 
 ### Run 1 (`evals/out/v2.1-tier2-run1/`)
 
-| Task | First try `actum check` | First try `actum test` | Must-include list |
+| Task | First try `ostio check` | First try `ostio test` | Must-include list |
 |---|---|---|---|
 | 1 Helpdesk tickets | ok (2 `missing_secret` warnings) | 2 passed | all 8 met |
 | 2 Document converter | **1 error** (note 1) | fail (same error) | unrelated parse error on `output = int "..."` |
@@ -14,7 +14,7 @@ Branch `exp/actum-v2.1-tier2-let-interp` (cut from `feat/actum-v2.1-syntax`). Id
 
 ### Run 2 (`evals/out/v2.1-tier2-run2/`)
 
-| Task | First try `actum check` | First try `actum test` | Must-include list |
+| Task | First try `ostio check` | First try `ostio test` | Must-include list |
 |---|---|---|---|
 | 1 Helpdesk tickets | ok (2 `missing_secret` warnings) | 2 passed | all 8 met |
 | 2 Document converter | ok | 5 passed | all 7 met (used `let full = "docs/{input.path}"` + `r"..."`) |
@@ -32,13 +32,13 @@ Notes:
 
 ---
 
-# Actum v2.1 writability eval, runs 1–2 (2026-12-27)
+# Ostio v2.1 writability eval, runs 1–2 (2026-12-27)
 
-Branch `feat/actum-v2.1-syntax`. Same setup and tasks as v2 below: 2 × 5 = 10 fresh Haiku agents (`claude -p --model haiku --tools "" --no-session-persistence`, run from an empty directory), each given only the output of `actum guide` (1,477 words) and one task prompt from `evals/tasks.md` (not the "Must include" list). Programs: `evals/out/v2.1-run1/` and `evals/out/v2.1-run2/`.
+Branch `feat/ostio-v2.1-syntax`. Same setup and tasks as v2 below: 2 × 5 = 10 fresh Haiku agents (`claude -p --model haiku --tools "" --no-session-persistence`, run from an empty directory), each given only the output of `ostio guide` (1,477 words) and one task prompt from `evals/tasks.md` (not the "Must include" list). Programs: `evals/out/v2.1-run1/` and `evals/out/v2.1-run2/`.
 
 ### Run 1 (`evals/out/v2.1-run1/`)
 
-| Task | First try `actum check` | First try `actum test` | Must-include list |
+| Task | First try `ostio check` | First try `ostio test` | Must-include list |
 |---|---|---|---|
 | 1 Helpdesk tickets | ok (2 `missing_secret` warnings) | 2 passed | met (note 1) |
 | 2 Document converter | ok | 6 passed | all 7 met (used `.as(text)`, `when { }`, `r"..."`) |
@@ -48,7 +48,7 @@ Branch `feat/actum-v2.1-syntax`. Same setup and tasks as v2 below: 2 × 5 = 10 f
 
 ### Run 2 (`evals/out/v2.1-run2/`)
 
-| Task | First try `actum check` | First try `actum test` | Must-include list |
+| Task | First try `ostio check` | First try `ostio test` | Must-include list |
 |---|---|---|---|
 | 1 Helpdesk tickets | ok (2 `missing_secret` warnings) | 2 passed | all 8 met (used `.status`) |
 | 2 Document converter | ok | 5 passed | all 7 met (used 3-arm `when { ... }`) |
@@ -57,8 +57,8 @@ Branch `feat/actum-v2.1-syntax`. Same setup and tasks as v2 below: 2 × 5 = 10 f
 | 5 Repo assistant | ok | 4 passed | all 6 met |
 
 **Combined across 2 × 5 = 10 fresh Haiku runs:**
-- **First-try `actum check`: 9 / 10** (Run 1: 4/5, Run 2: 5/5) — meets ≥ 9/10 gate.
-- **First-try `actum test`: 9 / 10** (Run 1: 4/5, Run 2: 5/5) — beats v2's 8/10 and meets ≥ 9/10 gate.
+- **First-try `ostio check`: 9 / 10** (Run 1: 4/5, Run 2: 5/5) — meets ≥ 9/10 gate.
+- **First-try `ostio test`: 9 / 10** (Run 1: 4/5, Run 2: 5/5) — beats v2's 8/10 and meets ≥ 9/10 gate.
 - **v2.1 adoption:** Haiku spontaneously used uniform `.field` access (8/10 programs), block `when { cond => expr }` (3/10 programs), raw string regexes `r"..."` (Task 2 Run 1), `.as(text)` (Task 2 Run 1 — the exact construct that caused v2 Run 1's only check failure), and `.last(48)` (both Task 3 runs) with zero syntax errors.
 
 Notes:
@@ -67,11 +67,11 @@ Notes:
 
 ---
 
-# Actum v2 writability eval, run 2 (2026-12-22)
+# Ostio v2 writability eval, run 2 (2026-12-22)
 
 Same setup and tasks as run 1 below, with 5 new Haiku agents and a changed guide (61ef7bb, 1,488 words: step names are taken, what `retry(n)` means, how a folder is written in `allow`, gRPC built). Programs: evals/out/v2-run2/.
 
-| Task | First try `actum check` | First try `actum test` | Must-include list |
+| Task | First try `ostio check` | First try `ostio test` | Must-include list |
 |---|---|---|---|
 | 1 Helpdesk tickets | ok (2 missing_secret warnings) | 2 passed | all met |
 | 2 Document converter | ok | **3 passed, 1 failed** (note 1) | all met |
@@ -87,11 +87,11 @@ Notes:
 
 ---
 
-# Actum v2 writability eval (2026-12-22)
+# Ostio v2 writability eval (2026-12-22)
 
-Branch v2-build at 53c1d1d. Setup as for v1: 5 fresh Haiku agents, each given only the output of `actum guide` (1,496 words) and one task text from evals/tasks.md, not the "Must include" list. They ran no commands. The lists were rewritten for v2 before the run. Programs: evals/out/v2/. Graded by Opus.
+Branch v2-build at 53c1d1d. Setup as for v1: 5 fresh Haiku agents, each given only the output of `ostio guide` (1,496 words) and one task text from evals/tasks.md, not the "Must include" list. They ran no commands. The lists were rewritten for v2 before the run. Programs: evals/out/v2/. Graded by Opus.
 
-| Task | First try `actum check` | Second try | `actum test` | Must-include list | Result |
+| Task | First try `ostio check` | Second try | `ostio test` | Must-include list | Result |
 |---|---|---|---|---|---|
 | 1 Helpdesk tickets | ok (2 missing_secret warnings) | - | 2 passed | all met | pass |
 | 2 Document converter | **2 errors** | ok | 4 passed | met, except an unneeded `allow` (note 1) | pass on the second try |
@@ -107,31 +107,31 @@ Notes:
 
 ---
 
-# Actum v1 release checks (2026-12-20)
+# Ostio v1 release checks (2026-12-20)
 
-Branch feat/actum-v1. Windows 11 dev machine; Go 1.27.
+Branch feat/ostio-v1. Windows 11 dev machine; Go 1.27.
 
 ## 1. Build (`scripts/build.sh`)
 
-`CGO_ENABLED=0`, `./cmd/actum`, into `dist/` (ignored by git):
+`CGO_ENABLED=0`, `./cmd/ostio`, into `dist/` (ignored by git):
 
 | File | Target | Size |
 |---|---|---|
-| dist/actum.exe | windows/amd64 | 16.1 MB |
-| dist/actum-linux | linux/amd64 | 15.9 MB |
-| dist/actum-darwin-arm64 | darwin/arm64 | 15.2 MB |
+| dist/ostio.exe | windows/amd64 | 16.1 MB |
+| dist/ostio-linux | linux/amd64 | 15.9 MB |
+| dist/ostio-darwin-arm64 | darwin/arm64 | 15.2 MB |
 
-`actum-linux` is the name `actum deploy` looks for next to the .act file (internal/deploy); copy dist/actum-linux next to your .act file to use the local-binary Dockerfile. The darwin binary was cross-compiled only, never run.
+`ostio-linux` is the name `ostio deploy` looks for next to the .act file (internal/deploy); copy dist/ostio-linux next to your .act file to use the local-binary Dockerfile. The darwin binary was cross-compiled only, never run.
 
-## 2. Start-up time (`actum version`, spec §8.8 target < 20 ms)
+## 2. Start-up time (`ostio version`, spec §8.8 target < 20 ms)
 
-**Windows** (`dist/actum.exe`): 20 runs, each timed with a .NET `Process.Start` / `ReadToEnd` / `WaitForExit` stopwatch (PowerShell 5.1), stdout redirected.
+**Windows** (`dist/ostio.exe`): 20 runs, each timed with a .NET `Process.Start` / `ReadToEnd` / `WaitForExit` stopwatch (PowerShell 5.1), stdout redirected.
 
 - Median **41.6 ms** (min 40.1, max 48.4). Above 20 ms on this machine.
-- Baseline, same machine and method: `whoami.exe` (a small system exe) median 49.5 ms. A small system exe is already above 20 ms, so the cost is bounded by Windows process creation, not Actum start-up. Antivirus scanning of the new 16 MB binary may add to it (a guess, not measured). No code was tuned.
+- Baseline, same machine and method: `whoami.exe` (a small system exe) median 49.5 ms. A small system exe is already above 20 ms, so the cost is bounded by Windows process creation, not Ostio start-up. Antivirus scanning of the new 16 MB binary may add to it (a guess, not measured). No code was tuned.
 - A first attempt with `Start-Process -Wait` measured about 1,018 ms per run; that is PowerShell cmdlet overhead, not the binary, and was discarded.
 
-**Linux** (`dist/actum-linux`, WSL2 Ubuntu-24.04): 20 runs of `version`, each timed with `date +%s%N` before and after, binary copied to WSL `/tmp` (copy deleted afterwards).
+**Linux** (`dist/ostio-linux`, WSL2 Ubuntu-24.04): 20 runs of `version`, each timed with `date +%s%N` before and after, binary copied to WSL `/tmp` (copy deleted afterwards).
 
 - Median **3.7 ms** (min 3.0, max 6.5). Baseline `/bin/true`, same method: median 1.5 ms (min 1.3, max 2.3).
 - Spec §8.8 (< 20 ms) is **met on Linux**; on Windows it is bounded by process creation.
@@ -140,9 +140,9 @@ Branch feat/actum-v1. Windows 11 dev machine; Go 1.27.
 
 Run by the controller. Tasks are in evals/tasks.md; the programs are in evals/out/1.act … 5.act.
 
-Setup: 5 fresh Haiku subagents, each given only the output of `actum guide` (1,492 words) and one task's quoted text from evals/tasks.md (not the "Must include" list). They ran no commands. Programs: evals/out/1.act … 5.act.
+Setup: 5 fresh Haiku subagents, each given only the output of `ostio guide` (1,492 words) and one task's quoted text from evals/tasks.md (not the "Must include" list). They ran no commands. Programs: evals/out/1.act … 5.act.
 
-| Task | First try `actum check` | `actum test` | Must-include list | Result |
+| Task | First try `ostio check` | `ostio test` | Must-include list | Result |
 |---|---|---|---|---|
 | 1 Helpdesk tickets | ok (2 missing_secret warnings only) | 2 passed | all 8 met | pass |
 | 2 Document converter | ok | 4 passed | all 7 met (note 1) | pass |
@@ -161,7 +161,7 @@ Guide changes: none needed.
 
 ## 4. MCP check over stdio (spec §8.2, stand-in for `claude mcp add`)
 
-`claude mcp add` was not run (it changes the user's Claude Code config). Instead: `NOTION_KEY=<dummy> dist/actum.exe serve examples/notes.act` was driven over stdio with newline-delimited JSON-RPC.
+`claude mcp add` was not run (it changes the user's Claude Code config). Instead: `NOTION_KEY=<dummy> dist/ostio.exe serve examples/notes.act` was driven over stdio with newline-delimited JSON-RPC.
 
 - `initialize` → protocol 2025-06-18, serverInfo `notes` 0.1.0, capabilities `tools`.
 - `tools/list` → 2 tools: `add_note` (inputSchema title, body required; outputSchema `{id: str}`; readOnlyHint false) and `preview_note` (outputSchema `{line: str}`; readOnlyHint true). The `title` description "Note title" came through.
@@ -169,12 +169,12 @@ Guide changes: none needed.
 - `tools/call preview_note {title:"Hi", body:"there"}` (no network needed) → success, `structuredContent: {"line":"Hi: there"}` plus the same JSON as a text content block, no `isError`. This covers spec §8.2 "returns structured content".
 - The server exited cleanly (exit 0) when stdin closed.
 
-In-Claude-Code check (`claude mcp add actum-notes -- <abs>/dist/actum.exe serve <abs>/examples/notes.act`) left for the user.
+In-Claude-Code check (`claude mcp add ostio-notes -- <abs>/dist/ostio.exe serve <abs>/examples/notes.act`) left for the user.
 
 ## 5. Linux
 
 WSL2 Ubuntu-24.04 is present and works, but has no Go toolchain. Done instead:
 
-- `dist/actum-linux version` runs; `actum test examples/notes.act` → 3 passed; `actum check` works.
+- `dist/ostio-linux version` runs; `ostio test examples/notes.act` → 3 passed; `ostio check` works.
 - Every package's tests were cross-compiled with `GOOS=linux go test -c` and run in WSL from the package directory: internal/check, deploy, errs, host, lexer, mcpserve, parser, perms, program, serve, testrun, types, value all PASS.
-- Not passing in WSL, for a missing `go` binary only: internal/interp (2 tests, `TestRun`, `TestRunSecretEnv`, use `run "go"` as their sample command), the module root and cmd/actum tests (shell out to `go build`). Linux: these were not run; on Windows they pass.
+- Not passing in WSL, for a missing `go` binary only: internal/interp (2 tests, `TestRun`, `TestRunSecretEnv`, use `run "go"` as their sample command), the module root and cmd/ostio tests (shell out to `go build`). Linux: these were not run; on Windows they pass.

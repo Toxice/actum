@@ -1,4 +1,4 @@
-// Package value holds the runtime values of Actum. A value is one of: nil, bool, int64, float64, string,
+// Package value holds the runtime values of Ostio. A value is one of: nil, bool, int64, float64, string,
 // []any, *Object, Secret, or time.Duration.
 package value
 
@@ -126,7 +126,7 @@ func (s Secret) String() string               { return "***" }
 func (s Secret) GoString() string             { return "***" } // keeps %#v from printing the field
 func (s Secret) MarshalJSON() ([]byte, error) { return []byte(`"***"`), nil }
 
-// Marshal is json.Marshal for values: a duration is written as its Actum text ("30s"), also inside lists and objects.
+// Marshal is json.Marshal for values: a duration is written as its Ostio text ("30s"), also inside lists and objects.
 // It fails with ErrTooDeep past MaxDepth and with ErrTooLarge past MaxJSONBytes.
 func Marshal(v any) ([]byte, error) {
 	var b bytes.Buffer

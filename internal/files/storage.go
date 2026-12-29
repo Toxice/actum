@@ -14,8 +14,8 @@ import (
 	"github.com/toxice/actum/internal/errs"
 )
 
-// StorageProfile configures one local Shared Space backend stored in ~/.actum/hub/storage.json (0600).
-// Credentials never live in Git or Actumfile.
+// StorageProfile configures one local Shared Space backend stored in ~/.ostio/hub/storage.json (0600).
+// Credentials never live in Git or Ostiofile.
 type StorageProfile struct {
 	Name    string `json:"name"`
 	Kind    string `json:"kind"` // "github" | "s3"
@@ -23,7 +23,7 @@ type StorageProfile struct {
 
 	// GitHub Releases backend
 	Repo    string `json:"repo,omitempty"`    // "owner/repo"
-	Tag     string `json:"tag,omitempty"`     // default "actum-drops"
+	Tag     string `json:"tag,omitempty"`     // default "ostio-drops"
 	Private bool   `json:"private,omitempty"` // true = private repo; false = public encrypted-only drop repo
 	Token   string `json:"token,omitempty"`   // never serialized in Redacted()
 
@@ -65,7 +65,7 @@ func (s *StorageStore) readAll() ([]StorageProfile, *errs.Error) {
 	}
 	var sf storageFile
 	if err := json.Unmarshal(b, &sf); err != nil {
-		return nil, errs.New("bad_state", p+" is not valid JSON: "+err.Error(), "repair or remove "+p+" and reconfigure with actum storage add")
+		return nil, errs.New("bad_state", p+" is not valid JSON: "+err.Error(), "repair or remove "+p+" and reconfigure with ostio storage add")
 	}
 	slices.SortFunc(sf.Profiles, func(a, b StorageProfile) int { return strings.Compare(a.Name, b.Name) })
 	return sf.Profiles, nil
@@ -190,7 +190,7 @@ func (s *StorageStore) Delete(name string) *errs.Error {
 	return s.change(func(list []StorageProfile) ([]StorageProfile, *errs.Error) {
 		i := slices.IndexFunc(list, func(p StorageProfile) bool { return p.Name == name })
 		if i < 0 {
-			return nil, errs.New("not_found", "no storage profile named "+name, "run actum storage list to see configured profiles")
+			return nil, errs.New("not_found", "no storage profile named "+name, "run ostio storage list to see configured profiles")
 		}
 		return slices.Delete(list, i, i+1), nil
 	})

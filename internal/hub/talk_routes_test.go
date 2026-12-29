@@ -26,8 +26,8 @@ func TestTalkRoutesNeedTheKey(t *testing.T) {
 	c := newControlRig(t)
 	key := c.connected("dana", 0, "echo")
 	for _, r := range talkRoutes {
-		c.want(401, r[0], r[1], "{}", "X-Actum-Hub", "")
-		c.want(401, r[0], r[1], "{}", "X-Actum-Hub", "wrong")
+		c.want(401, r[0], r[1], "{}", "X-Ostio-Hub", "")
+		c.want(401, r[0], r[1], "{}", "X-Ostio-Hub", "wrong")
 		if got := c.do(r[0], r[1], key, "{}"); got.status != 404 {
 			t.Error("the agents' door:", r, got.status, got.body)
 		}
@@ -134,7 +134,7 @@ func TestTalkOverTheClient(t *testing.T) {
 			send = strings.NewReader(body)
 		}
 		q, _ := http.NewRequest(method, c.base+path, send)
-		q.Header.Set("X-Actum-Hub", c.key)
+		q.Header.Set("X-Ostio-Hub", c.key)
 		q.Header.Set("Content-Type", "application/json")
 		resp, err := c.http.Do(q)
 		if err != nil {

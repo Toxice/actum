@@ -1,5 +1,5 @@
 // Joins the open tasks of todo.act and the last entries of daily_digest.act into one text.
-// Run: actum run morning_brief.act morning_brief
+// Run: ostio run morning_brief.act morning_brief
 use "./todo.act"
 use "./daily_digest.act"
 

@@ -44,7 +44,7 @@ func agentCard(rt *interp.Runtime, needsToken bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		b, err := json.Marshal(a2a.BuildCard(rt.Prog, rt.Prog.Server.A2A.Actions[0], BaseURL(r)+"/a2a", needsToken))
 		if err != nil {
-			writeErr(rt, w, http.StatusInternalServerError, errs.New("internal_error", "cannot build the agent card", "this is a bug in actum"))
+			writeErr(rt, w, http.StatusInternalServerError, errs.New("internal_error", "cannot build the agent card", "this is a bug in ostio"))
 			return
 		}
 		writeJSON(rt, w, http.StatusOK, b)

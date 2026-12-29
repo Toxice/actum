@@ -14,10 +14,10 @@ import (
 	"github.com/toxice/actum/internal/host"
 )
 
-// A child process gets no secret it was not handed: not a declared one, a webhook token, ACTUM_TOKEN or the
+// A child process gets no secret it was not handed: not a declared one, a webhook token, OSTIO_TOKEN or the
 // LLM key (design 5.6).
 func TestRunChildGetsNoSecrets(t *testing.T) {
-	for _, n := range []string{"STRIPE_KEY", "FORM_TOKEN", "ACTUM_TOKEN", "ACTUM_A2A_TOKEN", "ANTHROPIC_API_KEY", "TOK"} {
+	for _, n := range []string{"STRIPE_KEY", "FORM_TOKEN", "OSTIO_TOKEN", "OSTIO_A2A_TOKEN", "ANTHROPIC_API_KEY", "TOK"} {
 		t.Setenv(n, "value-of-"+n)
 	}
 	t.Setenv("PLAIN_VAR", "kept")
@@ -30,7 +30,7 @@ secret FORM_TOKEN
 secret TOK
 secret MIXED_CASE_KEY
 webhook "/form" { token = FORM_TOKEN, action = t }
-`+one(`[`+bare+`.env({ACTUM_HELPER: "env"}), `+bare+`.env({ACTUM_HELPER: "env", STRIPE_KEY: TOK})]`), nil)
+`+one(`[`+bare+`.env({OSTIO_HELPER: "env"}), `+bare+`.env({OSTIO_HELPER: "env", STRIPE_KEY: TOK})]`), nil)
 	rt.Log = io.Discard
 	got := call(t, rt, "t", "")
 	if want := `["set: PLAIN_VAR","set: STRIPE_KEY PLAIN_VAR"]`; got != want {
@@ -38,16 +38,16 @@ webhook "/form" { token = FORM_TOKEN, action = t }
 	}
 	// with no env(...) at all
 	rt, _ = folder(t, "secret STRIPE_KEY\n"+one(bare), nil)
-	t.Setenv("ACTUM_HELPER", "env")
+	t.Setenv("OSTIO_HELPER", "env")
 	v, err := rt.Call(context.Background(), "t", nil)
-	if s, _ := v.(string); err != nil || strings.Contains(s, "STRIPE_KEY") || strings.Contains(s, "ACTUM_TOKEN") {
+	if s, _ := v.(string); err != nil || strings.Contains(s, "STRIPE_KEY") || strings.Contains(s, "OSTIO_TOKEN") {
 		t.Errorf("bare RUN: %v %v", v, err)
 	}
 }
 
 // A RUN program gets no LLM key. A stdio MCP server keeps the OpenAI and Gemini keys unless the file names them.
 func TestLLMKeysOfChildren(t *testing.T) {
-	names := []string{"ACTUM_TOKEN", "ACTUM_A2A_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"}
+	names := []string{"OSTIO_TOKEN", "OSTIO_A2A_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"}
 	for _, n := range names {
 		t.Setenv(n, "value-of-"+n)
 	}

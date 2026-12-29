@@ -30,7 +30,7 @@ import (
 )
 
 // GRPCRequest is one unary or server-streaming call. Meta names are lower-case. Proto is a .proto path under
-// Dir, or empty; CacheDir holds what `actum types --grpc` fetched.
+// Dir, or empty; CacheDir holds what `ostio types --grpc` fetched.
 type GRPCRequest struct {
 	Addr            string
 	TLS             bool
@@ -119,7 +119,7 @@ func (r *Real) trimGRPC(keep int) {
 	}
 }
 
-// Dial makes a connection with the limits of every Actum call. The address is dialled as written: no DNS
+// Dial makes a connection with the limits of every Ostio call. The address is dialled as written: no DNS
 // service config, and no retries of grpc's own.
 func Dial(addr string, secure bool) (*grpc.ClientConn, error) {
 	creds := insecure.NewCredentials()
@@ -252,7 +252,7 @@ func (r *Real) GRPC(ctx context.Context, q GRPCRequest) (any, error) {
 func requestMessage(files *protoregistry.Files, method protoreflect.MethodDescriptor, q GRPCRequest) (*dynamicpb.Types, *dynamicpb.Message, error) {
 	what := q.Service + "/" + q.Method
 	if method.IsStreamingClient() {
-		return nil, nil, errs.New("grpc_error", what+" uses client streaming, which Actum cannot call", "call a unary or server-streaming method")
+		return nil, nil, errs.New("grpc_error", what+" uses client streaming, which Ostio cannot call", "call a unary or server-streaming method")
 	}
 	types := dynamicpb.NewTypes(files)
 	in := dynamicpb.NewMessage(method.Input())

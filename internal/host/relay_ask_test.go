@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/actumfile"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/actum/internal/ostiofile"
 	"github.com/toxice/actum/internal/peers"
 	"github.com/toxice/actum/internal/relay"
 	"github.com/toxice/actum/internal/seal"
@@ -28,7 +28,7 @@ func (f sealedHandlerFunc) HandleSealed(ctx context.Context, route string, envel
 
 func TestAskPeerResolvesProjectScopeAndCallsSealedRelayRPC(t *testing.T) {
 	hubDir := filepath.Join(t.TempDir(), "hub")
-	t.Setenv("ACTUM_HUB_DIR", hubDir)
+	t.Setenv("OSTIO_HUB_DIR", hubDir)
 
 	// Start a blind relay server.
 	var rSrv *relay.Server
@@ -102,7 +102,7 @@ func TestAskPeerResolvesProjectScopeAndCallsSealedRelayRPC(t *testing.T) {
 				card := map[string]any{
 					"name": req.Agent + "/" + req.Action,
 					"supportedInterfaces": []map[string]any{{
-						"url":             "https://actum.invalid/agents/" + req.Agent + "/" + req.Action,
+						"url":             "https://ostio.invalid/agents/" + req.Agent + "/" + req.Action,
 						"protocolBinding": "JSONRPC",
 						"protocolVersion": "1.0",
 					}},
@@ -148,7 +148,7 @@ func TestAskPeerResolvesProjectScopeAndCallsSealedRelayRPC(t *testing.T) {
 	if err := os.MkdirAll(toolsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if e := actumfile.NewFileStore(hubDir).Put(actumfile.Approval{
+	if e := ostiofile.NewFileStore(hubDir).Put(ostiofile.Approval{
 		ProjectID: "proj_a_id_123456",
 		Name:      "proj-a",
 		Root:      realRoot,
@@ -194,7 +194,7 @@ func TestAskPeerResolvesProjectScopeAndCallsSealedRelayRPC(t *testing.T) {
 	// Cross-project isolation: an approved Project B without "bob" must NOT fall back to Project A or global bob.
 	projBRoot := t.TempDir()
 	realB, _ := filepath.EvalSymlinks(projBRoot)
-	if e := actumfile.NewFileStore(hubDir).Put(actumfile.Approval{
+	if e := ostiofile.NewFileStore(hubDir).Put(ostiofile.Approval{
 		ProjectID: "proj_b_id_999999",
 		Name:      "proj-b",
 		Root:      realB,

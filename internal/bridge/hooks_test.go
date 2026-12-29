@@ -24,7 +24,7 @@ import (
 
 // The test program is also the fake agy: it writes down the text it was given.
 func init() {
-	if out := os.Getenv("ACTUM_FAKE_AGY"); out != "" && len(os.Args) > 1 && os.Args[1] == "agentapi" {
+	if out := os.Getenv("OSTIO_FAKE_AGY"); out != "" && len(os.Args) > 1 && os.Args[1] == "agentapi" {
 		if os.WriteFile(out, []byte(os.Args[len(os.Args)-1]), 0o600) != nil {
 			os.Exit(1)
 		}
@@ -52,7 +52,7 @@ func fakeAgy(t *testing.T) (got string) {
 	}
 	got = filepath.Join(dir, "got")
 	t.Setenv("PATH", dir)
-	t.Setenv("ACTUM_FAKE_AGY", got)
+	t.Setenv("OSTIO_FAKE_AGY", got)
 	return got
 }
 
@@ -79,7 +79,7 @@ func dialer(dir string) func() (*hub.Client, *errs.Error) {
 	return func() (*hub.Client, *errs.Error) { return hub.Dial(dir) }
 }
 
-// startHub runs a hub in this process on the folder of ACTUM_HUB_DIR.
+// startHub runs a hub in this process on the folder of OSTIO_HUB_DIR.
 func startHub(t *testing.T) (c *hub.Client, stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -96,7 +96,7 @@ func startHub(t *testing.T) (c *hub.Client, stop func()) {
 	}
 	t.Cleanup(stop)
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-		if c, e := hub.Dial(os.Getenv("ACTUM_HUB_DIR")); e == nil {
+		if c, e := hub.Dial(os.Getenv("OSTIO_HUB_DIR")); e == nil {
 			if _, e = c.State(); e == nil {
 				return c, stop
 			}
@@ -108,7 +108,7 @@ func startHub(t *testing.T) (c *hub.Client, stop func()) {
 
 func newDir(t *testing.T) string {
 	dir := t.TempDir()
-	t.Setenv("ACTUM_HUB_DIR", dir)
+	t.Setenv("OSTIO_HUB_DIR", dir)
 	return dir
 }
 
@@ -246,7 +246,7 @@ func TestClaudeStopWakes(t *testing.T) {
 	dir := newDir(t)
 	c, _ := startHub(t)
 	shareAll(t, c)
-	for i, want := range []string{"You have 1 message in Actum. Read it with: actum read\n", "You have 2 messages in Actum. Read them with: actum read\n"} {
+	for i, want := range []string{"You have 1 message in Ostio. Read it with: ostio read\n", "You have 2 messages in Ostio. Read them with: ostio read\n"} {
 		send(t, c, "claude:c-2", "one", "the secret plan "+strconv.Itoa(i))
 		got := hook(dir, "claude", "Stop", claudeIn("c-1", "default"))
 		if got.exit != 2 || got.errOut != want || got.out != "" || strings.Contains(got.errOut, "plan") {
@@ -373,7 +373,7 @@ func TestHookAfterHubRestart(t *testing.T) {
 	}
 	select {
 	case r := <-waited:
-		if r.exit != 2 || r.errOut != "You have 1 message in Actum. Read it with: actum read\n" {
+		if r.exit != 2 || r.errOut != "You have 1 message in Ostio. Read it with: ostio read\n" {
 			t.Fatalf("%+v", r)
 		}
 		t.Logf("woke %v after the new hub", time.Since(start))
@@ -455,7 +455,7 @@ func TestClaudeStopFailure(t *testing.T) {
 
 func TestPluginsAreValid(t *testing.T) {
 	t.Parallel()
-	const program = `C:\a "b" & c\actum"`
+	const program = `C:\a "b" & c\ostio"`
 	files := PluginFiles(program)
 	known := map[string][]string{"claude": {"UserPromptSubmit", "PostToolBatch", "Stop", "SessionEnd", "Interrupt", "StopFailure"}, "antigravity": {"PreInvocation", "Stop"}}
 	var names []string
@@ -476,8 +476,8 @@ func TestPluginsAreValid(t *testing.T) {
 	slices.Sort(names)
 	want := []string{
 		"antigravity/hooks.json", "antigravity/plugin.json", "antigravity/skills/orchestrate/SKILL.md", "antigravity/skills/share/SKILL.md",
-		"claude/.claude-plugin/marketplace.json", "claude/actum/.claude-plugin/plugin.json",
-		"claude/actum/hooks/hooks.json", "claude/actum/skills/orchestrate/SKILL.md", "claude/actum/skills/share/SKILL.md",
+		"claude/.claude-plugin/marketplace.json", "claude/ostio/.claude-plugin/plugin.json",
+		"claude/ostio/hooks/hooks.json", "claude/ostio/skills/orchestrate/SKILL.md", "claude/ostio/skills/share/SKILL.md",
 		"codex/hooks.json", "codex/skills/orchestrate/SKILL.md", "codex/skills/share/SKILL.md",
 		"cursor/hooks.json", "cursor/skills/orchestrate/SKILL.md", "cursor/skills/share/SKILL.md",
 		"gemini/hooks.json", "gemini/skills/orchestrate/SKILL.md", "gemini/skills/share/SKILL.md",
@@ -495,7 +495,7 @@ func TestPluginsAreValid(t *testing.T) {
 	var claude struct {
 		Hooks map[string][]struct{ Hooks []command }
 	}
-	if err := json.Unmarshal(files["claude/actum/hooks/hooks.json"], &claude); err != nil || len(claude.Hooks) != 6 {
+	if err := json.Unmarshal(files["claude/ostio/hooks/hooks.json"], &claude); err != nil || len(claude.Hooks) != 6 {
 		t.Fatal(claude, err)
 	}
 	for event, list := range claude.Hooks {
@@ -506,10 +506,10 @@ func TestPluginsAreValid(t *testing.T) {
 		}
 	}
 	var agy map[string]map[string][]command
-	if err := json.Unmarshal(files["antigravity/hooks.json"], &agy); err != nil || len(agy["actum"]) != 2 {
+	if err := json.Unmarshal(files["antigravity/hooks.json"], &agy); err != nil || len(agy["ostio"]) != 2 {
 		t.Fatal(agy, err)
 	}
-	for event, list := range agy["actum"] {
+	for event, list := range agy["ostio"] {
 		if !slices.Contains(known["antigravity"], event) || list[0].Command != `"`+program+`" session-hook antigravity `+event {
 			t.Errorf("%s: %+v", event, list)
 		}

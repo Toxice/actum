@@ -7,7 +7,7 @@ import (
 	"github.com/toxice/actum/internal/types"
 )
 
-// Signature is the one-line typed API of an action, as `actum types` prints it and Code Mode describes it.
+// Signature is the one-line typed API of an action, as `ostio types` prints it and Code Mode describes it.
 func (p *Program) Signature(a *ast.Action) string {
 	typeStr := func(te ast.TypeExpr) string {
 		t, err := types.FromAST(te, p.Types)

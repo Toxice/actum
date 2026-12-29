@@ -32,7 +32,7 @@ func TestReach(t *testing.T) {
 	if err := Drop(dir, "dana"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Find(dir, "dana"); err == nil || err.Code != "unknown_peer" || err.Fix != "connect to it in the hub: actum hub" {
+	if _, err := Find(dir, "dana"); err == nil || err.Code != "unknown_peer" || err.Fix != "connect to it in the hub: ostio hub" {
 		t.Fatal(err)
 	}
 }
@@ -73,7 +73,7 @@ func TestPutAtTheSameTime(t *testing.T) {
 
 func TestDirAndSplit(t *testing.T) {
 	want := t.TempDir()
-	t.Setenv("ACTUM_HUB_DIR", want)
+	t.Setenv("OSTIO_HUB_DIR", want)
 	if got, err := Dir(); err != nil || got != want {
 		t.Fatal(got, err)
 	}

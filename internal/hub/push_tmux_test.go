@@ -11,9 +11,9 @@ import (
 	"time"
 )
 
-// The test binary also acts as a fake tmux when ACTUM_FAKE_TMUX is set.
+// The test binary also acts as a fake tmux when OSTIO_FAKE_TMUX is set.
 func init() {
-	log := os.Getenv("ACTUM_FAKE_TMUX")
+	log := os.Getenv("OSTIO_FAKE_TMUX")
 	if log == "" || len(os.Args) < 2 {
 		return
 	}
@@ -23,10 +23,10 @@ func init() {
 	}
 	if sub == "display-message" {
 		time.Sleep(fakeTmuxDelay())
-		if os.Getenv("ACTUM_FAKE_TMUX_DEAD") != "" { // the real one prints empty fields for a pane that is gone
+		if os.Getenv("OSTIO_FAKE_TMUX_DEAD") != "" { // the real one prints empty fields for a pane that is gone
 			os.Stdout.WriteString("  \n")
 		} else {
-			os.Stdout.WriteString("%3 0 " + os.Getenv("ACTUM_FAKE_TMUX_RUNS") + "\n")
+			os.Stdout.WriteString("%3 0 " + os.Getenv("OSTIO_FAKE_TMUX_RUNS") + "\n")
 		}
 		os.Exit(0)
 	}
@@ -41,14 +41,14 @@ func init() {
 	}
 	_, _ = f.WriteString(line + "\n")
 	_ = f.Close()
-	if os.Getenv("ACTUM_FAKE_TMUX_FAIL") == sub {
+	if os.Getenv("OSTIO_FAKE_TMUX_FAIL") == sub {
 		os.Exit(1)
 	}
 	os.Exit(0)
 }
 
 func fakeTmuxDelay() time.Duration {
-	d, _ := time.ParseDuration(os.Getenv("ACTUM_FAKE_TMUX_DELAY"))
+	d, _ := time.ParseDuration(os.Getenv("OSTIO_FAKE_TMUX_DELAY"))
 	return d
 }
 
@@ -72,11 +72,11 @@ func fakeTmux(t *testing.T) string {
 	}
 	log := filepath.Join(dir, "tmux.log")
 	t.Setenv("PATH", dir)
-	t.Setenv("ACTUM_FAKE_TMUX", log)
-	t.Setenv("ACTUM_FAKE_TMUX_DEAD", "")
-	t.Setenv("ACTUM_FAKE_TMUX_FAIL", "")
-	t.Setenv("ACTUM_FAKE_TMUX_RUNS", "node")
-	t.Setenv("ACTUM_FAKE_TMUX_DELAY", "")
+	t.Setenv("OSTIO_FAKE_TMUX", log)
+	t.Setenv("OSTIO_FAKE_TMUX_DEAD", "")
+	t.Setenv("OSTIO_FAKE_TMUX_FAIL", "")
+	t.Setenv("OSTIO_FAKE_TMUX_RUNS", "node")
+	t.Setenv("OSTIO_FAKE_TMUX_DELAY", "")
 	return log
 }
 
@@ -111,17 +111,17 @@ func TestTmuxPushDeliveryAndLiveness(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	if !strings.Contains(text, "load-buffer -b actum-") || !strings.Contains(text, "\tSTDIN="+payload) {
+	if !strings.Contains(text, "load-buffer -b ostio-") || !strings.Contains(text, "\tSTDIN="+payload) {
 		t.Fatalf("missing load-buffer stdin in:\n%s", text)
 	}
-	if !strings.Contains(text, "paste-buffer -p -d -b actum-") || !strings.Contains(text, "-t %3") {
+	if !strings.Contains(text, "paste-buffer -p -d -b ostio-") || !strings.Contains(text, "-t %3") {
 		t.Fatalf("missing paste-buffer -p -d in:\n%s", text)
 	}
 	if !strings.Contains(text, "send-keys -t %3 Enter") {
 		t.Fatalf("missing send-keys Enter in:\n%s", text)
 	}
 
-	t.Setenv("ACTUM_FAKE_TMUX_DEAD", "1")
+	t.Setenv("OSTIO_FAKE_TMUX_DEAD", "1")
 	if p.there() {
 		t.Fatal("dead tmux pane reported alive")
 	}
@@ -131,7 +131,7 @@ func TestTmuxPushDeliveryAndLiveness(t *testing.T) {
 func TestTmuxPushRefusesAShell(t *testing.T) {
 	log := fakeTmux(t)
 	for _, runs := range []string{"bash", "-zsh", "fish", "pwsh", "ssh", ""} {
-		t.Setenv("ACTUM_FAKE_TMUX_RUNS", runs)
+		t.Setenv("OSTIO_FAKE_TMUX_RUNS", runs)
 		if err := PushDefault(context.Background(), Push{Driver: "tmux", Target: "%3"}, "rm -rf x"); err == nil {
 			t.Errorf("a message was pushed to a pane that runs %q", runs)
 		}
@@ -160,7 +160,7 @@ func TestTmuxPushPinsThePane(t *testing.T) {
 
 func TestTmuxSlowIsNotDead(t *testing.T) {
 	fakeTmux(t)
-	t.Setenv("ACTUM_FAKE_TMUX_DELAY", "1500ms")
+	t.Setenv("OSTIO_FAKE_TMUX_DELAY", "1500ms")
 	if !(Push{Driver: "tmux", Target: "%3"}).there() {
 		t.Error("a tmux that is slow to answer was taken for dead")
 	}

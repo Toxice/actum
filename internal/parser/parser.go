@@ -1,4 +1,4 @@
-// Package parser turns Actum source into the syntax tree (design 5.3).
+// Package parser turns Ostio source into the syntax tree (design 5.3).
 // It is recursive descent; errors unwind with a panic that the entry points recover.
 package parser
 

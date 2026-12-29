@@ -50,7 +50,7 @@ func FromAllows(allows []ast.Allow, baseDir string) Set {
 	return s
 }
 
-// Abs turns a path written in Actum source (`/` or `\`) into a cleaned absolute path under Base.
+// Abs turns a path written in Ostio source (`/` or `\`) into a cleaned absolute path under Base.
 func (s Set) Abs(p string) string {
 	n := filepath.Clean(filepath.FromSlash(strings.ReplaceAll(p, `\`, "/")))
 	if !filepath.IsAbs(n) {

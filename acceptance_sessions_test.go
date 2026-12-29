@@ -1,4 +1,4 @@
-package actum_test
+package ostio_test
 
 import (
 	"bytes"
@@ -20,7 +20,7 @@ import (
 
 // A copy of the test program named agy is the fake Antigravity: it writes down each text it is given.
 func init() {
-	out := os.Getenv("ACTUM_FAKE_AGY")
+	out := os.Getenv("OSTIO_FAKE_AGY")
 	if out == "" || len(os.Args) < 2 || os.Args[1] != "agentapi" {
 		return
 	}
@@ -49,7 +49,7 @@ func fakeAgy(t *testing.T) (got string, env []string) {
 		agy += ".exe"
 	}
 	copyFile(t, self, agy)
-	return got, []string{"ACTUM_FAKE_AGY=" + got, "PATH=" + fake + string(os.PathListSeparator) + os.Getenv("PATH")}
+	return got, []string{"OSTIO_FAKE_AGY=" + got, "PATH=" + fake + string(os.PathListSeparator) + os.Getenv("PATH")}
 }
 
 // side is one hub's folder, and what the sessions and the user of that computer do.
@@ -62,7 +62,7 @@ func newSide(t *testing.T) side { return side{t, t.TempDir(), t.TempDir()} }
 
 // each agent sets its own variables; the other's are emptied, as this test may run inside one of them
 func (s side) claude(id string) []string {
-	return []string{"ACTUM_HUB_DIR=" + s.dir, "CLAUDE_CODE_SESSION_ID=" + id, "ANTIGRAVITY_CONVERSATION_ID="}
+	return []string{"OSTIO_HUB_DIR=" + s.dir, "CLAUDE_CODE_SESSION_ID=" + id, "ANTIGRAVITY_CONVERSATION_ID="}
 }
 
 // google is the Antigravity session g1; the hub looks whether its address still answers.
@@ -73,7 +73,7 @@ func (s side) google() []string {
 		s.t.Fatal(err)
 	}
 	s.t.Cleanup(func() { window.Close() })
-	return []string{"ACTUM_HUB_DIR=" + s.dir, "CLAUDE_CODE_SESSION_ID=", "ANTIGRAVITY_CONVERSATION_ID=g1",
+	return []string{"OSTIO_HUB_DIR=" + s.dir, "CLAUDE_CODE_SESSION_ID=", "ANTIGRAVITY_CONVERSATION_ID=g1",
 		"ANTIGRAVITY_LS_ADDRESS=" + window.Addr().String(), "ANTIGRAVITY_CSRF_TOKEN=test-token"}
 }
 
@@ -97,7 +97,7 @@ func (s side) run(env []string, stdin string, args ...string) (string, int) {
 func (s side) says(env []string, want string, args ...string) {
 	s.t.Helper()
 	if out, _ := s.run(env, "", args...); !strings.Contains(out, want) {
-		s.t.Fatalf("actum %v: want %q, got %q", args, want, out)
+		s.t.Fatalf("ostio %v: want %q, got %q", args, want, out)
 	}
 }
 
@@ -160,7 +160,7 @@ func (s side) wait(id string) func() {
 		case <-time.After(15 * time.Second):
 			s.t.Fatal("the session was not woken")
 		}
-		if code := cmd.ProcessState.ExitCode(); code != 2 || !strings.Contains(out.String(), "actum read") {
+		if code := cmd.ProcessState.ExitCode(); code != 2 || !strings.Contains(out.String(), "ostio read") {
 			s.t.Fatalf("the Stop hook: exit %d, %q", code, out)
 		}
 	}
@@ -281,16 +281,16 @@ func TestTwoComputers(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	// lists says whether `actum people` in the session env shows name
+	// lists says whether `ostio people` in the session env shows name
 	lists := func(s side, env []string, name string) bool {
 		t.Helper()
 		out, code := s.run(env, "", "people")
 		if code != 0 {
-			t.Fatalf("actum people: exit %d, %q", code, out)
+			t.Fatalf("ostio people: exit %d, %q", code, out)
 		}
 		var rows []struct{ Name, Agent, Status string }
 		if err := json.Unmarshal([]byte(out), &rows); err != nil {
-			t.Fatalf("actum people: %v, %q", err, out)
+			t.Fatalf("ostio people: %v, %q", err, out)
 		}
 		for _, r := range rows {
 			if strings.Contains(r.Name+"  "+r.Agent+"  "+r.Status, name) {
@@ -311,7 +311,7 @@ func TestTwoComputers(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	b.says([]string{"ACTUM_HUB_DIR=" + b.dir}, "Request sent", "connect", invite.Link, "--as", "dana")
+	b.says([]string{"OSTIO_HUB_DIR=" + b.dir}, "Request sent", "connect", invite.Link, "--as", "dana")
 
 	// not confirmed yet: ticked on both sides, and still nothing is there to write to
 	own, mine := a.session("api_work").ID, b.session("landing_page").ID

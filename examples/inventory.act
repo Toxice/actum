@@ -1,5 +1,5 @@
 // The stock of a small shop. With codemode, a model can chain these actions in one script.
-// Run: actum serve inventory.act
+// Run: ostio serve inventory.act
 server "inventory" {
   description = "Stock of a small shop"
   codemode    = true // adds the run_script tool

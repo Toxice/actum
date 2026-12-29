@@ -36,7 +36,7 @@ type Client struct {
 }
 
 func notRunning() *errs.Error {
-	return errs.New("hub_not_running", "no hub is running", "start it: actum hub")
+	return errs.New("hub_not_running", "no hub is running", "start it: ostio hub")
 }
 
 // Dial finds the hub of the folder dir. control.json is believed only while a hub holds the lock: after a
@@ -85,13 +85,13 @@ func (c *Client) callContext(ctx context.Context, method, path string, in, out a
 	if err != nil {
 		return asError(err)
 	}
-	req.Header.Set("X-Actum-Hub", c.key)
+	req.Header.Set("X-Ostio-Hub", c.key)
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return errs.New("hub_not_running", "the hub does not answer: "+err.Error(), "start it again: actum hub")
+		return errs.New("hub_not_running", "the hub does not answer: "+err.Error(), "start it again: ostio hub")
 	}
 	defer resp.Body.Close()
 	// the most one session can have to get is about 20 MB as JSON
@@ -227,7 +227,7 @@ func (c *Client) StorageList(folder string) (StorageOverview, *errs.Error) {
 	return got, e
 }
 
-// StorageAdd adds or creates a Shared Space profile in ~/.actum/hub/storage.json.
+// StorageAdd adds or creates a Shared Space profile in ~/.ostio/hub/storage.json.
 func (c *Client) StorageAdd(ctx context.Context, req StorageAddRequest) (files.StorageProfile, *errs.Error) {
 	var got files.StorageProfile
 	e := c.callContext(ctx, "POST", "/api/storage", req, &got)
@@ -288,26 +288,26 @@ func (c *Client) Write(talk, text string) *errs.Error {
 	return c.call("POST", "/api/talks/"+url.PathEscape(talk)+"/write", writeForm{text}, nil)
 }
 
-// MountProject mounts an approved Actumfile project on the running hub.
+// MountProject mounts an approved Ostiofile project on the running hub.
 func (c *Client) MountProject(path string, allowInsecureLocalRelay bool) (ProjectStatus, *errs.Error) {
 	var got ProjectStatus
 	e := c.call("POST", "/api/project/mount", mountProjectForm{Path: path, AllowInsecureLocalRelay: allowInsecureLocalRelay}, &got)
 	return got, e
 }
 
-// UnmountProject unmounts the currently active Actumfile project on the running hub.
+// UnmountProject unmounts the currently active Ostiofile project on the running hub.
 func (c *Client) UnmountProject() *errs.Error {
 	return c.call("POST", "/api/project/unmount", nil, nil)
 }
 
-// ProjectStatus returns the active Actumfile project status, paired peers, and shared sessions.
+// ProjectStatus returns the active Ostiofile project status, paired peers, and shared sessions.
 func (c *Client) ProjectStatus() (ProjectOverview, *errs.Error) {
 	var got ProjectOverview
 	e := c.call("GET", "/api/project/status", nil, &got)
 	return got, e
 }
 
-// UnpairProject revokes a teammate for the active Actumfile project.
+// UnpairProject revokes a teammate for the active Ostiofile project.
 func (c *Client) UnpairProject(name string) *errs.Error {
 	return c.call("DELETE", "/api/project/peers/"+url.PathEscape(name), nil, nil)
 }

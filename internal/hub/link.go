@@ -126,13 +126,13 @@ func parseLink(link string) (origin, code, hubKey string, e *errs.Error) {
 	origin, ok := strings.CutSuffix(before, "/connect")
 	clean, bad := checkAddress(origin)
 	if !ok || bad != nil || clean == "" || !strings.EqualFold(clean, origin) || !ourCode.MatchString(code) {
-		keyed = true // not a link of an older ActumHub either
+		keyed = true // not a link of an older Ostio hub either
 		hubKey = ""
 	}
 	switch {
 	case !keyed:
-		return "", "", "", errs.New("validation_error", "this link was made by an older version of Actum, or its end is missing",
-			"paste the whole link; if it is whole, ask them to update Actum and send a new one")
+		return "", "", "", errs.New("validation_error", "this link was made by an older version of Ostio, or its end is missing",
+			"paste the whole link; if it is whole, ask them to update Ostio and send a new one")
 	case !seal.ValidPublic(hubKey):
 		return "", "", "", errs.New("validation_error", "this is not a link to connect",
 			"paste the whole link you were sent, for example https://friend.example.com/connect# and then its code")
@@ -451,7 +451,7 @@ func (h *Hub) askAll(ctx context.Context) {
 			continue
 		}
 		state := "failed"
-		if h.now().Sub(p.Asked) <= requestLife && p.HubKey != "" { // else it was asked by an older ActumHub
+		if h.now().Sub(p.Asked) <= requestLife && p.HubKey != "" { // else it was asked by an older Ostio hub
 			var got struct{ State string }
 			body, _ := json.Marshal(map[string]string{"id": p.ID}) // a string cannot fail
 			reply, sealed, _ := h.toLink(ctx, p.Address, "/connect/status", p.HubKey, seal.Head{Key: p.Wait}, body)

@@ -71,10 +71,10 @@ func TestA2AMethods(t *testing.T) {
 		{"ListTaskPushNotificationConfigs", "1.0", sessionsURI, rpcBody("ListTaskPushNotificationConfigs", nil), -32003, "PUSH_NOTIFICATION_NOT_SUPPORTED", "a2a-protocol.org"},
 		{"DeleteTaskPushNotificationConfig", "1.0", sessionsURI, rpcBody("DeleteTaskPushNotificationConfig", nil), -32003, "PUSH_NOTIFICATION_NOT_SUPPORTED", "a2a-protocol.org"},
 		{"an unknown method", "1.0", "x, " + sessionsURI, rpcBody("Nothing", nil), -32601, "METHOD_NOT_FOUND", "a2a-protocol.org"},
-		{"no message", "1.0", sessionsURI, rpcBody("SendMessage", nil), -32602, "validation_error", "actum"},
-		{"bad fetch", "1.0", sessionsURI, rpcBody("actum/fetch", []int{1}), -32602, "validation_error", "actum"},
+		{"no message", "1.0", sessionsURI, rpcBody("SendMessage", nil), -32602, "validation_error", "ostio"},
+		{"bad fetch", "1.0", sessionsURI, rpcBody("ostio/fetch", []int{1}), -32602, "validation_error", "ostio"},
 		{"a file", "1.0", sessionsURI, strings.Replace(send("api_work", "abcdefgh04"), `"text":"hi"`, `"url":"https://x.example/a.png"`, 1), -32005, "CONTENT_TYPE_NOT_SUPPORTED", "a2a-protocol.org"},
-		{"no such session", "1.0", sessionsURI, send("no_such", "abcdefgh01"), -32050, "not_found", "actum"},
+		{"no such session", "1.0", sessionsURI, send("no_such", "abcdefgh01"), -32050, "not_found", "ostio"},
 		{"not JSON", "1.0", sessionsURI, `{`, -32700, "PARSE_ERROR", "a2a-protocol.org"},
 		{"not JSON-RPC", "1.0", sessionsURI, `{"method":"SendMessage"}`, -32600, "INVALID_REQUEST", "a2a-protocol.org"},
 	} {
@@ -200,7 +200,7 @@ func TestSessionCard(t *testing.T) {
 	if resp.StatusCode != 200 || json.Unmarshal(raw, &c) != nil {
 		t.Fatal(resp.StatusCode, string(raw))
 	}
-	if c.Name != "Actum" || c.Description == "" || c.Version == "" || len(c.DefaultInputModes) != 1 || len(c.DefaultOutputModes) != 1 ||
+	if c.Name != "Ostio" || c.Description == "" || c.Version == "" || len(c.DefaultInputModes) != 1 || len(c.DefaultOutputModes) != 1 ||
 		len(c.Skills) != 1 || c.Skills[0].ID == "" || c.Skills[0].Name == "" || c.Skills[0].Description == "" || len(c.Skills[0].Tags) == 0 {
 		t.Errorf("a required field is missing: %s", raw)
 	}

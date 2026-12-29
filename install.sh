@@ -2,8 +2,8 @@
 set -eu
 
 REPO="Toxice/actum"
-INSTALL_DIR="${ACTUM_INSTALL_DIR:-$HOME/.local/bin}"
-VERSION="${ACTUM_VERSION:-latest}"
+INSTALL_DIR="${OSTIO_INSTALL_DIR:-$HOME/.local/bin}"
+VERSION="${OSTIO_VERSION:-latest}"
 
 OS="$(uname -s)"
 ARCH="$(uname -m)"
@@ -19,21 +19,21 @@ esac
 ASSET=""
 case "${OS}/${ARCH}" in
   Linux/x86_64|Linux/amd64)
-    ASSET="actum-linux"
+    ASSET="ostio-linux"
     ;;
   Linux/aarch64|Linux/arm64)
-    ASSET="actum-linux-arm64"
+    ASSET="ostio-linux-arm64"
     ;;
   Darwin/arm64|Darwin/aarch64)
-    ASSET="actum-darwin-arm64"
+    ASSET="ostio-darwin-arm64"
     ;;
   Darwin/x86_64|Darwin/amd64)
-    ASSET="actum-darwin-amd64"
+    ASSET="ostio-darwin-amd64"
     ;;
   *)
     printf 'Unsupported platform: %s/%s\n' "$OS" "$ARCH" >&2
     printf 'You can build from source with Go 1.27 or newer:\n' >&2
-    printf '  go install github.com/toxice/actum/cmd/actum@latest\n' >&2
+    printf '  go install github.com/toxice/actum/cmd/ostio@latest\n' >&2
     exit 1
     ;;
 esac
@@ -49,8 +49,8 @@ else
 fi
 
 mkdir -p "$INSTALL_DIR"
-TARGET="${INSTALL_DIR}/actum"
-TMP="${INSTALL_DIR}/.actum.tmp.$$"
+TARGET="${INSTALL_DIR}/ostio"
+TMP="${INSTALL_DIR}/.ostio.tmp.$$"
 
 cleanup() {
   rm -f "$TMP"
@@ -68,7 +68,7 @@ elif command -v wget >/dev/null 2>&1; then
     DOWNLOAD_OK=1
   fi
 else
-  printf 'Error: curl or wget is required to download actum.\n' >&2
+  printf 'Error: curl or wget is required to download ostio.\n' >&2
   exit 1
 fi
 
@@ -76,7 +76,7 @@ if [ "$DOWNLOAD_OK" -ne 1 ]; then
   printf 'Error: could not download %s for %s/%s.\n' "$ASSET" "$OS" "$ARCH" >&2
   printf 'If a prebuilt binary is not published for your platform in this release,\n' >&2
   printf 'you can build from source with Go 1.27 or newer:\n' >&2
-  printf '  go install github.com/toxice/actum/cmd/actum@latest\n' >&2
+  printf '  go install github.com/toxice/actum/cmd/ostio@latest\n' >&2
   exit 1
 fi
 
@@ -87,7 +87,7 @@ trap - EXIT INT TERM
 if VER_OUT="$("$TARGET" version 2>/dev/null)"; then
   printf 'Installed %s to %s\n' "$VER_OUT" "$TARGET"
 else
-  printf 'Installed actum to %s\n' "$TARGET"
+  printf 'Installed ostio to %s\n' "$TARGET"
   if [ "$OS" = "Darwin" ]; then
     printf 'Note: the binary is unsigned, so macOS may warn the first time you run it.\n'
   fi
@@ -102,4 +102,4 @@ case ":${PATH}:" in
     ;;
 esac
 
-printf '\nRun: actum setup\n'
+printf '\nRun: ostio setup\n'

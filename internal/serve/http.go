@@ -1,4 +1,4 @@
-// Package serve runs an Actum program over HTTP: MCP at /mcp, A2A at /a2a, webhooks, /healthz and the scheduler (design 5.6).
+// Package serve runs an Ostio program over HTTP: MCP at /mcp, A2A at /a2a, webhooks, /healthz and the scheduler (design 5.6).
 package serve
 
 import (
@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	tokenEnv    = "ACTUM_TOKEN"
-	a2aTokenEnv = "ACTUM_A2A_TOKEN" // when set, /a2a takes it and not ACTUM_TOKEN
+	tokenEnv    = "OSTIO_TOKEN"
+	a2aTokenEnv = "OSTIO_A2A_TOKEN" // when set, /a2a takes it and not OSTIO_TOKEN
 )
 
 var shutdownLimit = 5 * time.Second // a var so a test can shorten it
@@ -58,7 +58,7 @@ func build(_ context.Context, rt *interp.Runtime, addr, dataDir string) (http.Ha
 		}
 	}
 	if s := rt.Prog.Server; s != nil && s.A2A != nil && len(s.A2A.Actions) > 1 {
-		return nil, nil, errs.At(s.A2A.Pos, "needs_hub", "a2a lists several actions, and serve offers only one", "run: actum hub <file>")
+		return nil, nil, errs.At(s.A2A.Pos, "needs_hub", "a2a lists several actions, and serve offers only one", "run: ostio hub <file>")
 	}
 	if e := rt.CheckSettings(); e != nil {
 		return nil, nil, e

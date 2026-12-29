@@ -39,18 +39,18 @@ func TestStoreBasics(t *testing.T) {
 
 // TestHelperProcess is not a test: the other tests start this binary again in a helper mode.
 func TestHelperProcess(t *testing.T) {
-	switch os.Getenv("ACTUM_HELPER") {
+	switch os.Getenv("OSTIO_HELPER") {
 	case "store":
-		st := NewReal(os.Getenv("ACTUM_HELPER_DIR"), nil).Store()
+		st := NewReal(os.Getenv("OSTIO_HELPER_DIR"), nil).Store()
 		for i := 0; i < 50; i++ { // its own keys: each write rewrites the whole file
-			if err := st.Set(os.Getenv("ACTUM_HELPER_KEY")+strconv.Itoa(i), int64(i)); err != nil {
+			if err := st.Set(os.Getenv("OSTIO_HELPER_KEY")+strconv.Itoa(i), int64(i)); err != nil {
 				os.Stderr.WriteString(err.Error())
 				os.Exit(1)
 			}
 		}
 		os.Exit(0)
 	case "keylock":
-		st := NewReal(os.Getenv("ACTUM_HELPER_DIR"), nil).Store()
+		st := NewReal(os.Getenv("OSTIO_HELPER_DIR"), nil).Store()
 		for i := 0; i < 50; i++ {
 			if err := lockedInc(st, "n"); err != nil {
 				os.Stderr.WriteString(err.Error())
@@ -59,7 +59,7 @@ func TestHelperProcess(t *testing.T) {
 		}
 		os.Exit(0)
 	case "hold":
-		if _, err := NewReal(os.Getenv("ACTUM_HELPER_DIR"), nil).Store().(*fileStore).lock(); err != nil {
+		if _, err := NewReal(os.Getenv("OSTIO_HELPER_DIR"), nil).Store().(*fileStore).lock(); err != nil {
 			os.Stderr.WriteString(err.Error())
 			os.Exit(1)
 		}
@@ -68,13 +68,13 @@ func TestHelperProcess(t *testing.T) {
 		os.Exit(0)
 	case "orphan":
 		c := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$")
-		c.Env = append(os.Environ(), "ACTUM_HELPER=sleep")
+		c.Env = append(os.Environ(), "OSTIO_HELPER=sleep")
 		c.Stdout, c.Stderr = os.Stdout, os.Stderr
 		if err := c.Start(); err != nil {
 			os.Exit(1)
 		}
 		os.Stdout.WriteString("done\n")
-		code, _ := strconv.Atoi(os.Getenv("ACTUM_HELPER_CODE"))
+		code, _ := strconv.Atoi(os.Getenv("OSTIO_HELPER_CODE"))
 		os.Exit(code)
 	case "sleep":
 		time.Sleep(3 * time.Second)
@@ -93,13 +93,13 @@ func TestHelperProcess(t *testing.T) {
 	}
 }
 
-// helpers starts n copies of this binary in a helper mode, each with its own ACTUM_HELPER_KEY, and waits for them.
+// helpers starts n copies of this binary in a helper mode, each with its own OSTIO_HELPER_KEY, and waits for them.
 func helpers(t *testing.T, n int, mode, dir string) {
 	t.Helper()
 	var cmds []*exec.Cmd
 	for i := 0; i < n; i++ {
 		c := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$")
-		c.Env = append(os.Environ(), "ACTUM_HELPER="+mode, "ACTUM_HELPER_DIR="+dir, "ACTUM_HELPER_KEY="+strconv.Itoa(i)+"-")
+		c.Env = append(os.Environ(), "OSTIO_HELPER="+mode, "OSTIO_HELPER_DIR="+dir, "OSTIO_HELPER_KEY="+strconv.Itoa(i)+"-")
 		c.Stderr = os.Stderr
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
@@ -113,7 +113,7 @@ func helpers(t *testing.T, n int, mode, dir string) {
 	}
 }
 
-// oldLockFile is a store.lock as an older actum left it when it was killed.
+// oldLockFile is a store.lock as an older ostio left it when it was killed.
 func oldLockFile(t *testing.T, dir string, age time.Duration) {
 	t.Helper()
 	path := filepath.Join(dir, "store.lock")
@@ -169,7 +169,7 @@ func TestStoreNoLostUpdateAfterOldLock(t *testing.T) {
 	}
 }
 
-// A lock file of a process that died a moment ago, or of an older actum, holds nothing; and the file stays.
+// A lock file of a process that died a moment ago, or of an older ostio, holds nothing; and the file stays.
 func TestStoreLeftoverLockFileDoesNotBlock(t *testing.T) {
 	dir := t.TempDir()
 	oldLockFile(t, dir, 0)
@@ -186,7 +186,7 @@ func TestStoreLeftoverLockFileDoesNotBlock(t *testing.T) {
 func TestStoreLockOfKilledProcess(t *testing.T) {
 	dir := t.TempDir()
 	c := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$")
-	c.Env = append(os.Environ(), "ACTUM_HELPER=hold", "ACTUM_HELPER_DIR="+dir)
+	c.Env = append(os.Environ(), "OSTIO_HELPER=hold", "OSTIO_HELPER_DIR="+dir)
 	out, err := c.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

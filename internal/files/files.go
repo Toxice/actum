@@ -1,4 +1,4 @@
-// Package files implements Actum's 3-tier file safety inspector, chunked AES-256-GCM
+// Package files implements Ostio's 3-tier file safety inspector, chunked AES-256-GCM
 // encryption with bound AAD, SHA-256 verification, and quarantined file inbox/staging store.
 package files
 
@@ -67,7 +67,7 @@ type Inspector interface {
 // PolicyInspector is the standard Inspector.
 type PolicyInspector struct {
 	MaxSize int64  // 0 = MaxBlobSize
-	HubDir  string // ~/.actum/hub — always hard-blocked
+	HubDir  string // ~/.ostio/hub — always hard-blocked
 	HomeDir string // user home — ~/.ssh, ~/.aws, ~/.gnupg always hard-blocked
 }
 

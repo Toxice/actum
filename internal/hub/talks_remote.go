@@ -406,7 +406,7 @@ func validateIncomingAttachments(in []files.FileRef) ([]files.FileRef, *errs.Err
 	if len(in) == 0 {
 		return nil, nil
 	}
-	bad := errs.New("validation_error", "an attachment pointer is not valid", "update Actum on both computers")
+	bad := errs.New("validation_error", "an attachment pointer is not valid", "update Ostio on both computers")
 	if len(in) > maxAttachments {
 		return nil, bad
 	}

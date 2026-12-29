@@ -24,10 +24,10 @@ type Reach struct {
 	URL  string `json:"url"`
 	Key  string `json:"key"`
 	// HubKey is the public key of that hub, and SessionKey what we say to be let in to its sessions. Both are empty for
-	// a connection made with an Actum before 0.4, which has no sessions.
+	// a connection made with an Ostio before 0.4, which has no sessions.
 	HubKey     string `json:"hub_key,omitempty"`
 	SessionKey string `json:"session_key,omitempty"`
-	// Project is the local Actumfile project_id scoping this peer; empty means a legacy global connection.
+	// Project is the local Ostiofile project_id scoping this peer; empty means a legacy global connection.
 	Project string `json:"project,omitempty"`
 	// Relay is the blind relay origin; when non-empty, sealed requests route via <Relay>/relay/v1/send/<HubKey>.
 	Relay string `json:"relay,omitempty"`
@@ -39,16 +39,16 @@ type scopeKey struct {
 
 func keyOf(r Reach) scopeKey { return scopeKey{project: r.Project, name: r.Name} }
 
-// Dir is the hub folder: ACTUM_HUB_DIR, else ~/.actum/hub. It is absolute and need not exist.
+// Dir is the hub folder: OSTIO_HUB_DIR, else ~/.ostio/hub. It is absolute and need not exist.
 func Dir() (string, error) {
-	if d := os.Getenv("ACTUM_HUB_DIR"); d != "" {
+	if d := os.Getenv("OSTIO_HUB_DIR"); d != "" {
 		return filepath.Abs(d)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".actum", "hub"), nil
+	return filepath.Join(home, ".ostio", "hub"), nil
 }
 
 // read is reach.json by (project, name). Only a missing file is empty: a damaged one must not be written over.
@@ -64,7 +64,7 @@ func read(dir string) (map[scopeKey]Reach, error) {
 		err = json.Unmarshal(b, &list)
 	}
 	if err != nil {
-		return nil, errs.New("internal_error", path+" cannot be read: "+err.Error(), "repair "+path+", or delete it and connect again: actum hub")
+		return nil, errs.New("internal_error", path+" cannot be read: "+err.Error(), "repair "+path+", or delete it and connect again: ostio hub")
 	}
 	for _, r := range list {
 		m[keyOf(r)] = r
@@ -167,9 +167,9 @@ func FindProject(dir, project, name string) (Reach, *errs.Error) {
 	}
 	r, ok := m[scopeKey{project: project, name: name}]
 	if !ok {
-		fix := "connect to it in the hub: actum hub"
+		fix := "connect to it in the hub: ostio hub"
 		if project != "" {
-			fix = "pair with this teammate for this project: actum pair"
+			fix = "pair with this teammate for this project: ostio pair"
 		}
 		return Reach{}, errs.New("unknown_peer", "no connection is named "+strconv.Quote(name), fix)
 	}

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/relay"
 )
@@ -15,7 +16,7 @@ import (
 // Real is the host that touches the machine.
 type Real struct {
 	dataDir     string
-	progDir     string // folder of the running .act file, used for Actumfile project scoping
+	progDir     string // folder of the running .act file, used for Ostiofile project scoping
 	dotenv      map[string]string
 	store       *fileStore
 	relaySender relay.Sender
@@ -36,14 +37,14 @@ func NewReal(dataDir string, dotenv map[string]string) Host {
 // SetRelaySender injects a custom relay.Sender (for in-memory tests).
 func (r *Real) SetRelaySender(s relay.Sender) { r.relaySender = s }
 
-// ForDir is the real host of a program in dir: its .env, and its store in ACTUM_DATA_DIR or dir/.actum.
+// ForDir is the real host of a program in dir: its .env, and its store in OSTIO_DATA_DIR or dir/.ostio.
 func ForDir(dir string) (h Host, dataDir string, err error) {
 	dotenv, err := LoadDotEnv(filepath.Join(dir, ".env"))
 	if err != nil {
 		return nil, "", err
 	}
-	if dataDir = os.Getenv("ACTUM_DATA_DIR"); dataDir == "" {
-		dataDir = filepath.Join(dir, ".actum")
+	if dataDir = os.Getenv("OSTIO_DATA_DIR"); dataDir == "" {
+		dataDir = disk.DataDir(dir)
 	}
 	absDir, _ := filepath.Abs(dir)
 	return &Real{dataDir: dataDir, progDir: absDir, dotenv: dotenv, store: &fileStore{dir: dataDir}}, dataDir, nil

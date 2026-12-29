@@ -144,7 +144,7 @@ func TestGRPCProtoOption(t *testing.T) {
 	if _, err := rt.Call(context.Background(), "t", nil); err != nil {
 		t.Fatal(err)
 	}
-	if q := h.got[0]; q.Proto != "./p.proto" || q.Dir != rt.Prog.Dir || q.CacheDir != filepath.Join(rt.Prog.Dir, ".actum", "grpc") {
+	if q := h.got[0]; q.Proto != "./p.proto" || q.Dir != rt.Prog.Dir || q.CacheDir != filepath.Join(rt.Prog.Dir, ".ostio", "grpc") {
 		t.Fatalf("%+v", q)
 	}
 }

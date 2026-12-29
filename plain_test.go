@@ -1,4 +1,4 @@
-package actum_test
+package ostio_test
 
 import (
 	"os"

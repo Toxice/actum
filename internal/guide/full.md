@@ -2,7 +2,7 @@
 
 ### 5.1 A complete example
 
-```actum
+```ostio
 server "todo" {
   description = "A small to-do list that agents can read and update"
   codemode    = true
@@ -145,7 +145,7 @@ testline  = "mock" mocktarget ( "=" expr | "fails" STRING ) | "call" chain | "ex
 
 - `retry` keeps v1's rules (v1 §5.11) **[grill]**: plain `retry` only for `GET`, `HEAD`, `OPTIONS` and `LLM`; `retry(n, safe)` also retries `POST/PUT/PATCH/DELETE` (with one `Idempotency-Key` on every try), `GRPC`, `TOOL` and `RUN`, where `safe` is the author's statement that the call can be repeated. Transient failures only, same backoff. `ASK` takes no retry: A2A does not promise that a repeated `messageId` is deduplicated, so a retry could run the remote task twice (anti-goal).
 - **LLM schema [grill]:** `LLM` asks for JSON when a schema is known: the type in the next `.check(T)`, skipping options, `.as` and `.tap`; or the action's output type when nothing but those follows it. A reply that still does not match after one automatic retry raises `llm_error`. Everywhere else a shape mismatch is `validation_error`.
-- **`LLM` models [user, 2026-12-23]:** a model is `vendor/name`, cut at the first `/`; without a `/` it is a Claude model. The model is `.model()` on the step, else `model` of the `server` block, else `ACTUM_MODEL`, else the Claude default. A name built at run time can reach only the vendors below and declared `llm` blocks, and each vendor gets only its own key.
+- **`LLM` models [user, 2026-12-23]:** a model is `vendor/name`, cut at the first `/`; without a `/` it is a Claude model. The model is `.model()` on the step, else `model` of the `server` block, else `OSTIO_MODEL`, else the Claude default. A name built at run time can reach only the vendors below and declared `llm` blocks, and each vendor gets only its own key.
 
   | Prefix | Key | Address |
   |---|---|---|
@@ -184,7 +184,7 @@ Only four constructs:
 
 ### 5.6 Blocks
 
-```actum
+```ostio
 server "helpdesk" {
   description = "Helpdesk tools"
   model       = "openai/MODEL"  // the LLM model of the whole program (5.4)
@@ -202,7 +202,7 @@ mcp "files" { stdio = "npx -y some-server" }      // or http = "https://.../mcp"
 llm "groq" { base = "https://api.groq.com/openai/v1", auth = GROQ_KEY }   // any OpenAI-format service
 schedule "watch" { every = 30m, action = check_price }   // or at = "09:00 Asia/Jerusalem", cron = "0 9 * * 1"; with = {...}
 webhook "/form" { token = FORM_TOKEN, action = create_ticket }
-script "nightly" { do { ... } }    // not an MCP tool; callable by name; `actum run f.act nightly`
+script "nightly" { do { ... } }    // not an MCP tool; callable by name; `ostio run f.act nightly`
 ```
 
 - **The `server` block** is the one-per-file switch that makes the file an MCP server (renamed from v1's `server` line; same meaning). It serves stdio by default and streamable HTTP with `--http`, exactly as v1 §5.15 **[user: no HTTP server code by hand]**.
@@ -214,7 +214,7 @@ script "nightly" { do { ... } }    // not an MCP tool; callable by name; `actum 
 - **One namespace:** actions, scripts and hooks share one set of names, and none may be named after a built-in step or option (`filter`, `retry`) **[grill 2]**.
 - **Calls are by named argument only:** `add_note(title: "a", body: "b")`.
 - **`use "./other.act"`** imports the other file's types, actions, scripts, `secret` and `setting` declarations, `api`, `mcp` and `llm` blocks. Its `schedule`, `webhook`, `hook` and `test` blocks are ignored with a warning **[grill 2]**. Only the entry file's `server` block counts; a `server` block in a used file is ignored with a warning **[grill]**.
-- **`setting` without a default:** `actum check` passes; `serve` and `run` fail at start with `missing_setting` and the variable name **[grill]**.
+- **`setting` without a default:** `ostio check` passes; `serve` and `run` fail at start with `missing_setting` and the variable name **[grill]**.
 
 ### 5.7 Permissions, inferred
 
@@ -226,7 +226,7 @@ The checker works out each action's permissions from the code **[call]**:
 - a literal host in `ASK("https://h")` or `GRPC("grpcs://h:443/...")` → net to that host; an A2A card whose interface URL is on another host needs that host in `allow` **[grill 2]**
 - any `KV`/`SAVE` → store; any `LLM` → the model
 
-Only a target built at run time needs `allow { net = ["*.deskly.io"], run = ["git"] }` on the action; without it, the runtime refuses the call with `permission_denied` and the exact `allow` line to add. The `allow` keys are `net`, `run`, `read`, `write` and `mcp`. `actum check --json` prints the inferred permission list for each tool, so a human can still review what a file may touch.
+Only a target built at run time needs `allow { net = ["*.deskly.io"], run = ["git"] }` on the action; without it, the runtime refuses the call with `permission_denied` and the exact `allow` line to add. The `allow` keys are `net`, `run`, `read`, `write` and `mcp`. `ostio check --json` prints the inferred permission list for each tool, so a human can still review what a file may touch.
 
 **Hardening [grill]:**
 - A host is inferred from a literal URL only when the literal reaches the first `/` after the host, or the end of the string, (`"https://api.x.com/{input.p}"`). `"https://api.x.com{input.p}"` infers nothing and needs `allow`, because `input.p = "@evil.com"` would change the host.
@@ -259,7 +259,7 @@ Only a target built at run time needs `allow { net = ["*.deskly.io"], run = ["gi
 - `.catch(code, X)` catches that code from the step before; `.catch(X)` catches every code. Inside X, `_` is the error record. `.catch(null)` means "use null". To cover several steps, wrap them in `then(...)` and catch after it.
 - Tests are blocks of lines:
 
-```actum
+```ostio
 test "create_ticket reports a Deskly failure" {
   mock secret DESKLY_KEY = "t"
   mock POST "api.deskly.io/*" fails "http_error"
@@ -274,7 +274,7 @@ test "create_ticket reports a Deskly failure" {
 
 - `GRPC("grpcs://pay.internal:443/payments.v1.Payments/GetInvoice", {id: input.id})`. `grpc://` is plaintext and is allowed only for localhost unless an `allow` names the host.
 - Where the schema comes from, in order: `.proto("./protos/payments.proto")` when given; otherwise **server reflection** (`grpc.reflection.v1`, falling back to `v1alpha`).
-- **No network during `check` [grill]:** `actum types --grpc grpcs://host:port` fetches the descriptors by reflection (with `--auth SECRET_NAME` if needed) and stores them in `.actum/grpc/`; `--refresh` replaces them. `actum check` reads only `.proto()` files and that cache, and type-checks the request body against the request message. With neither, check gives a `grpc_schema_missing` warning and the call is validated at run time instead.
+- **No network during `check` [grill]:** `ostio types --grpc grpcs://host:port` fetches the descriptors by reflection (with `--auth SECRET_NAME` if needed) and stores them in `.ostio/grpc/`; `--refresh` replaces them. `ostio check` reads only `.proto()` files and that cache, and type-checks the request body against the request message. With neither, check gives a `grpc_schema_missing` warning and the call is validated at run time instead.
 - `.proto()` imports resolve relative to the `.proto` file's folder; the well-known types (`google/protobuf/*.proto`) are bundled.
 - **JSON mapping [grill]:** messages use the ProtoJSON mapping, with two changes so types line up: 64-bit integers become `int` (not strings) and enums become their name as a string-literal union.
 - **Retryable gRPC codes:** `UNAVAILABLE`, `DEADLINE_EXCEEDED` and `RESOURCE_EXHAUSTED`. Any other non-OK status raises `grpc_error` with the status name.
@@ -282,7 +282,7 @@ test "create_ticket reports a Deskly failure" {
 
 ### 5.12 A2A (both directions)
 
-Based on the A2A protocol v1.0.0 (a2a-protocol.org, checked 2026-12-21). Version 0.3 is supported next to it, both when calling and when serving, over JSON-RPC and (calling only) HTTP+JSON, because agents such as Gemini CLI speak only 0.3 **[user, 2026-12-22]**. Actum prefers 1.x when a card offers both. No syntax differs, and an error or output looks the same for both versions.
+Based on the A2A protocol v1.0.0 (a2a-protocol.org, checked 2026-12-21). Version 0.3 is supported next to it, both when calling and when serving, over JSON-RPC and (calling only) HTTP+JSON, because agents such as Gemini CLI speak only 0.3 **[user, 2026-12-22]**. Ostio prefers 1.x when a card offers both. No syntax differs, and an error or output looks the same for both versions.
 
 - **Calling:** `ASK("https://agent.example.com", "Summarize {input.url}")`.
   - The runtime fetches `/.well-known/agent-card.json`, picks the first entry of `supportedInterfaces` whose `protocolBinding` it speaks (JSON-RPC or HTTP+JSON), and sends `SendMessage`.
@@ -291,13 +291,13 @@ Based on the A2A protocol v1.0.0 (a2a-protocol.org, checked 2026-12-21). Version
   - States (v1.0 names carry the `TASK_STATE_` prefix): `COMPLETED` gives the output; `FAILED`, `REJECTED`, `CANCELED`, `INPUT_REQUIRED` and `AUTH_REQUIRED` raise `a2a_error` naming the state **[grill]**.
   - No `retry` (5.4).
 - **Serving: one action per server [user, 2026-12-21].** An `LLM` router that picks among several actions is on the later list. `server { a2a { action = triage_ticket, version = "1.2.0", tags = [...], examples = [...] } }`. `version` is the agent's own version; the protocol version on each interface is set by the runtime **[grill]**. The card is generated: name, description, version, `supportedInterfaces` from the `--http` address, `capabilities.streaming = false`, and one skill with the action's description. A data part maps to the action input by field name; a lone text part goes to the action's single `str` input. The output becomes a completed Task with one artifact (a data part plus a text copy).
-- **Endpoint [grill 2]:** JSON-RPC binding at `POST /a2a` under `serve --http`, next to `/mcp`. It uses the same bearer-token rule as `/mcp` (v1: required when the address is not localhost, `ACTUM_TOKEN`), and the card advertises it as a bearer security scheme. A text part sent to an action without a single `str` input is rejected with an A2A error naming the expected data fields. The card itself is checked by a Go acceptance test, not an Actum `test`.
-- **Why one action:** A2A skills are descriptive; the spec has no standard "call skill X". Generic clients from other vendors send plain text, so routing between several skills (by `metadata.skill`) would work only for Actum clients. One action per server works for everyone. More skills need more servers.
+- **Endpoint [grill 2]:** JSON-RPC binding at `POST /a2a` under `serve --http`, next to `/mcp`. It uses the same bearer-token rule as `/mcp` (v1: required when the address is not localhost, `OSTIO_TOKEN`), and the card advertises it as a bearer security scheme. A text part sent to an action without a single `str` input is rejected with an A2A error naming the expected data fields. The card itself is checked by a Go acceptance test, not an Ostio `test`.
+- **Why one action:** A2A skills are descriptive; the spec has no standard "call skill X". Generic clients from other vendors send plain text, so routing between several skills (by `metadata.skill`) would work only for Ostio clients. One action per server works for everyone. More skills need more servers.
 - Push notifications and streaming as syntax are on the later list.
 
 ### 5.13 Harness hooks
 
-```actum
+```ostio
 hook "block_danger" {
   description = "Stop destructive shell commands before they run."
   on    = before_tool            // before_tool | after_tool | stop
@@ -321,7 +321,7 @@ hook "log_web" {
 - A chain that ends without a decision means "no opinion": the harness carries on as normal.
 - **No `ALLOW()` [user, 2026-12-21]:** in Claude Code an "allow" answer skips the user's permission prompt, so a hook could grant the agent permissions (anti-goal 3). Hooks can only tighten, never loosen.
 - **`stop` hooks default to `fail = open`, and the runtime returns no opinion without running the chain when the input has `stop_hook_active: true`**, so a broken stop hook can never trap the agent in a loop **[grill 2]**.
-- **Fail closed [grill]:** if the hook itself fails at run time (any error that its chain does not `catch`), `actum hook` exits with code 2 and the error on stderr, which Claude Code treats as a block. A normal decision is printed as JSON with exit code 0. `fail = open` on the hook block switches a runtime error to "no opinion", for logging hooks that must never block work.
+- **Fail closed [grill]:** if the hook itself fails at run time (any error that its chain does not `catch`), `ostio hook` exits with code 2 and the error on stderr, which Claude Code treats as a block. A normal decision is printed as JSON with exit code 0. `fail = open` on the hook block switches a runtime error to "no opinion", for logging hooks that must never block work.
 
 **Decisions per event [grill]** (target: Claude Code):
 
@@ -332,24 +332,24 @@ hook "log_web" {
 | `REWRITE({...})` **[user]** | run the call with these arguments instead (merged over `input.args`) | check error | check error |
 | `NOTE(text)` | add context for the model | add context for the model | check error |
 
-- `actum hook f.act block_danger` reads the harness's event JSON on stdin and prints the harness's reply. `actum hooks print f.act --target claude-code` prints the `settings.json` snippet to paste; **it never writes settings itself** (project rule: no changes to the user's tool config without asking).
+- `ostio hook f.act block_danger` reads the harness's event JSON on stdin and prints the harness's reply. `ostio hooks print f.act --target claude-code` prints the `settings.json` snippet to paste; **it never writes settings itself** (project rule: no changes to the user's tool config without asking).
 - v2 supports one harness target, Claude Code. The `prompt` and `session_start` events were dropped as bloat **[grill]**; they and other harnesses (Codex, Gemini CLI, Cursor) are on the later list. An `on` value the target cannot map is a check error.
 - **Checked against the live Claude Code hooks reference (code.claude.com/docs/en/hooks, 2026-12-21):**
   - `before_tool` → `PreToolUse`, reply in `hookSpecificOutput`: `DENY` = `permissionDecision: "deny"` with `permissionDecisionReason`; `CONFIRM` = `"ask"`; `NOTE` = `additionalContext`.
-  - `REWRITE` = `updatedInput` **paired with `"ask"`**: the user sees the changed call and approves it. Pairing it with `"allow"` would skip the prompt, and with no decision auto mode may deny the call, so Actum always sends `"ask"`. `updatedInput` replaces the whole input, so the runtime merges the hook's fields over `input.args` before sending.
+  - `REWRITE` = `updatedInput` **paired with `"ask"`**: the user sees the changed call and approves it. Pairing it with `"allow"` would skip the prompt, and with no decision auto mode may deny the call, so Ostio always sends `"ask"`. `updatedInput` replaces the whole input, so the runtime merges the hook's fields over `input.args` before sending.
   - `after_tool` → `PostToolUse`: `DENY` = top-level `decision: "block"` with `reason`; `NOTE` = `additionalContext`.
   - `stop` → `Stop`: `DENY` = `decision: "block"` with `reason` ("prevents Claude from stopping"); the runtime returns no opinion when the input has `stop_hook_active: true`.
-  - **Fail closed** uses the official setting: `actum hooks print` emits `"onFailure": "block"` on every hook without `fail = open` (needs Claude Code v2.1.295 or later; the printed snippet says so). Exit code 2 is kept as a second layer, since a `PreToolUse` call stays blocked on exit 2 whatever the JSON says.
-  - The hook snippet uses exec form (`command` plus `args`), so paths with spaces need no quoting, and on Windows `command` points at `actum.exe`.
-- **Hooks in tests [call]:** a test calls a hook by name with its input fields, `block_danger(tool: "Bash", args: {command: "rm -rf /"})`, and gets a decision record `{decision, reason?, args?, note?}`, where `decision` is `"deny"`, `"ask"`, `"rewrite"` or `"note"` and `args` is the merged input after a `REWRITE`; or `null` for no opinion. This tests the meaning without the Claude Code JSON; `actum hook` adds that layer, and has its own acceptance test (section 8).
-- **Several hooks on one tool:** each hook block becomes its own entry in the settings snippet, and Claude Code combines their answers (a deny from any hook wins). Actum does not merge hooks itself.
-- **Guarding Actum's own calls:** inside an Actum server, hooks whose `match` names `server/tool` also guard its outgoing `TOOL(...)` calls. There is no user to ask there, so `DENY` and `CONFIRM` both make the call fail with `hook_denied`; `REWRITE` and `NOTE` apply as above **[grill]**.
+  - **Fail closed** uses the official setting: `ostio hooks print` emits `"onFailure": "block"` on every hook without `fail = open` (needs Claude Code v2.1.295 or later; the printed snippet says so). Exit code 2 is kept as a second layer, since a `PreToolUse` call stays blocked on exit 2 whatever the JSON says.
+  - The hook snippet uses exec form (`command` plus `args`), so paths with spaces need no quoting, and on Windows `command` points at `ostio.exe`.
+- **Hooks in tests [call]:** a test calls a hook by name with its input fields, `block_danger(tool: "Bash", args: {command: "rm -rf /"})`, and gets a decision record `{decision, reason?, args?, note?}`, where `decision` is `"deny"`, `"ask"`, `"rewrite"` or `"note"` and `args` is the merged input after a `REWRITE`; or `null` for no opinion. This tests the meaning without the Claude Code JSON; `ostio hook` adds that layer, and has its own acceptance test (section 8).
+- **Several hooks on one tool:** each hook block becomes its own entry in the settings snippet, and Claude Code combines their answers (a deny from any hook wins). Ostio does not merge hooks itself.
+- **Guarding Ostio's own calls:** inside an Ostio server, hooks whose `match` names `server/tool` also guard its outgoing `TOOL(...)` calls. There is no user to ask there, so `DENY` and `CONFIRM` both make the call fail with `hook_denied`; `REWRITE` and `NOTE` apply as above **[grill]**.
 
 ### 5.14 Code Mode
 
 `codemode = true` on the `server` block adds the `run_script(code)` tool. The script is exactly a `do` body: one chain that sees this server's actions as steps plus the pure steps. It has no effect steps of its own and no secrets, so it can reach the outside world only through the actions (v1's sandbox, unchanged). Limits: 30 s, 1 MB result, as in v1. The tool description lists each action's typed signature from its input and output blocks. A model writes:
 
-```actum
+```ostio
 list_files(dir: "src")
   .filter(_.ends_with(".go"))
   .then(summarize_files(paths: _))

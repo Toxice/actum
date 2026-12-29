@@ -15,16 +15,16 @@ import (
 )
 
 const localBinDockerfile = "FROM alpine:3.21\n" +
-	"COPY actum-linux /usr/local/bin/actum\n" +
-	"RUN chmod +x /usr/local/bin/actum\n" +
+	"COPY ostio-linux /usr/local/bin/ostio\n" +
+	"RUN chmod +x /usr/local/bin/ostio\n" +
 	"WORKDIR /app\n" +
 	"COPY . .\n" +
-	"ENV ACTUM_DATA_DIR=/data\n" +
-	"CMD [\"sh\", \"-c\", \"actum serve app.act --http 0.0.0.0:${PORT:-8080}\"]\n"
+	"ENV OSTIO_DATA_DIR=/data\n" +
+	"CMD [\"sh\", \"-c\", \"ostio serve app.act --http 0.0.0.0:${PORT:-8080}\"]\n"
 
 func TestDockerfileWrittenOnce(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "actum-linux"), []byte("bin"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "ostio-linux"), []byte("bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	wrote, err := WriteDockerfile(dir, "app.act")
@@ -58,7 +58,7 @@ func TestDockerfileNeedsTheLocalBinary(t *testing.T) {
 	dir := t.TempDir()
 	wrote, err := WriteDockerfile(dir, "app.act")
 	var e *errs.Error
-	if !errors.As(err, &e) || e.Code != "missing_binary" || wrote || !strings.Contains(e.Fix, "scripts/build.sh") || !strings.Contains(e.Fix, "dist/actum-linux") || !strings.Contains(e.Fix, "app.act") {
+	if !errors.As(err, &e) || e.Code != "missing_binary" || wrote || !strings.Contains(e.Fix, "scripts/build.sh") || !strings.Contains(e.Fix, "dist/ostio-linux") || !strings.Contains(e.Fix, "app.act") {
 		t.Fatalf("want missing_binary with the build fix, got wrote=%v err=%v", wrote, err)
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, "Dockerfile")); statErr == nil {
@@ -74,7 +74,7 @@ func TestDockerfileNeedsTheLocalBinary(t *testing.T) {
 
 func TestDockerfileUsesLocalBinaryWhenPresent(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "actum-linux"), []byte("bin"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "ostio-linux"), []byte("bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := WriteDockerfile(dir, "app.act"); err != nil {
@@ -108,7 +108,7 @@ func TestInstructionsListSecretsNotValues(t *testing.T) {
 	}
 	p := &program.Program{Dir: dir, Secrets: map[string]bool{"STRIPE_KEY": true, "API_KEY": true}}
 	out := Instructions(p)
-	for _, want := range []string{"API_KEY", "STRIPE_KEY", "ACTUM_TOKEN", "railway variable set NAME=<value>", "railway volume add --mount-path /data"} {
+	for _, want := range []string{"API_KEY", "STRIPE_KEY", "OSTIO_TOKEN", "railway variable set NAME=<value>", "railway volume add --mount-path /data"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("instructions lack %q:\n%s", want, out)
 		}
@@ -126,7 +126,7 @@ func TestVariablesListRequiredSettings(t *testing.T) {
 	p := &program.Program{Secrets: map[string]bool{"API_KEY": true}, Settings: map[string]*ast.Setting{
 		"SKU": {Name: "SKU"}, "REGION": {Name: "REGION", HasDefault: true, Default: "eu"},
 	}}
-	if got := strings.Join(Variables(p), ","); got != "ACTUM_TOKEN,API_KEY,SKU" {
+	if got := strings.Join(Variables(p), ","); got != "API_KEY,OSTIO_TOKEN,SKU" {
 		t.Fatalf("variables: %s", got)
 	}
 }
@@ -150,11 +150,11 @@ func TestIgnoreFilesWrittenOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(b), ".env\n") || !strings.Contains(string(b), ".actum/\n") {
-			t.Fatalf("%s must list .env and .actum/:\n%s", name, b)
+		if !strings.Contains(string(b), ".env\n") || !strings.Contains(string(b), ".ostio/\n") {
+			t.Fatalf("%s must list .env and .ostio/:\n%s", name, b)
 		}
-		if strings.Contains(string(b), "actum-linux") {
-			t.Fatalf("%s must not list actum-linux:\n%s", name, b)
+		if strings.Contains(string(b), "ostio-linux") {
+			t.Fatalf("%s must not list ostio-linux:\n%s", name, b)
 		}
 	}
 	path := filepath.Join(dir, ".railwayignore")
@@ -265,7 +265,7 @@ func TestUpReportsFailure(t *testing.T) {
 
 func TestVariablesListTheServerModelKey(t *testing.T) {
 	for model, want := range map[string]string{
-		"openai/m": "ACTUM_TOKEN,OPENAI_API_KEY", "claude-x": "ACTUM_TOKEN,ANTHROPIC_API_KEY", "ollama/m": "ACTUM_TOKEN", "": "ACTUM_TOKEN",
+		"openai/m": "OPENAI_API_KEY,OSTIO_TOKEN", "claude-x": "ANTHROPIC_API_KEY,OSTIO_TOKEN", "ollama/m": "OSTIO_TOKEN", "": "OSTIO_TOKEN",
 	} {
 		p := &program.Program{Server: &ast.Server{Model: model}}
 		if got := strings.Join(Variables(p), ","); got != want {
@@ -273,7 +273,7 @@ func TestVariablesListTheServerModelKey(t *testing.T) {
 		}
 	}
 	p := &program.Program{Server: &ast.Server{Model: "gemini/m"}, Secrets: map[string]bool{"GEMINI_API_KEY": true}}
-	if got := strings.Join(Variables(p), ","); got != "ACTUM_TOKEN,GEMINI_API_KEY" {
+	if got := strings.Join(Variables(p), ","); got != "GEMINI_API_KEY,OSTIO_TOKEN" {
 		t.Errorf("declared too: %s", got)
 	}
 }

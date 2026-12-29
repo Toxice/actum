@@ -115,20 +115,20 @@ func TestGitHubStoreCreateRepoUploadDownloadAndDelete(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"full_name": createdRepo})
 			return
 		}
-		// Add collaborator: PUT /repos/alice/actum-drops/collaborators/bob
+		// Add collaborator: PUT /repos/alice/ostio-drops/collaborators/bob
 		if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/collaborators/") {
 			collabAdded = filepath.Base(r.URL.Path)
 			w.WriteHeader(http.StatusCreated)
 			return
 		}
-		// Verify repo: GET /repos/alice/actum-drops
-		if r.Method == http.MethodGet && r.URL.Path == "/repos/alice/actum-drops" {
+		// Verify repo: GET /repos/alice/ostio-drops
+		if r.Method == http.MethodGet && r.URL.Path == "/repos/alice/ostio-drops" {
 			w.WriteHeader(http.StatusOK)
-			_ = json.NewEncoder(w).Encode(map[string]string{"full_name": "alice/actum-drops"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"full_name": "alice/ostio-drops"})
 			return
 		}
 		// Get release by tag
-		if r.Method == http.MethodGet && r.URL.Path == "/repos/alice/actum-drops/releases/tags/actum-drops" {
+		if r.Method == http.MethodGet && r.URL.Path == "/repos/alice/ostio-drops/releases/tags/ostio-drops" {
 			if !releaseCreated {
 				w.WriteHeader(http.StatusNotFound)
 				return
@@ -137,14 +137,14 @@ func TestGitHubStoreCreateRepoUploadDownloadAndDelete(t *testing.T) {
 			return
 		}
 		// Create release
-		if r.Method == http.MethodPost && r.URL.Path == "/repos/alice/actum-drops/releases" {
+		if r.Method == http.MethodPost && r.URL.Path == "/repos/alice/ostio-drops/releases" {
 			releaseCreated = true
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 42})
 			return
 		}
 		// Upload asset
-		if r.Method == http.MethodPost && r.URL.Path == "/repos/alice/actum-drops/releases/42/assets" {
+		if r.Method == http.MethodPost && r.URL.Path == "/repos/alice/ostio-drops/releases/42/assets" {
 			name := r.URL.Query().Get("name")
 			data, _ := io.ReadAll(r.Body)
 			nextID++
@@ -153,13 +153,13 @@ func TestGitHubStoreCreateRepoUploadDownloadAndDelete(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":                   id,
-				"url":                  fmt.Sprintf("%s/repos/alice/actum-drops/releases/assets/%d", srv.URL, id),
+				"url":                  fmt.Sprintf("%s/repos/alice/ostio-drops/releases/assets/%d", srv.URL, id),
 				"browser_download_url": fmt.Sprintf("%s/public-dl/%d", srv.URL, id),
 			})
 			return
 		}
 		// List assets
-		if r.Method == http.MethodGet && r.URL.Path == "/repos/alice/actum-drops/releases/42/assets" {
+		if r.Method == http.MethodGet && r.URL.Path == "/repos/alice/ostio-drops/releases/42/assets" {
 			var list []map[string]any
 			for _, a := range assets {
 				list = append(list, map[string]any{"id": a.id, "name": a.name})
@@ -168,12 +168,12 @@ func TestGitHubStoreCreateRepoUploadDownloadAndDelete(t *testing.T) {
 			return
 		}
 		// Download private API asset (requires Bearer token)
-		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/alice/actum-drops/releases/assets/") {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/alice/ostio-drops/releases/assets/") {
 			if r.Header.Get("Authorization") == "" {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
-			idStr := strings.TrimPrefix(r.URL.Path, "/repos/alice/actum-drops/releases/assets/")
+			idStr := strings.TrimPrefix(r.URL.Path, "/repos/alice/ostio-drops/releases/assets/")
 			id, _ := strconv.ParseInt(idStr, 10, 64)
 			if a, ok := assets[id]; ok {
 				_, _ = w.Write(a.data)
@@ -194,8 +194,8 @@ func TestGitHubStoreCreateRepoUploadDownloadAndDelete(t *testing.T) {
 			return
 		}
 		// Delete asset
-		if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/repos/alice/actum-drops/releases/assets/") {
-			idStr := strings.TrimPrefix(r.URL.Path, "/repos/alice/actum-drops/releases/assets/")
+		if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/repos/alice/ostio-drops/releases/assets/") {
+			idStr := strings.TrimPrefix(r.URL.Path, "/repos/alice/ostio-drops/releases/assets/")
 			id, _ := strconv.ParseInt(idStr, 10, 64)
 			delete(assets, id)
 			w.WriteHeader(http.StatusNoContent)
@@ -212,8 +212,8 @@ func TestGitHubStoreCreateRepoUploadDownloadAndDelete(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	full, e := gh.CreateRepo(context.Background(), "actum-drops", true)
-	if e != nil || full != "alice/actum-drops" || !createdPrivate {
+	full, e := gh.CreateRepo(context.Background(), "ostio-drops", true)
+	if e != nil || full != "alice/ostio-drops" || !createdPrivate {
 		t.Fatalf("CreateRepo = %q (private=%v), %v", full, createdPrivate, e)
 	}
 	if e := gh.AddCollaborator(context.Background(), "bob"); e != nil || collabAdded != "bob" {
@@ -267,10 +267,10 @@ func TestGitHubStoreCreateRepoUploadDownloadAndDelete(t *testing.T) {
 
 	// 4. Public encrypted-only repo allows a credential-less receiver to download ciphertext and decrypt!
 	pubSender, _ := files.NewGitHubStore(files.GitHubConfig{
-		Name: "pub_gh", Repo: "alice/actum-drops", Private: false, Token: "test_pat", APIBase: srv.URL, UploadBase: srv.URL,
+		Name: "pub_gh", Repo: "alice/ostio-drops", Private: false, Token: "test_pat", APIBase: srv.URL, UploadBase: srv.URL,
 	})
 	pubRecv, _ := files.NewGitHubStore(files.GitHubConfig{
-		Name: "pub_recv", Repo: "alice/actum-drops", Private: false, Token: "", APIBase: srv.URL, UploadBase: srv.URL,
+		Name: "pub_recv", Repo: "alice/ostio-drops", Private: false, Token: "", APIBase: srv.URL, UploadBase: srv.URL,
 	})
 	pubRef, e := senderQ.StageAndUploadBlob(context.Background(), ins, pubSender, 1024)
 	if e != nil {

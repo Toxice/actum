@@ -27,13 +27,13 @@ type echoOut struct {
 
 // TestMCPHelper is the child process of the MCP tests: a tiny go-sdk server on stdio (it is skipped in a normal run).
 func TestMCPHelper(t *testing.T) {
-	mode := os.Getenv("ACTUM_MCP_HELPER")
+	mode := os.Getenv("OSTIO_MCP_HELPER")
 	if mode == "" {
 		t.Skip("child process of the MCP tests")
 	}
 	if mode == "hang" { // never answers the handshake; leaves a heartbeat so the test can tell when it is dead
 		for {
-			f, _ := os.OpenFile(os.Getenv("ACTUM_MCP_BEAT"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+			f, _ := os.OpenFile(os.Getenv("OSTIO_MCP_BEAT"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 			f.WriteString(".")
 			f.Close()
 			time.Sleep(50 * time.Millisecond)
@@ -62,7 +62,7 @@ func TestMCPHelper(t *testing.T) {
 }
 
 func helperServer(t *testing.T) context.Context {
-	t.Setenv("ACTUM_MCP_HELPER", "1")
+	t.Setenv("OSTIO_MCP_HELPER", "1")
 	return WithMCPServer(context.Background(), MCPServer{Kind: "stdio", Target: `"` + os.Args[0] + `" -test.run=^TestMCPHelper$`})
 }
 
@@ -96,8 +96,8 @@ func TestMCPCallStdio(t *testing.T) {
 
 func TestMCPDialTimeoutKillsChild(t *testing.T) {
 	beat := filepath.Join(t.TempDir(), "beat")
-	t.Setenv("ACTUM_MCP_HELPER", "hang")
-	t.Setenv("ACTUM_MCP_BEAT", beat)
+	t.Setenv("OSTIO_MCP_HELPER", "hang")
+	t.Setenv("OSTIO_MCP_BEAT", beat)
 	r := NewReal(t.TempDir(), nil).(*Real)
 	defer r.Close()
 	ctx, cancel := context.WithTimeout(WithMCPServer(context.Background(), MCPServer{Kind: "stdio", Target: `"` + os.Args[0] + `" -test.run=^TestMCPHelper$`}), time.Second)
@@ -172,7 +172,7 @@ func TestMCPIsError(t *testing.T) {
 func TestMCPTransportError(t *testing.T) {
 	r := NewReal(t.TempDir(), nil).(*Real)
 	defer r.Close()
-	ctx := WithMCPServer(context.Background(), MCPServer{Kind: "stdio", Target: "actum-no-such-program-xyz"})
+	ctx := WithMCPServer(context.Background(), MCPServer{Kind: "stdio", Target: "ostio-no-such-program-xyz"})
 	_, err := r.MCP(ctx, "gone", "x", nil)
 	if code(err) != "mcp_transport" {
 		t.Fatalf("err = %v", err)

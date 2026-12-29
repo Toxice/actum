@@ -52,7 +52,7 @@ func (d *door) whoSession(head seal.Head) (Connection, bool) {
 func (d *door) HandleSealed(ctx context.Context, route string, envelope []byte) ([]byte, *errs.Error) {
 	sr, ok := d.sealedRouteFor(route)
 	if !ok {
-		return nil, errs.New("bad_route", "unsupported sealed route "+route, "update Actum on both computers")
+		return nil, errs.New("bad_route", "unsupported sealed route "+route, "update Ostio on both computers")
 	}
 	r := bytes.NewReader(envelope)
 	o, err := d.seal.Open(route, r)
@@ -117,7 +117,7 @@ func (d *door) rpc(r *http.Request, c *sealedCall) sealedReply {
 		if !ok {
 			return sayError(http.StatusNotFound, "not_found")
 		}
-		cardURL := "https://actum.invalid/agents/" + f.Agent + "/" + f.Action
+		cardURL := "https://ostio.invalid/agents/" + f.Agent + "/" + f.Action
 		b, err := json.Marshal(a2a.BuildCard(rt.Prog, f.Action, cardURL, true))
 		if err != nil {
 			return sayError(http.StatusInternalServerError, "internal_error")

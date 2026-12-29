@@ -45,7 +45,7 @@ type agentRig struct {
 
 func newAgentRig(t *testing.T) *agentRig {
 	dir := t.TempDir()
-	return &agentRig{t: t, dir: dir, data: filepath.Join(dir, ".actum"), h: &taskHost{in: make(chan struct{}, 100), release: make(chan struct{})}}
+	return &agentRig{t: t, dir: dir, data: filepath.Join(dir, ".ostio"), h: &taskHost{in: make(chan struct{}, 100), release: make(chan struct{})}}
 }
 
 func (g *agentRig) write(name, src string) string {

@@ -112,7 +112,7 @@ func TestPolicyInspectorTier2WarningsAndSpoofing(t *testing.T) {
 
 func TestPolicyInspectorTier3HardBlocks(t *testing.T) {
 	home := t.TempDir()
-	hubDir := filepath.Join(home, ".actum", "hub")
+	hubDir := filepath.Join(home, ".ostio", "hub")
 	work := t.TempDir()
 
 	ins := &files.PolicyInspector{HubDir: hubDir, HomeDir: home}
@@ -133,7 +133,7 @@ func TestPolicyInspectorTier3HardBlocks(t *testing.T) {
 		{"ssh id_ed25519", writeFile(t, work, "id_ed25519", []byte("abc")), "blocked_file"},
 		{"hub_key.json", writeFile(t, hubDir, "hub_key.json", []byte(`{"private":"x"}`)), "blocked_file"},
 		{"file inside ~/.ssh", writeFile(t, home, ".ssh/config", []byte("Host *")), "blocked_file"},
-		{"file inside ~/.actum/hub", writeFile(t, hubDir, "notes.txt", []byte("hi")), "blocked_file"},
+		{"file inside ~/.ostio/hub", writeFile(t, hubDir, "notes.txt", []byte("hi")), "blocked_file"},
 		{"PEM private key in notes.txt", writeFile(t, work, "notes.txt", []byte("hello\n-----BEGIN PRIVATE KEY-----\nMIIE...\n")), "secret_leak"},
 		{"dotenv secret leaked in log.txt", writeFile(t, work, "log.txt", []byte("token="+secretVal+"\n")), "secret_leak"},
 	}
@@ -268,7 +268,7 @@ func TestQuarantineLocalRelayAndBlobRoundTrip(t *testing.T) {
 	ins := files.NewPolicyInspector(filepath.Join(t.TempDir(), "hub"))
 
 	// Create a ~3.5 chunk payload (chunkSize = 1024 for fast tests).
-	payload := bytes.Repeat([]byte("hello-actum-chunk-data-0123456789\n"), 110) // ~3740 bytes
+	payload := bytes.Repeat([]byte("hello-ostio-chunk-data-0123456789\n"), 110) // ~3740 bytes
 	src := writeFile(t, work, "report.log", payload)
 	info, e := ins.Inspect(src, work)
 	if e != nil {
@@ -330,7 +330,7 @@ func TestQuarantineLocalRelayAndBlobRoundTrip(t *testing.T) {
 		t.Fatalf("StageAndUploadBlob = %+v, %v", blobRef, e)
 	}
 	for url, raw := range store.blobs {
-		if bytes.Contains(raw, []byte("hello-actum-chunk-data")) {
+		if bytes.Contains(raw, []byte("hello-ostio-chunk-data")) {
 			t.Fatalf("BlobStore %s contains plaintext!", url)
 		}
 	}

@@ -97,7 +97,7 @@ func lockSchedules(rt *interp.Runtime, dataDir string) (unlock func(), e *errs.E
 		return nil, errs.New("internal_error", rt.ScrubText("cannot lock the schedules of "+file+": "+err.Error()), "check that the data folder is writable")
 	}
 	if !free {
-		return nil, errs.New("already_running", "the schedules of "+file+" are already running in another program", "stop the other `actum serve` or hub that runs this file, then try again")
+		return nil, errs.New("already_running", "the schedules of "+file+" are already running in another program", "stop the other `ostio serve` or hub that runs this file, then try again")
 	}
 	return func() {
 		disk.Unlock(f)

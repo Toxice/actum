@@ -44,7 +44,7 @@ func newControlRig(t *testing.T) *controlRig {
 func (c *controlRig) ask(method, path, body string, headers ...string) reply {
 	c.t.Helper()
 	q := httptest.NewRequest(method, "http://"+testHost+path, strings.NewReader(body))
-	q.Header.Set("X-Actum-Hub", c.hub.key)
+	q.Header.Set("X-Ostio-Hub", c.hub.key)
 	if body != "" {
 		q.Header.Set("Content-Type", "application/json")
 	}
@@ -91,14 +91,14 @@ func TestControlNeedsAKey(t *testing.T) {
 	c := newControlRig(t)
 	reads := [][2]string{{"GET", "/api/state"}, {"GET", "/api/reach/dana/offers"}, {"GET", "/api/nothing"}, {"GET", "/%61pi/state"}, {"OPTIONS", "/api/state"}}
 	for _, r := range append(reads, changing...) {
-		c.want(401, r[0], r[1], "{}", "X-Actum-Hub", "")
-		c.want(401, r[0], r[1], "{}", "X-Actum-Hub", "wrong")
-		c.want(401, r[0], r[1], "{}", "X-Actum-Hub", "", "Cookie", "X-Actum-Hub="+c.hub.key)
+		c.want(401, r[0], r[1], "{}", "X-Ostio-Hub", "")
+		c.want(401, r[0], r[1], "{}", "X-Ostio-Hub", "wrong")
+		c.want(401, r[0], r[1], "{}", "X-Ostio-Hub", "", "Cookie", "X-Ostio-Hub="+c.hub.key)
 		// the key is looked at before anything else but Host
-		c.want(401, r[0], r[1], "{}", "X-Actum-Hub", "", "Origin", "http://evil.example")
+		c.want(401, r[0], r[1], "{}", "X-Ostio-Hub", "", "Origin", "http://evil.example")
 	}
-	c.want(401, "GET", "/api/state?X-Actum-Hub="+c.hub.key, "", "X-Actum-Hub", "")
-	c.want(401, "GET", "/api/state", "", "X-Actum-Hub", "", "Authorization", "Bearer "+c.hub.key)
+	c.want(401, "GET", "/api/state?X-Ostio-Hub="+c.hub.key, "", "X-Ostio-Hub", "")
+	c.want(401, "GET", "/api/state", "", "X-Ostio-Hub", "", "Authorization", "Bearer "+c.hub.key)
 	c.want(200, "GET", "/api/state", "")
 }
 
@@ -123,7 +123,7 @@ func TestControlNoPageAndBodies(t *testing.T) {
 	for _, path := range []string{"/", "/index.html", "/api/login/trade", "/api/logins", "/api/desk"} {
 		c.want(404, "GET", path, "")
 	}
-	if h := c.ask("GET", "/", "").header; h.Get("Actum-Hub") != "1" {
+	if h := c.ask("GET", "/", "").header; h.Get("Ostio-Hub") != "1" {
 		t.Error("a second hub cannot tell what has its port:", h)
 	}
 	c.want(404, "GET", "/nothing.js", "")
@@ -391,7 +391,7 @@ func TestControlRefusesChangesWhileStopping(t *testing.T) {
 			t.Error(r, body)
 		}
 	}
-	c.want(401, "POST", "/api/invites", "{}", "X-Actum-Hub", "")
+	c.want(401, "POST", "/api/invites", "{}", "X-Ostio-Hub", "")
 	c.state()
 }
 
@@ -427,8 +427,8 @@ type running struct {
 // hubDir points the hub folder at a new temp folder.
 func hubDir(t *testing.T) string {
 	dir := filepath.Join(t.TempDir(), "hub")
-	t.Setenv("ACTUM_HUB_DIR", dir)
-	t.Setenv("ACTUM_DATA_DIR", "")
+	t.Setenv("OSTIO_HUB_DIR", dir)
+	t.Setenv("OSTIO_DATA_DIR", "")
 	return dir
 }
 
@@ -629,7 +629,7 @@ func TestRunPortInUse(t *testing.T) {
 	r := start(t, dir, Options{Files: []string{file}})
 	port := strings.Fields(strings.Split(r.out.String(), "127.0.0.1:")[1])[0]
 	n, _ := strconv.Atoi(port)
-	t.Setenv("ACTUM_HUB_DIR", filepath.Join(t.TempDir(), "second"))
+	t.Setenv("OSTIO_HUB_DIR", filepath.Join(t.TempDir(), "second"))
 	e := Run(context.Background(), Options{Files: []string{file}, Port: n, Out: io.Discard})
 	if e == nil || e.Code != "port_in_use" || !strings.Contains(e.Message, "port "+port+" is used by another hub") {
 		t.Error(e)
@@ -1115,5 +1115,51 @@ func TestControlAllowedNull(t *testing.T) {
 	c.want(200, "PATCH", "/api/connections/bob", string(sent))
 	if len(allowed()) != 0 {
 		t.Fatal("still allowed:", allowed())
+	}
+}
+
+// The folder of the old version moves over with everything in it, once its hub has stopped.
+func TestRunTakesOverTheOldFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("OSTIO_HUB_DIR", "")
+	t.Chdir(t.TempDir())
+	old := filepath.Join(home, "."+disk.OldName, "hub")
+	r := start(t, filepath.Join(home, ".ostio", "hub"), Options{})
+	if _, e := r.client().Invite("dana", false, nil); e != nil {
+		t.Fatal(e)
+	}
+	key, err := os.ReadFile(filepath.Join(r.dir, "hub_key.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.stop()
+	if err := os.MkdirAll(filepath.Dir(old), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(r.dir, old); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.OpenFile(filepath.Join(old, "hub.lock"), os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if free, err := disk.TryLock(lock); !free || err != nil {
+		t.Fatal(free, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if e := Run(ctx, Options{Port: freePort(t)}); e == nil || e.Code != "already_running" || !strings.Contains(e.Fix, "stop it") {
+		t.Fatal("the old hub still runs:", e)
+	}
+	disk.Unlock(lock)
+	lock.Close()
+	r = start(t, r.dir, Options{})
+	if now, err := os.ReadFile(filepath.Join(r.dir, "hub_key.json")); err != nil || string(now) != string(key) {
+		t.Fatal("another key:", err)
+	}
+	if _, err := os.Stat(old); err == nil {
+		t.Fatal("the old folder is still there")
 	}
 }

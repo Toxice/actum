@@ -33,7 +33,7 @@ type PendingFile struct {
 }
 
 // PendingSend represents a remote file send waiting for the sender human to choose
-// native Actum transfer vs. GitHub repo (existing or newly created) vs. S3, or cancel.
+// native Ostio transfer vs. GitHub repo (existing or newly created) vs. S3, or cancel.
 type PendingSend struct {
 	ID            string        `json:"id"`
 	From          string        `json:"from"`
@@ -68,7 +68,7 @@ type StorageOverview struct {
 	SuggestedRepo string                 `json:"suggested_repo,omitempty"`
 }
 
-// StorageAddRequest adds or creates a Shared Space profile in ~/.actum/hub/storage.json.
+// StorageAddRequest adds or creates a Shared Space profile in ~/.ostio/hub/storage.json.
 type StorageAddRequest struct {
 	Profile      files.StorageProfile `json:"profile"`
 	CreateRepo   bool                 `json:"create_repo,omitempty"`
@@ -378,7 +378,7 @@ func (h *Hub) ChoosePendingSend(ctx context.Context, id string, choice SendChoic
 	}
 	h.filesMu.Unlock()
 	if !ok {
-		return Receipt{}, errs.New("not_found", "no pending file send with this id", "check pending file sends in Actum")
+		return Receipt{}, errs.New("not_found", "no pending file send with this id", "check pending file sends in Ostio")
 	}
 
 	mode := strings.ToLower(strings.TrimSpace(choice.Mode))
@@ -418,7 +418,7 @@ func (h *Hub) executeRemoteSend(ctx context.Context, fromID, fromName, to, perso
 		for _, ins := range inspections {
 			if ins.Size > files.MaxRelaySize {
 				return Receipt{}, errs.New("too_large",
-					fmt.Sprintf("%s is %s, exceeding native Actum relay limit (%s)", ins.Name, formatBytes(ins.Size), formatBytes(files.MaxRelaySize)),
+					fmt.Sprintf("%s is %s, exceeding native Ostio relay limit (%s)", ins.Name, formatBytes(ins.Size), formatBytes(files.MaxRelaySize)),
 					"choose a GitHub repo or S3 Shared Space for files over 25 MiB")
 			}
 			ref, e := q.StageRelay(ins, files.RelayChunkSize)
@@ -512,7 +512,7 @@ func (h *Hub) resolveGitHubForSend(ctx context.Context, st *files.StorageStore, 
 		}
 		repoName := strings.TrimSpace(choice.Repo)
 		if repoName == "" {
-			repoName = "actum-drops"
+			repoName = "ostio-drops"
 		}
 		if _, n, ok := strings.Cut(repoName, "/"); ok {
 			repoName = n
@@ -566,7 +566,7 @@ func (h *Hub) resolveGitHubForSend(ctx context.Context, st *files.StorageStore, 
 			return files.StorageProfile{}, nil, e
 		}
 		if !ok || prof.Kind != "github" {
-			return files.StorageProfile{}, nil, errs.New("not_found", "no GitHub storage profile named "+name, "add one with actum storage add github ...")
+			return files.StorageProfile{}, nil, errs.New("not_found", "no GitHub storage profile named "+name, "add one with ostio storage add github ...")
 		}
 		if tok != "" {
 			prof.Token = tok
@@ -646,7 +646,7 @@ func (h *Hub) resolveS3ForSend(st *files.StorageStore, choice SendChoice) (files
 			return files.StorageProfile{}, nil, e
 		}
 		if !ok || prof.Kind != "s3" {
-			return files.StorageProfile{}, nil, errs.New("not_found", "no S3 storage profile named "+name, "add one with actum storage add s3 ...")
+			return files.StorageProfile{}, nil, errs.New("not_found", "no S3 storage profile named "+name, "add one with ostio storage add s3 ...")
 		}
 		store, e := h.openBlobStore(prof)
 		return prof, store, e
@@ -657,7 +657,7 @@ func (h *Hub) resolveS3ForSend(st *files.StorageStore, choice SendChoice) (files
 		store, e := h.openBlobStore(prof)
 		return prof, store, e
 	}
-	return files.StorageProfile{}, nil, errs.New("validation_error", "no S3 storage profile configured", "add one with actum storage add s3 ...")
+	return files.StorageProfile{}, nil, errs.New("validation_error", "no S3 storage profile configured", "add one with ostio storage add s3 ...")
 }
 
 // relayChunkFetcher pulls chunks from a paired remote peer over sealed POST /files.
@@ -687,11 +687,11 @@ func (f *relayChunkFetcher) FetchChunk(ctx context.Context, transferID string, i
 	}
 	var got fileChunkReply
 	if err := json.Unmarshal(reply.Body, &got); err != nil {
-		return nil, errs.New("transfer_failed", "invalid chunk reply from sender hub", "update Actum on both computers")
+		return nil, errs.New("transfer_failed", "invalid chunk reply from sender hub", "update Ostio on both computers")
 	}
 	raw, err := base64.RawStdEncoding.DecodeString(got.DataB64)
 	if err != nil {
-		return nil, errs.New("transfer_failed", "invalid base64 chunk from sender hub", "update Actum on both computers")
+		return nil, errs.New("transfer_failed", "invalid base64 chunk from sender hub", "update Ostio on both computers")
 	}
 	return raw, nil
 }
@@ -734,7 +734,7 @@ func (h *Hub) resolveBlobStoreForDownload(ctx context.Context, ref files.FileRef
 		return h.openBlobStore(files.StorageProfile{Name: "s3_presigned", Kind: "s3"})
 
 	default:
-		return nil, errs.New("validation_error", "unsupported blob store hint "+ref.StoreHint, "update Actum on both computers")
+		return nil, errs.New("validation_error", "unsupported blob store hint "+ref.StoreHint, "update Ostio on both computers")
 	}
 }
 
@@ -879,7 +879,7 @@ func (h *Hub) StorageAdd(ctx context.Context, req StorageAddRequest) (files.Stor
 		}
 		repoName := strings.TrimSpace(p.Repo)
 		if repoName == "" {
-			repoName = "actum-drops"
+			repoName = "ostio-drops"
 		}
 		if _, n, ok := strings.Cut(repoName, "/"); ok {
 			repoName = n

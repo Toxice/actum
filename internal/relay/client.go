@@ -28,7 +28,7 @@ func (c *Client) send(ctx context.Context, relayURL, targetHubKey, route string,
 	endpoint := base + "/relay/v1/send/" + url.PathEscape(targetHubKey) + "?route=" + url.QueryEscape(route)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(envelope))
 	if err != nil {
-		return nil, errs.New("internal_error", "cannot build relay request: "+err.Error(), "check the relay URL in Actumfile")
+		return nil, errs.New("internal_error", "cannot build relay request: "+err.Error(), "check the relay URL in Ostiofile")
 	}
 	req.Header.Set("Content-Type", seal.ContentType)
 
@@ -46,7 +46,7 @@ func (c *Client) send(ctx context.Context, relayURL, targetHubKey, route string,
 	if resp.StatusCode == http.StatusOK {
 		if !isSealedContentType(resp.Header.Get("Content-Type")) {
 			return nil, errs.New("bad_response", "relay returned unexpected Content-Type "+resp.Header.Get("Content-Type"),
-				"verify that "+base+" is an Actum relay")
+				"verify that "+base+" is an Ostio relay")
 		}
 		ans, err := readLimited(resp.Body, DefaultMaxBody)
 		if err != nil {
@@ -70,11 +70,11 @@ func parseRelayError(resp *http.Response, base string) *errs.Error {
 	if msg == "" {
 		msg = fmt.Sprintf("relay %s returned HTTP %d", base, resp.StatusCode)
 	}
-	fix := "check that both hubs are running actum up against the same relay"
+	fix := "check that both hubs are running ostio up against the same relay"
 	retryable := false
 	switch code {
 	case "peer_offline":
-		fix = "ask your teammate to run actum up"
+		fix = "ask your teammate to run ostio up"
 		retryable = true
 	case "peer_busy", "rate_limited", "gateway_timeout", "shutting_down":
 		fix = "wait a moment and try again"

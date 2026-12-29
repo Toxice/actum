@@ -40,17 +40,17 @@ type Connection struct {
 	Name    string    `json:"name"`
 	KeyHash string    `json:"key_hash"`
 	Address string    `json:"address,omitempty"`
-	Other   bool      `json:"other,omitempty"` // not an Actum hub
+	Other   bool      `json:"other,omitempty"` // not an Ostio hub
 	Allowed []string  `json:"allowed"`         // "agent/action", sorted
 	PerHour int       `json:"per_hour"`
 	Paused  bool      `json:"paused,omitempty"`
 	Since   time.Time `json:"since"`
 
-	// both are empty for a connection of before 0.4 and for one that is not an Actum hub: it has no sessions
+	// both are empty for a connection of before 0.4 and for one that is not an Ostio hub: it has no sessions
 	SessionHash string `json:"session_hash,omitempty"` // of the key for sessions
 	HubKey      string `json:"hub_key,omitempty"`      // the public key of their hub
 
-	// Project-scoped Actumfile fields; all empty for legacy global connections.
+	// Project-scoped Ostiofile fields; all empty for legacy global connections.
 	Project    string   `json:"project,omitempty"`
 	Role       string   `json:"role,omitempty"`
 	Denied     []string `json:"denied,omitempty"`
@@ -308,7 +308,7 @@ func (b *Book) Ask(f joinForm, ourHubKey, ourAddress string) (id, wait string, e
 		return "", "", errs.New("validation_error", "the keys for sessions are not usable", "send session_hash, of a key of its own, and hub_key")
 	}
 	if backInvite != "" && !ourCode.MatchString(backInvite) {
-		return "", "", errs.New("validation_error", "the invite sent back is not usable", "send the code of an Actum invite, or nothing")
+		return "", "", errs.New("validation_error", "the invite sent back is not usable", "send the code of an Ostio invite, or nothing")
 	}
 	id, wait = token(), token()
 	if e := b.change(func(s *state, now time.Time) *errs.Error {
@@ -412,7 +412,7 @@ func (b *Book) Refuse(id string) *errs.Error {
 	return b.answer(id, "refused", func(*state, Request, time.Time) {})
 }
 
-// AddOther connects an agent that is not an Actum hub. The key is given out here and never again.
+// AddOther connects an agent that is not an Ostio hub. The key is given out here and never again.
 func (b *Book) AddOther(name string) (key string, err *errs.Error) {
 	if e := CheckName(name); e != nil {
 		return "", e
@@ -559,7 +559,7 @@ func (b *Book) GiveBackProject(project, name string) {
 }
 
 // Forget drops the ticks for actions of agent that it no longer offers on legacy global connections.
-// It never removes Allowed entries for Actumfile projects.
+// It never removes Allowed entries for Ostiofile projects.
 func (b *Book) Forget(agent string, stillOffered []string) *errs.Error {
 	return b.ForgetFor("", agent, stillOffered)
 }
@@ -591,7 +591,7 @@ func (b *Book) ForgetFor(project, agent string, stillOffered []string) *errs.Err
 // AddProjectConnection records a newly paired project-scoped connection atomically.
 func (b *Book) AddProjectConnection(c Connection) *errs.Error {
 	if c.Project == "" {
-		return errs.New("validation_error", "project connection requires a project id", "pair inside an active Actumfile project")
+		return errs.New("validation_error", "project connection requires a project id", "pair inside an active Ostiofile project")
 	}
 	if e := CheckName(c.Name); e != nil {
 		return e
@@ -622,7 +622,7 @@ func (b *Book) AddProjectConnection(c Connection) *errs.Error {
 	c.Allowed, c.Denied = allowed, denied
 	return b.change(func(s *state, now time.Time) *errs.Error {
 		if s.connectionProject(c.Project, c.Name) >= 0 {
-			return errs.New("duplicate_name", "the name "+strconv.Quote(c.Name)+" is already paired in this project", "choose another --as name, or run actum unpair "+c.Name+" first")
+			return errs.New("duplicate_name", "the name "+strconv.Quote(c.Name)+" is already paired in this project", "choose another --as name, or run ostio unpair "+c.Name+" first")
 		}
 		if slices.ContainsFunc(s.Connections, func(x Connection) bool {
 			return x.KeyHash == c.KeyHash || (c.SessionHash != "" && x.SessionHash == c.SessionHash)
@@ -695,7 +695,7 @@ func (b *Book) UpdateProject(project, name string, allowed *[]string, limit *int
 	})
 }
 
-// SyncRole propagates an approved Actumfile role definition to all paired peers in project bound to role,
+// SyncRole propagates an approved Ostiofile role definition to all paired peers in project bound to role,
 // while strictly preserving each peer's local Denied actions and MaxPerHour cap.
 func (b *Book) SyncRole(project, role string, roleAllow []string, rolePerHour int) ([]string, *errs.Error) {
 	if project == "" || role == "" {

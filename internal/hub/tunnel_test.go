@@ -16,10 +16,10 @@ import (
 const fakeAddress = "https://made-up-name.trycloudflare.com"
 
 // The test program is also the fake cloudflared: it writes down how it was called, listens on a port for as long as
-// it lives, and behaves as ACTUM_FAKE_MODE says.
+// it lives, and behaves as OSTIO_FAKE_MODE says.
 func init() {
 	checkFirst = time.Hour // or a test would look up an address outside this computer
-	log := os.Getenv("ACTUM_FAKE_CLOUDFLARED")
+	log := os.Getenv("OSTIO_FAKE_CLOUDFLARED")
 	if log == "" || strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") != "cloudflared" {
 		return
 	}
@@ -31,7 +31,7 @@ func init() {
 	if os.WriteFile(log+".tmp", data, 0o600) != nil || os.Rename(log+".tmp", log) != nil {
 		os.Exit(1)
 	}
-	mode := os.Getenv("ACTUM_FAKE_MODE")
+	mode := os.Getenv("OSTIO_FAKE_MODE")
 	os.Stderr.WriteString("2026-12-25T10:00:00Z INF Requesting new quick Tunnel on trycloudflare.com...\n")
 	switch mode {
 	case "api":
@@ -79,8 +79,8 @@ func fakeCloudflared(t *testing.T, mode string) string {
 	}
 	log := filepath.Join(dir, "ran")
 	t.Setenv("PATH", dir)
-	t.Setenv("ACTUM_FAKE_CLOUDFLARED", log)
-	t.Setenv("ACTUM_FAKE_MODE", mode)
+	t.Setenv("OSTIO_FAKE_CLOUDFLARED", log)
+	t.Setenv("OSTIO_FAKE_MODE", mode)
 	return log
 }
 
@@ -318,8 +318,8 @@ func TestOpenNeedsToReachItself(t *testing.T) {
 func TestOpenNeedsTheKey(t *testing.T) {
 	t.Parallel()
 	c := newControlRig(t)
-	c.want(401, "POST", "/api/open", `{"url":"https://hub.invalid"}`, "X-Actum-Hub", "")
-	c.want(401, "DELETE", "/api/open", "", "X-Actum-Hub", "")
+	c.want(401, "POST", "/api/open", `{"url":"https://hub.invalid"}`, "X-Ostio-Hub", "")
+	c.want(401, "DELETE", "/api/open", "", "X-Ostio-Hub", "")
 	c.want(403, "POST", "/api/open", `{"url":"https://hub.invalid"}`, "Origin", "https://evil.example")
 	if c.state().Door != c.hub.address {
 		t.Fatal(c.state().Door)

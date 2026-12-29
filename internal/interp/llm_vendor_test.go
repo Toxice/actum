@@ -85,7 +85,7 @@ func TestLLMModelOrder(t *testing.T) {
 		{"", server + block, `LLM("a").model("local/some-org/some-model")`, "", "some-org/some-model"},
 	} {
 		claude.reqs, chat.reqs = nil, nil
-		t.Setenv("ACTUM_MODEL", c.env)
+		t.Setenv("OSTIO_MODEL", c.env)
 		call(t, vendorRT(t, claude, c.decls+one(c.chain)), "t", "")
 		sent := func(l *llmServer) string {
 			if len(l.reqs) == 0 {
@@ -103,7 +103,7 @@ func TestLLMKeysAndLimits(t *testing.T) {
 	chat := &chatFake{llmServer: llmServer{replies: [][2]any{chatReply("x")}}}
 	claude := &llmServer{replies: [][2]any{textReply("x")}}
 	base := chat.start(t)
-	t.Setenv("ACTUM_MODEL", "")
+	t.Setenv("OSTIO_MODEL", "")
 	t.Setenv("GROQ_KEY", "groq-test-key")
 	src := llmBlock("groq", base+"/", "GROQ_KEY") + llmBlock("local", base, "")
 	call(t, vendorRT(t, claude, src+one(`[LLM("a").model("groq/m")]`)), "t", "")
@@ -134,7 +134,7 @@ func TestLLMBuiltInVendorRequest(t *testing.T) {
 }
 
 func TestLLMVendorErrors(t *testing.T) {
-	t.Setenv("ACTUM_MODEL", "")
+	t.Setenv("OSTIO_MODEL", "")
 	claude := &llmServer{replies: [][2]any{textReply("x")}}
 	// a name built while running
 	rt := vendorRT(t, claude, `action "t" { description = "d", input { v: str "v" }, output = any, do { LLM("a").model("{input.v}/m") } }`)
@@ -154,7 +154,7 @@ func TestLLMVendorErrors(t *testing.T) {
 }
 
 func TestLLMVendorTypedRetry(t *testing.T) {
-	t.Setenv("ACTUM_MODEL", "")
+	t.Setenv("OSTIO_MODEL", "")
 	chat := &chatFake{llmServer: llmServer{replies: [][2]any{chatReply(`{"value":[{"name":"a","n":"x"}]}`), chatReply(`{"value":[{"name":"a","n":1}]}`)}}}
 	src := llmBlock("local", chat.start(t), "") + `server "s" { model = "local/m" }` + "\n" + ask("list<Row>", `LLM("rows")`)
 	rt := vendorRT(t, &llmServer{replies: [][2]any{textReply("x")}}, src)
@@ -168,7 +168,7 @@ func TestLLMVendorTypedRetry(t *testing.T) {
 }
 
 func TestLLMEveryKeyScrubbed(t *testing.T) {
-	t.Setenv("ACTUM_MODEL", "")
+	t.Setenv("OSTIO_MODEL", "")
 	t.Setenv("GROQ_KEY", "groq-test-key")
 	keys := []string{"claude-test-key", "openai-test-key", "gemini-test-key", "groq-test-key"}
 	chat := &chatFake{llmServer: llmServer{replies: [][2]any{{401, `{"error":{"message":"` + strings.Join(keys, " ") + `"}}`}}}}

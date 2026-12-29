@@ -186,7 +186,7 @@ func Agy() (string, error) {
 		return "", errors.New("the agy program of Antigravity is not installed")
 	}
 	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(path), ".exe") {
-		return "", errors.New("agy on the PATH is not an .exe (" + path + "), so Actum cannot use it: install Antigravity's own agy.exe")
+		return "", errors.New("agy on the PATH is not an .exe (" + path + "), so Ostio cannot use it: install Antigravity's own agy.exe")
 	}
 	return path, nil
 }
@@ -200,7 +200,7 @@ func pushAntigravity(ctx context.Context, p Push, text string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, agy, "agentapi", "send-message", "--title=Actum", p.Conversation, text)
+	cmd := exec.CommandContext(ctx, agy, "agentapi", "send-message", "--title=Ostio", p.Conversation, text)
 	cmd.Env = append(os.Environ(), "ANTIGRAVITY_LS_ADDRESS="+p.Address, "ANTIGRAVITY_CSRF_TOKEN="+p.Token)
 	if cmd.Run() != nil {
 		return errors.New("agy could not write to the session")

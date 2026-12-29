@@ -41,10 +41,10 @@ func (r *Real) askPeer(ctx context.Context, q AskRequest) (any, error) {
 	}
 	dir, err := peers.Dir()
 	if err != nil {
-		return nil, errs.New("internal_error", "cannot find the hub folder: "+err.Error(), "set ACTUM_HUB_DIR to the hub's folder")
+		return nil, errs.New("internal_error", "cannot find the hub folder: "+err.Error(), "set OSTIO_HUB_DIR to the hub's folder")
 	}
 
-	// Project-scoped lookup: if the .act file lives inside an approved Actumfile root, look up strictly in
+	// Project-scoped lookup: if the .act file lives inside an approved Ostiofile root, look up strictly in
 	// that project's peers (never leaking peers from another project). Fall back to global only outside any project.
 	projectID := projectForDir(dir, r.progDir)
 	peer, missing := peers.FindProject(dir, projectID, name)
@@ -57,7 +57,7 @@ func (r *Real) askPeer(ctx context.Context, q AskRequest) (any, error) {
 
 	if peer.Relay != "" {
 		if !seal.ValidPublic(peer.HubKey) {
-			return nil, errs.New("internal_error", "the stored hub_key of "+name+" is not valid", "pair again with: actum pair")
+			return nil, errs.New("internal_error", "the stored hub_key of "+name+" is not valid", "pair again with: ostio pair")
 		}
 		sender := r.relaySender
 		if sender == nil {
@@ -70,15 +70,15 @@ func (r *Real) askPeer(ctx context.Context, q AskRequest) (any, error) {
 			action: action,
 			now:    r.Now,
 		}
-		q.URL = "https://actum.invalid/agents/" + agent + "/" + action
+		q.URL = "https://ostio.invalid/agents/" + agent + "/" + action
 		q.Token, q.Basic, q.Now = peer.Key, "", true
-		q.Allow = func(h string) bool { return strings.EqualFold(h, "actum.invalid") }
+		q.Allow = func(h string) bool { return strings.EqualFold(h, "ostio.invalid") }
 		do = &retryAfter{Doer: relayDoer}
 	} else {
 		q.URL = peer.URL + "/agents/" + agent + "/" + action
 		home, err := url.Parse(q.URL)
 		if err != nil {
-			return nil, errs.New("internal_error", "the stored address of "+name+" is not a URL", "connect to it again in the hub: actum hub")
+			return nil, errs.New("internal_error", "the stored address of "+name+" is not a URL", "connect to it again in the hub: ostio hub")
 		}
 		q.Token, q.Basic, q.Now = peer.Key, "", true
 		q.Allow = func(h string) bool { return strings.EqualFold(h, home.Hostname()) }
@@ -96,7 +96,7 @@ func (r *Real) askPeer(ctx context.Context, q AskRequest) (any, error) {
 		c := *e
 		switch c.Status {
 		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
-			c.Code, c.Fix = "peer_refused", "ask "+name+" to allow this action in their hub, or connect again: actum hub"
+			c.Code, c.Fix = "peer_refused", "ask "+name+" to allow this action in their hub, or connect again: ostio hub"
 			c.Message = name + " does not let you use " + agent + "/" + action + ", or it is not running there"
 		case http.StatusTooManyRequests:
 			c.Code, c.Fix = "peer_refused", "wait a little and try again"
@@ -188,7 +188,7 @@ func (d *relayA2ADoer) Do(req *http.Request) (*http.Response, error) {
 	}
 	var rep sealedRPCReply
 	if err := json.Unmarshal(plainAns, &rep); err != nil || rep.Status == 0 {
-		e := errs.New("bad_response", "sealed reply from "+d.peer.Name+" was malformed", "update Actum on both computers")
+		e := errs.New("bad_response", "sealed reply from "+d.peer.Name+" was malformed", "update Ostio on both computers")
 		d.lastErr = e
 		return nil, e
 	}
@@ -251,7 +251,7 @@ func hide(v any, key string) any {
 }
 
 // projectForDir reads hubDir/projects.json and returns the project_id whose approved canonical root contains dir
-// (longest matching root wins), or "" when outside any approved Actumfile project.
+// (longest matching root wins), or "" when outside any approved Ostiofile project.
 func projectForDir(hubDir, dir string) string {
 	if hubDir == "" || dir == "" {
 		return ""

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/actumfile"
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/ostiofile"
 	"github.com/toxice/actum/internal/peers"
 	"github.com/toxice/actum/internal/relay"
 	"github.com/toxice/actum/internal/seal"
@@ -42,7 +42,7 @@ action "diff" {
 }
 `
 
-func writeProjectDir(t *testing.T, name, relayURL string) (*actumfile.Manifest, string) {
+func writeProjectDir(t *testing.T, name, relayURL string) (*ostiofile.Manifest, string) {
 	t.Helper()
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "tools"), 0o755); err != nil {
@@ -51,7 +51,7 @@ func writeProjectDir(t *testing.T, name, relayURL string) (*actumfile.Manifest, 
 	if err := os.WriteFile(filepath.Join(root, "tools", "repo.act"), []byte(testEchoAct), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	af := "actumfile 1\n" +
+	af := "ostiofile 1\n" +
 		`project "` + name + `" { description = "Test project" }` + "\n" +
 		`transport { relay = "` + relayURL + `" }` + "\n" +
 		`load { files = ["./tools/repo.act"] }` + "\n" +
@@ -62,12 +62,12 @@ func writeProjectDir(t *testing.T, name, relayURL string) (*actumfile.Manifest, 
 		`  sessions = ["backend", "reviewer"]` + "\n" +
 		`  per_hour = 120` + "\n" +
 		"}\n"
-	if err := os.WriteFile(filepath.Join(root, "Actumfile"), []byte(af), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "Ostiofile"), []byte(af), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m, es := actumfile.Load(filepath.Join(root, "Actumfile"), actumfile.Options{AllowInsecureLocalRelay: true})
+	m, es := ostiofile.Load(filepath.Join(root, "Ostiofile"), ostiofile.Options{AllowInsecureLocalRelay: true})
 	if len(es) > 0 || m == nil {
-		t.Fatalf("actumfile.Load: %v", es)
+		t.Fatalf("ostiofile.Load: %v", es)
 	}
 	return m, root
 }

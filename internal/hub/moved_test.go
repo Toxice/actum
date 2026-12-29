@@ -93,7 +93,7 @@ func TestMovedLinkBothWays(t *testing.T) {
 	if now := reached(t, b.dir); now != "alice "+a.s.URL {
 		t.Fatal(now)
 	}
-	// with "other", or for an agent that is not Actum, as before
+	// with "other", or for an agent that is not Ostio, as before
 	if _, e := a.hub.invite(inviteForm{Name: "carol", Other: true}); code(e) != "duplicate_name" {
 		t.Fatal(e)
 	}

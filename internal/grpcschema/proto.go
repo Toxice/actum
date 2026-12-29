@@ -55,7 +55,7 @@ func depth(b []byte) int {
 	return most
 }
 
-// position keeps only where a .proto is wrong. The compiler's words quote the file, which is not Actum source.
+// position keeps only where a .proto is wrong. The compiler's words quote the file, which is not Ostio source.
 func position(err error) error {
 	var at reporter.ErrorWithPos
 	switch {

@@ -1,7 +1,7 @@
 // Asks two AI models the same question and shows the answers side by side.
 // Needs ANTHROPIC_API_KEY, the key of the second vendor, and SECOND_MODEL in .env,
 // as vendor/model: openai/... (OPENAI_API_KEY), gemini/... (GEMINI_API_KEY) or ollama/... (no key).
-// Run: actum run second_opinion.act ask_both question="Is a tomato a fruit?"
+// Run: ostio run second_opinion.act ask_both question="Is a tomato a fruit?"
 server "second_opinion" { description = "One question, two models" }
 
 setting FIRST_MODEL = "claude-haiku-5-5"

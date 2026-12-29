@@ -25,7 +25,7 @@ func TestGRPCTargetRule(t *testing.T) {
 // TestGRPCSchemaRules: the body and the result are checked against a .proto file or the cache.
 func TestGRPCSchemaRules(t *testing.T) {
 	dir := t.TempDir()
-	if err := grpcschema.Save(filepath.Join(dir, ".actum", "grpc"), "h:1", grpctest.Set()); err != nil {
+	if err := grpcschema.Save(filepath.Join(dir, ".ostio", "grpc"), "h:1", grpctest.Set()); err != nil {
 		t.Fatal(err)
 	}
 	proto := `syntax = "proto3"; package p; enum K { A = 0; B = 1; } message In { K kind = 1; repeated In more = 2; map<string, int64> m = 3; } message Out { int64 n = 1; }

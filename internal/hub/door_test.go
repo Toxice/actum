@@ -516,7 +516,7 @@ func TestDoorAsk(t *testing.T) {
 	d := newDoorRig(t)
 	key := d.connected("dana", 0, "echo")
 	dir := t.TempDir()
-	t.Setenv("ACTUM_HUB_DIR", dir)
+	t.Setenv("OSTIO_HUB_DIR", dir)
 	if err := peers.Put(dir, peers.Reach{Name: "me", URL: d.s.URL, Key: key}); err != nil {
 		t.Fatal(err)
 	}

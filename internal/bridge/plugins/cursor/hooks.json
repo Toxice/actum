@@ -2,10 +2,10 @@
   "version": 1,
   "hooks": {
     "beforeSubmitPrompt": [
-      { "command": "\"{{ACTUM}}\" session-hook cursor beforeSubmitPrompt" }
+      { "command": "\"{{OSTIO}}\" session-hook cursor beforeSubmitPrompt" }
     ],
     "stop": [
-      { "command": "\"{{ACTUM}}\" session-hook cursor stop" }
+      { "command": "\"{{OSTIO}}\" session-hook cursor stop" }
     ]
   }
 }

@@ -1,4 +1,4 @@
-// Package relay implements Actum's stateless blind E2E relay protocol (relay/v1) and Go clients.
+// Package relay implements Ostio's stateless blind E2E relay protocol (relay/v1) and Go clients.
 // It forwards HPKE-sealed envelopes between hubs without decrypting payloads, holding peer keys,
 // logging envelope contents, or persisting state to disk.
 package relay

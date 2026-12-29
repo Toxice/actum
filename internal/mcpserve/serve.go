@@ -1,4 +1,4 @@
-// Package mcpserve serves an Actum program as an MCP server (design 5.6, 5.14): one tool per action, plus run_script in Code Mode.
+// Package mcpserve serves an Ostio program as an MCP server (design 5.6, 5.14): one tool per action, plus run_script in Code Mode.
 package mcpserve
 
 import (
@@ -17,7 +17,7 @@ import (
 
 // Build makes the MCP server for rt's program. Every result and error text goes through rt.ScrubText.
 func Build(rt *interp.Runtime) *mcp.Server {
-	name := "actum"
+	name := "ostio"
 	if s := rt.Prog.Server; s != nil && s.Name != "" {
 		name = s.Name
 	}
@@ -48,7 +48,7 @@ func handler(rt *interp.Runtime, call func(context.Context, *value.Object) (any,
 	return func(ctx context.Context, req *mcp.CallToolRequest) (res *mcp.CallToolResult, _ error) {
 		defer func() {
 			if r := recover(); r != nil {
-				res = errorResult(rt, errs.New("internal_error", fmt.Sprintf("internal panic: %v", r), "this is a bug in actum; report it together with the call that caused it"))
+				res = errorResult(rt, errs.New("internal_error", fmt.Sprintf("internal panic: %v", r), "this is a bug in ostio; report it together with the call that caused it"))
 			}
 		}()
 		args, err := decodeArgs(req.Params.Arguments)

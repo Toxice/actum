@@ -1,4 +1,4 @@
-"""Turn docs/icon.ico into the Windows resource that `go build` links into actum.exe by itself.
+"""Turn docs/icon.ico into the Windows resource that `go build` links into ostio.exe by itself.
 
 Run it after changing the icon: python scripts/icon.py
 """
@@ -43,4 +43,4 @@ coff = struct.pack("<HHIIIHH", 0x8664, 1, 0, at + len(section) + 10 * len(relocs
 coff += struct.pack("<8sIIIIIIHHI", b".rsrc", 0, 0, len(section), at, at + len(section), 0, len(relocs), 0, 0x40000040)
 coff += section + b"".join(struct.pack("<IIH", r, 0, 3) for r in relocs)  # 3: relative to the image base
 coff += struct.pack("<8sIhHBB", b".rsrc", 0, 1, 0, 3, 0) + struct.pack("<I", 4)
-(root / "cmd/actum/icon_windows_amd64.syso").write_bytes(coff)
+(root / "cmd/ostio/icon_windows_amd64.syso").write_bytes(coff)

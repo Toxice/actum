@@ -1,4 +1,4 @@
-// Package deploy writes the Dockerfile and ignore files for `actum deploy` and runs the Railway CLI. It never reads .env values.
+// Package deploy writes the Dockerfile and ignore files for `ostio deploy` and runs the Railway CLI. It never reads .env values.
 package deploy
 
 import (
@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
 	"github.com/toxice/actum/internal/program"
@@ -28,10 +29,10 @@ var runCmd = func(c *exec.Cmd) error { return c.Run() }
 // The first character may not be "-", or sh would read the name as a flag.
 var entryPat = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._/-]*$`)
 
-const cmdTemplate = `CMD ["sh", "-c", "actum serve %s --http 0.0.0.0:${PORT:-8080}"]`
+const cmdTemplate = `CMD ["sh", "-c", "ostio serve %s --http 0.0.0.0:${PORT:-8080}"]`
 
-// ignoreText keeps secrets and the local store out of the build context. actum-linux is not listed: the local-binary variant needs it.
-const ignoreText = "**/.env\n**/[.][eE][nN][vV]\n.actum/\n**/.actum/\n"
+// ignoreText keeps secrets and the local store out of the build context. ostio-linux is not listed: the local-binary variant needs it.
+const ignoreText = "**/.env\n**/[.][eE][nN][vV]\n.ostio/\n**/.ostio/\n**/." + disk.OldName + "/\n"
 
 // writeNew creates path with text unless it already exists. It reports whether it wrote the file.
 func writeNew(path, text string) (bool, error) {
@@ -53,9 +54,9 @@ func writeNew(path, text string) (bool, error) {
 }
 
 // WriteDockerfile writes dir/Dockerfile for the entry file (a name relative to dir). It reports false and
-// leaves the file alone when a Dockerfile already exists. Otherwise it needs the local actum-linux binary in dir
+// leaves the file alone when a Dockerfile already exists. Otherwise it needs the local ostio-linux binary in dir
 // (scripts/build.sh makes it) and stops with missing_binary when that is absent.
-// shortcut: no Dockerfile that builds actum itself; restore the `go install github.com/toxice/actum/cmd/actum@latest` variant once the module is published.
+// shortcut: no Dockerfile that builds ostio itself; restore the `go install github.com/toxice/actum/cmd/ostio@latest` variant once the module is published.
 func WriteDockerfile(dir, entry string) (bool, error) {
 	if !entryPat.MatchString(entry) {
 		return false, errs.New("bad_entry",
@@ -65,20 +66,20 @@ func WriteDockerfile(dir, entry string) (bool, error) {
 	if _, err := os.Stat(filepath.Join(dir, "Dockerfile")); err == nil {
 		return false, nil
 	}
-	if _, err := os.Stat(filepath.Join(dir, "actum-linux")); err != nil {
-		return false, errs.New("missing_binary", "there is no actum-linux next to "+entry+", and actum is not published yet, so Railway cannot build it",
-			"run scripts/build.sh and copy dist/actum-linux next to "+entry+", then run deploy again")
+	if _, err := os.Stat(filepath.Join(dir, "ostio-linux")); err != nil {
+		return false, errs.New("missing_binary", "there is no ostio-linux next to "+entry+", and ostio is not published yet, so Railway cannot build it",
+			"run scripts/build.sh and copy dist/ostio-linux next to "+entry+", then run deploy again")
 	}
 	text := "FROM alpine:3.21\n" +
-		"COPY actum-linux /usr/local/bin/actum\n" +
-		"RUN chmod +x /usr/local/bin/actum\n" +
+		"COPY ostio-linux /usr/local/bin/ostio\n" +
+		"RUN chmod +x /usr/local/bin/ostio\n" +
 		"WORKDIR /app\n" +
 		"COPY . .\n" +
-		"ENV ACTUM_DATA_DIR=/data\n" + fmt.Sprintf(cmdTemplate, entry) + "\n"
+		"ENV OSTIO_DATA_DIR=/data\n" + fmt.Sprintf(cmdTemplate, entry) + "\n"
 	return writeNew(filepath.Join(dir, "Dockerfile"), text)
 }
 
-// WriteIgnoreFiles writes dir/.dockerignore and dir/.railwayignore, each only if absent, so .env and .actum/
+// WriteIgnoreFiles writes dir/.dockerignore and dir/.railwayignore, each only if absent, so .env and .ostio/
 // are neither copied into the image nor uploaded. It returns the names it wrote.
 func WriteIgnoreFiles(dir string) ([]string, error) {
 	var wrote []string
@@ -197,9 +198,9 @@ func ignored(rules, rel string, docker bool) bool {
 }
 
 // Variables lists the Railway variables to set, sorted: declared secrets, settings with no default (the server
-// does not start without them), the key of the server block's model and ACTUM_TOKEN. It never reads a value.
+// does not start without them), the key of the server block's model and OSTIO_TOKEN. It never reads a value.
 func Variables(p *program.Program) []string {
-	set := map[string]bool{"ACTUM_TOKEN": true}
+	set := map[string]bool{"OSTIO_TOKEN": true}
 	for name := range p.Secrets {
 		set[name] = true
 	}
@@ -228,11 +229,11 @@ const VolumeCommand = "railway volume add --mount-path /data"
 func Instructions(p *program.Program) string {
 	names := Variables(p)
 	var b strings.Builder
-	b.WriteString("Next steps for Railway. actum never reads or prints the values; you set them.\n")
+	b.WriteString("Next steps for Railway. ostio never reads or prints the values; you set them.\n")
 	b.WriteString("1. Set these variables (dashboard, or railway variable set NAME=<value>):\n")
 	for _, n := range names {
-		if n == "ACTUM_TOKEN" {
-			b.WriteString("     ACTUM_TOKEN  required: the server binds 0.0.0.0, so every request must send this token\n")
+		if n == "OSTIO_TOKEN" {
+			b.WriteString("     OSTIO_TOKEN  required: the server binds 0.0.0.0, so every request must send this token\n")
 		} else {
 			b.WriteString("     " + n + "\n")
 		}

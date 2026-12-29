@@ -23,7 +23,7 @@ import (
 const (
 	defaultGitHubAPI    = "https://api.github.com"
 	defaultGitHubUpload = "https://uploads.github.com"
-	defaultDropTag      = "actum-drops"
+	defaultDropTag      = "ostio-drops"
 )
 
 var repoNameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
@@ -38,7 +38,7 @@ func validOwnerRepo(s string) bool {
 type GitHubConfig struct {
 	Name       string
 	Repo       string // "owner/repo" (may be empty if only calling CreateRepo)
-	Tag        string // default "actum-drops"
+	Tag        string // default "ostio-drops"
 	Private    bool
 	Token      string
 	APIBase    string // default https://api.github.com
@@ -92,7 +92,7 @@ func (g *GitHubStore) Name() string { return g.cfg.Name }
 func (g *GitHubStore) Kind() string { return "github" }
 
 func (g *GitHubStore) setHeaders(req *http.Request, accept string) {
-	req.Header.Set("User-Agent", "actum-file-sharing/1")
+	req.Header.Set("User-Agent", "ostio-file-sharing/1")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	if accept != "" {
 		req.Header.Set("Accept", accept)
@@ -123,7 +123,7 @@ func (g *GitHubStore) CreateRepo(ctx context.Context, name string, private bool)
 	}
 	body, _ := json.Marshal(map[string]any{
 		"name":        name,
-		"description": "Actum end-to-end encrypted file drops",
+		"description": "Ostio end-to-end encrypted file drops",
 		"private":     private,
 		"auto_init":   true,
 	})
@@ -253,8 +253,8 @@ func (g *GitHubStore) ensureRelease(ctx context.Context) (int64, *errs.Error) {
 	// 2. Create the rolling drop release.
 	createBody, _ := json.Marshal(map[string]any{
 		"tag_name": tag,
-		"name":     "Actum Encrypted Drops",
-		"body":     "Rolling container for Actum end-to-end encrypted file transfer chunks.",
+		"name":     "Ostio Encrypted Drops",
+		"body":     "Rolling container for Ostio end-to-end encrypted file transfer chunks.",
 		"draft":    false,
 	})
 	cReq, err := http.NewRequestWithContext(ctx, http.MethodPost, g.apiBase+"/repos/"+repo+"/releases", bytes.NewReader(createBody))
@@ -411,7 +411,7 @@ func ghAPIError(status int, body []byte, action string) *errs.Error {
 	switch status {
 	case http.StatusUnauthorized:
 		code = "unauthorized"
-		fix = "run `gh auth login` or update your GitHub token in actum storage"
+		fix = "run `gh auth login` or update your GitHub token in ostio storage"
 	case http.StatusForbidden:
 		code = "forbidden"
 		fix = "ensure your GitHub token has Contents (and Administration for repo creation) access"

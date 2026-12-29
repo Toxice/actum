@@ -9,7 +9,7 @@ import (
 	"github.com/toxice/actum/internal/program"
 )
 
-// Targets lists all supported `--target` values for `actum hooks print`.
+// Targets lists all supported `--target` values for `ostio hooks print`.
 var Targets = []string{"claude-code", "gemini-cli", "codex", "cursor", "antigravity"}
 
 // SnippetFor builds the hook configuration snippet and user paste instructions for target.
@@ -153,5 +153,5 @@ func antigravitySnippet(p *program.Program, exe, file string) []byte {
 			Timeout: int((p.Limit(a) + grace + 30*time.Second) / time.Second),
 		})
 	}
-	return encodeIndented(map[string]any{"actum": byEvent})
+	return encodeIndented(map[string]any{"ostio": byEvent})
 }

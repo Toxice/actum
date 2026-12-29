@@ -23,7 +23,7 @@ import (
 func realRT(t *testing.T, src string, dotenv map[string]string) *Runtime {
 	t.Helper()
 	p := load(t, src)
-	rt := New(p, host.NewReal(filepath.Join(p.Dir, ".actum"), dotenv))
+	rt := New(p, host.NewReal(filepath.Join(p.Dir, ".ostio"), dotenv))
 	rt.Log = &bytes.Buffer{}
 	t.Cleanup(func() { rt.Close() })
 	return rt

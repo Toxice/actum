@@ -123,7 +123,7 @@ func (f *frame) eval1(x ast.Expr) (any, *errs.Error) {
 		}
 		return g.eval(x.Body)
 	}
-	return nil, errs.New("internal_error", fmt.Sprintf("unknown expression %T", x), "report this as a bug in actum")
+	return nil, errs.New("internal_error", fmt.Sprintf("unknown expression %T", x), "report this as a bug in ostio")
 }
 
 // chain runs head.step().step(): each step gets the value before it as _, and names live in this chain.
@@ -297,7 +297,7 @@ func shape(s *ast.Step, spec steps.Spec) *errs.Error {
 		}
 	}
 	if n < spec.Min || spec.Max >= 0 && n > spec.Max {
-		return errs.New("type_error", s.Name+" does not take "+strconv.Itoa(n)+" arguments", "check the step's arguments with: actum guide")
+		return errs.New("type_error", s.Name+" does not take "+strconv.Itoa(n)+" arguments", "check the step's arguments with: ostio guide")
 	}
 	for _, o := range s.Opts {
 		if os, ok := steps.Lookup(o.Name); ok {
@@ -335,7 +335,7 @@ func (f *frame) apply(s *ast.Step) (any, *errs.Error) {
 	}
 	fn := effects[s.Name]
 	if fn == nil {
-		return nil, errs.New("internal_error", s.Name+" is not built yet", "use a step this version of actum has")
+		return nil, errs.New("internal_error", s.Name+" is not built yet", "use a step this version of ostio has")
 	}
 	return fn(f, s)
 }

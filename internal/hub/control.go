@@ -112,7 +112,7 @@ type Reachable struct {
 	Again   bool   `json:"again,omitempty"`         // as in Connected
 }
 
-// Invitation is what POST /api/invites answers: a link, or for an agent that is not Actum a key and where to use it.
+// Invitation is what POST /api/invites answers: a link, or for an agent that is not Ostio a key and where to use it.
 type Invitation struct {
 	Link      string    `json:"link,omitempty"`
 	Moved     bool      `json:"moved,omitempty"` // the link is for someone connected already: a changed address
@@ -193,7 +193,7 @@ func (h *Hub) control() http.Handler {
 	keyed := func(pattern string, f http.HandlerFunc) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if !h.hasControlKey(r) {
-				refuse(w, http.StatusUnauthorized, "unauthorized", "no valid hub key", "use the actum command or the Actum app")
+				refuse(w, http.StatusUnauthorized, "unauthorized", "no valid hub key", "use the ostio command or the Ostio app")
 				return
 			}
 			changes := r.Method != http.MethodGet && r.Method != http.MethodHead
@@ -306,7 +306,7 @@ func (h *Hub) control() http.Handler {
 		header.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
 		header.Set("X-Content-Type-Options", "nosniff")
 		header.Set("Referrer-Policy", "no-referrer")
-		header.Set("Actum-Hub", "1") // so that a second hub can tell what has its port
+		header.Set("Ostio-Hub", "1") // so that a second hub can tell what has its port
 		// one origin, and no name of someone else's that points here
 		if r.Host != host {
 			refuse(w, http.StatusForbidden, "forbidden_host", "the hub answers only as "+host, "use "+h.origin())
@@ -326,12 +326,12 @@ func (h *Hub) refuseStopping(w http.ResponseWriter) bool {
 	if !h.stopping.Load() {
 		return false
 	}
-	refuse(w, http.StatusServiceUnavailable, "hub_stopping", "the hub is stopping", "start it again: actum hub")
+	refuse(w, http.StatusServiceUnavailable, "hub_stopping", "the hub is stopping", "start it again: ostio hub")
 	return true
 }
 
 func (h *Hub) hasControlKey(r *http.Request) bool {
-	key := r.Header.Get("X-Actum-Hub")
+	key := r.Header.Get("X-Ostio-Hub")
 	return key != "" && same(key, h.key)
 }
 
@@ -340,7 +340,7 @@ func noOrigin(w http.ResponseWriter, r *http.Request) bool {
 	if len(r.Header.Values("Origin")) == 0 {
 		return true
 	}
-	refuse(w, http.StatusForbidden, "forbidden_origin", "a web page cannot use the hub", "use the actum command or the Actum app")
+	refuse(w, http.StatusForbidden, "forbidden_origin", "a web page cannot use the hub", "use the ostio command or the Ostio app")
 	return false
 }
 

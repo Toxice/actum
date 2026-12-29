@@ -19,7 +19,7 @@ const maxResult = 1 << 20
 
 var scriptTimeout = 30 * time.Second // a var so a test can shorten it
 
-const codeModeIntro = `Run one Actum chain that calls this server's actions. The code is exactly a do body: head.step().step(), with no blocks around it. Actions are steps, next to the lowercase steps (map, filter, then, as ...); map calls several at once. There are no effect steps and no secrets: the outside world is reached only through the actions. The value of the chain is the result. Actions:`
+const codeModeIntro = `Run one Ostio chain that calls this server's actions. The code is exactly a do body: head.step().step(), with no blocks around it. Actions are steps, next to the lowercase steps (map, filter, then, as ...); map calls several at once. There are no effect steps and no secrets: the outside world is reached only through the actions. The value of the chain is the result. Actions:`
 
 func addRunScript(srv *mcp.Server, rt *interp.Runtime) {
 	var sigs []string
@@ -31,7 +31,7 @@ func addRunScript(srv *mcp.Server, rt *interp.Runtime) {
 		Description: codeModeIntro + "\n\n" + strings.Join(sigs, "\n") + "\n\n" + guide.Short(),
 		InputSchema: map[string]any{
 			"type":       "object",
-			"properties": map[string]any{"code": map[string]any{"type": "string", "description": "One Actum chain"}},
+			"properties": map[string]any{"code": map[string]any{"type": "string", "description": "One Ostio chain"}},
 			"required":   []string{"code"},
 		},
 		Annotations: &mcp.ToolAnnotations{},

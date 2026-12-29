@@ -14,14 +14,15 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 
+	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/errs"
 )
 
 // maxSchema bounds a cache file.
 const maxSchema = 10 << 20
 
-// CacheDir is where the program in dir keeps what `actum types --grpc` fetched.
-func CacheDir(dir string) string { return filepath.Join(dir, ".actum", "grpc") }
+// CacheDir is where the program in dir keeps what `ostio types --grpc` fetched.
+func CacheDir(dir string) string { return filepath.Join(disk.DataDir(dir), "grpc") }
 
 // cacheFile is <host>_<port>.binpb; the colons of an IPv6 address are not allowed in a Windows file name.
 func cacheFile(dir, addr string) string {
@@ -72,7 +73,7 @@ func LoadCache(dir, addr string) (*protoregistry.Files, *errs.Error) {
 }
 
 func refresh(addr string) string {
-	return "run: actum types file.act --grpc grpcs://" + addr + " --refresh (grpc:// for plain text)"
+	return "run: ostio types file.act --grpc grpcs://" + addr + " --refresh (grpc:// for plain text)"
 }
 
 // Save writes the cached schema of addr. It holds descriptors only.
@@ -137,7 +138,7 @@ func Method(files *protoregistry.Files, service, method, fix string) (protorefle
 	return nil, errs.New("grpc_error", service+" has no method "+method, "its methods are: "+strings.Join(names, ", ")+"; "+fix)
 }
 
-// Find is the method as `actum check` knows it, with no network. false means there is no source for it.
+// Find is the method as `ostio check` knows it, with no network. false means there is no source for it.
 func Find(protoDir, protoPath, cacheDir, addr, service, method string) (protoreflect.MethodDescriptor, bool, *errs.Error) {
 	files, err := Source(protoDir, protoPath, cacheDir, addr, service)
 	if err != nil || files == nil {

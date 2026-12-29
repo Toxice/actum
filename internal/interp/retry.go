@@ -213,7 +213,7 @@ func (f *frame) hostErr(err error) *errs.Error {
 		}
 		return errs.New("timeout", "the call ran out of time", "raise the limit with timeout(2m), or ask for less")
 	}
-	return errs.New("internal_error", err.Error(), "report this as a bug in actum")
+	return errs.New("internal_error", err.Error(), "report this as a bug in ostio")
 }
 
 // logLine writes one line to the runtime log (stderr by default, never stdout).

@@ -146,7 +146,7 @@ func TestSnippet(t *testing.T) {
   match = "files/delete.*"
   fail = open`, `NOTE("x")`)+block("c", stop, `DENY("x")`)+block("e", `on = before_tool
   match = "Edit|Write"`, `DENY("x")`))
-	got := string(Snippet(p, `C:\Program Files\actum.exe`, `C:\my hooks\h.act`))
+	got := string(Snippet(p, `C:\Program Files\ostio.exe`, `C:\my hooks\h.act`))
 	var doc struct {
 		Hooks map[string][]struct {
 			Matcher *string          `json:"matcher"`
@@ -165,14 +165,14 @@ func TestSnippet(t *testing.T) {
 	}
 	h := before[0].Hooks[0]
 	args, _ := json.Marshal(h["args"])
-	if h["type"] != "command" || h["command"] != `C:\Program Files\actum.exe` || string(args) != `["hook","C:\\my hooks\\h.act","a"]` {
+	if h["type"] != "command" || h["command"] != `C:\Program Files\ostio.exe` || string(args) != `["hook","C:\\my hooks\\h.act","a"]` {
 		t.Errorf("exec form:\n%s", got)
 	}
 	if h["onFailure"] != "block" || after[0].Hooks[0]["onFailure"] != nil || stops[0].Hooks[0]["onFailure"] != nil {
 		t.Errorf("onFailure:\n%s", got)
 	}
 	if h["timeout"].(float64) <= 60 {
-		t.Errorf("Claude Code must wait longer than Actum's 60 s:\n%s", got)
+		t.Errorf("Claude Code must wait longer than Ostio's 60 s:\n%s", got)
 	}
 }
 
@@ -187,7 +187,7 @@ func TestSnippetForTargets(t *testing.T) {
 		{"cursor", "preToolUse", "hooks.json"},
 		{"antigravity", "PreToolUse", "Antigravity"},
 	} {
-		out, note, err := SnippetFor(tc.target, p, `/usr/local/bin/actum`, `/tmp/guard.act`)
+		out, note, err := SnippetFor(tc.target, p, `/usr/local/bin/ostio`, `/tmp/guard.act`)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.target, err)
 		}
@@ -195,7 +195,7 @@ func TestSnippetForTargets(t *testing.T) {
 			t.Errorf("%s:\nout=%s\nnote=%s", tc.target, out, note)
 		}
 	}
-	if _, _, err := SnippetFor("unknown-harness", p, "actum", "h.act"); err == nil || !strings.Contains(err.Error(), "gemini-cli") {
+	if _, _, err := SnippetFor("unknown-harness", p, "ostio", "h.act"); err == nil || !strings.Contains(err.Error(), "gemini-cli") {
 		t.Fatalf("expected error listing targets, got %v", err)
 	}
 }

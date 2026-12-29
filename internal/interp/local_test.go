@@ -16,9 +16,9 @@ import (
 	"github.com/toxice/actum/internal/host"
 )
 
-// TestLocalHelper is not a test: RUN starts this binary again with ACTUM_HELPER set.
+// TestLocalHelper is not a test: RUN starts this binary again with OSTIO_HELPER set.
 func TestLocalHelper(t *testing.T) {
-	switch os.Getenv("ACTUM_HELPER") {
+	switch os.Getenv("OSTIO_HELPER") {
 	case "echo":
 		wd, _ := os.Getwd()
 		in, _ := io.ReadAll(os.Stdin)
@@ -26,7 +26,7 @@ func TestLocalHelper(t *testing.T) {
 		os.Exit(0)
 	case "env": // which of these names the child can see
 		out := "set:"
-		for _, n := range []string{"STRIPE_KEY", "FORM_TOKEN", "ACTUM_TOKEN", "ACTUM_A2A_TOKEN", "ANTHROPIC_API_KEY", "TOK", "Mixed_Case_Key", "PLAIN_VAR"} {
+		for _, n := range []string{"STRIPE_KEY", "FORM_TOKEN", "OSTIO_TOKEN", "OSTIO_A2A_TOKEN", "ANTHROPIC_API_KEY", "TOK", "Mixed_Case_Key", "PLAIN_VAR"} {
 			if os.Getenv(n) != "" {
 				out += " " + n
 			}
@@ -41,7 +41,7 @@ func TestLocalHelper(t *testing.T) {
 
 // helper is a RUN of this test binary in the given mode, with opts after it.
 func helper(mode, opts string) string {
-	return `RUN(` + strconv.Quote(filepath.ToSlash(os.Args[0])) + `, ["-test.run=^TestLocalHelper$"]).env({ACTUM_HELPER: "` + mode + `", TOK: TOK})` + opts
+	return `RUN(` + strconv.Quote(filepath.ToSlash(os.Args[0])) + `, ["-test.run=^TestLocalHelper$"]).env({OSTIO_HELPER: "` + mode + `", TOK: TOK})` + opts
 }
 
 // folder writes t.act and the given files into one temp folder and builds a real runtime there.
@@ -59,7 +59,7 @@ func folder(t *testing.T, src string, files map[string]string) (*Runtime, string
 	path := filepath.Join(dir, "t.act")
 	os.WriteFile(path, []byte(src), 0o644)
 	p := loadFile(t, path)
-	rt := New(p, host.NewReal(filepath.Join(dir, ".actum"), map[string]string{"TOK": "tok-123"}))
+	rt := New(p, host.NewReal(filepath.Join(dir, ".ostio"), map[string]string{"TOK": "tok-123"}))
 	rt.Log = io.Discard
 	return rt, dir
 }

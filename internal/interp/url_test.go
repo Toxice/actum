@@ -30,7 +30,7 @@ func uriServer(t *testing.T) (*httptest.Server, func() []string) {
 	}
 }
 
-// lit writes v as an Actum string literal.
+// lit writes v as an Ostio string literal.
 func lit(v string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "{", `\{`).Replace(v) + `"`
 }

@@ -1,4 +1,4 @@
-package actum_test
+package ostio_test
 
 import (
 	"os"
@@ -14,7 +14,7 @@ func TestThirdPartyLicenses(t *testing.T) {
 	file := readText(t, "THIRD_PARTY_LICENSES.md")
 	modules := map[string]string{} // "path version" -> folder
 	for _, goos := range []string{"windows", "linux", "darwin"} {
-		cmd := exec.Command("go", "list", "-deps", "-f", "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}|{{.Dir}}{{end}}{{end}}", "./cmd/actum")
+		cmd := exec.Command("go", "list", "-deps", "-f", "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}|{{.Dir}}{{end}}{{end}}", "./cmd/ostio")
 		cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH=amd64", "CGO_ENABLED=0")
 		out, err := cmd.Output()
 		if err != nil {

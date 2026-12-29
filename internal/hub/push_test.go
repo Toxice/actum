@@ -15,9 +15,9 @@ import (
 
 // The test program is also the fake agy: it writes down how it was run.
 func init() {
-	if out := os.Getenv("ACTUM_FAKE_AGY"); out != "" {
+	if out := os.Getenv("OSTIO_FAKE_AGY"); out != "" {
 		got := append(os.Args[1:], os.Getenv("ANTIGRAVITY_LS_ADDRESS"), os.Getenv("ANTIGRAVITY_CSRF_TOKEN"))
-		if os.WriteFile(out, []byte(strings.Join(got, "\x00")), 0o600) != nil || os.Getenv("ACTUM_FAKE_AGY_FAIL") != "" {
+		if os.WriteFile(out, []byte(strings.Join(got, "\x00")), 0o600) != nil || os.Getenv("OSTIO_FAKE_AGY_FAIL") != "" {
 			os.Stderr.WriteString(os.Getenv("ANTIGRAVITY_CSRF_TOKEN"))
 			os.Exit(1)
 		}
@@ -50,7 +50,7 @@ func TestPushAntigravity(t *testing.T) {
 	}
 	out := filepath.Join(dir, "got")
 	t.Setenv("PATH", dir)
-	t.Setenv("ACTUM_FAKE_AGY", out)
+	t.Setenv("OSTIO_FAKE_AGY", out)
 	p := Push{Address: "127.0.0.1:5555", Token: "very-secret-token", Conversation: "ab-12"}
 	if err := pushAntigravity(context.Background(), p, "[x] hello\nthere"); err != nil {
 		t.Fatal(err)
@@ -59,14 +59,14 @@ func TestPushAntigravity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"agentapi", "send-message", "--title=Actum", "ab-12", "[x] hello\nthere", p.Address, p.Token}
+	want := []string{"agentapi", "send-message", "--title=Ostio", "ab-12", "[x] hello\nthere", p.Address, p.Token}
 	if string(got) != strings.Join(want, "\x00") {
 		t.Fatalf("got %q", got)
 	}
 	if os.Getenv("ANTIGRAVITY_CSRF_TOKEN") == p.Token {
 		t.Fatal("the hub's own environment was changed")
 	}
-	t.Setenv("ACTUM_FAKE_AGY_FAIL", "1")
+	t.Setenv("OSTIO_FAKE_AGY_FAIL", "1")
 	err = pushAntigravity(context.Background(), p, "x")
 	if err == nil || strings.Contains(err.Error(), p.Token) || strings.Contains(err.Error(), p.Address) {
 		t.Fatalf("error %v", err)

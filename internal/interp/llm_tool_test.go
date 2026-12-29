@@ -44,7 +44,7 @@ func (l *llmServer) start(t *testing.T) {
 		io.WriteString(w, rep[1].(string))
 	}))
 	t.Cleanup(srv.Close)
-	t.Setenv("ACTUM_ANTHROPIC_URL", srv.URL)
+	t.Setenv("OSTIO_ANTHROPIC_URL", srv.URL)
 }
 
 func textReply(s string) [2]any {
@@ -65,7 +65,7 @@ func llmRT(t *testing.T, l *llmServer, src string) *Runtime {
 	t.Helper()
 	l.start(t)
 	t.Setenv("ANTHROPIC_API_KEY", testKey)
-	t.Setenv("ACTUM_MODEL", os.Getenv("ACTUM_TEST_MODEL"))
+	t.Setenv("OSTIO_MODEL", os.Getenv("OSTIO_TEST_MODEL"))
 	rt := newRT(t, src, host.NewReal(t.TempDir(), nil))
 	rt.SetRetrySleep(func(time.Duration) {})
 	return rt
@@ -93,7 +93,7 @@ func TestLLMText(t *testing.T) {
 
 func TestLLMModelChoice(t *testing.T) {
 	l := &llmServer{replies: [][2]any{textReply("x")}}
-	t.Setenv("ACTUM_TEST_MODEL", "model-from-env")
+	t.Setenv("OSTIO_TEST_MODEL", "model-from-env")
 	rt := llmRT(t, l, one(`[LLM("a"), LLM("b").model("model-from-arg")]`))
 	call(t, rt, "t", "")
 	if len(l.reqs) != 2 || l.reqs[0]["model"] != "model-from-env" || l.reqs[1]["model"] != "model-from-arg" || l.reqs[0]["max_tokens"] != float64(1024) {
@@ -180,7 +180,7 @@ func TestLLMMismatchErrorScrubbed(t *testing.T) {
 func TestLLMMissingKey(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	os.Unsetenv("ANTHROPIC_API_KEY")
-	t.Setenv("ACTUM_ANTHROPIC_URL", "http://127.0.0.1:1") // never the real API
+	t.Setenv("OSTIO_ANTHROPIC_URL", "http://127.0.0.1:1") // never the real API
 	err := llmErr(t, newRT(t, one(`LLM("hi")`), host.NewReal(t.TempDir(), nil)))
 	if err.Code != "missing_secret" || !strings.Contains(err.Fix, "ANTHROPIC_API_KEY") {
 		t.Fatalf("err = %+v", err)
@@ -325,7 +325,7 @@ func TestToolRetryNeedsSafe(t *testing.T) {
 
 // TestMCPHelper is the child process of TestMCPStdioEndToEnd: a go-sdk server on stdio.
 func TestMCPHelper(t *testing.T) {
-	if os.Getenv("ACTUM_MCP_HELPER") != "1" {
+	if os.Getenv("OSTIO_MCP_HELPER") != "1" {
 		t.Skip("child process of the MCP test")
 	}
 	type in struct {
@@ -342,7 +342,7 @@ func TestMCPHelper(t *testing.T) {
 }
 
 func TestToolStdioEndToEnd(t *testing.T) {
-	t.Setenv("ACTUM_MCP_HELPER", "1")
+	t.Setenv("OSTIO_MCP_HELPER", "1")
 	exe := filepath.ToSlash(os.Args[0])
 	src := fmt.Sprintf("mcp \"h\" { stdio = \"'%s' -test.run=^TestMCPHelper$\" }\n", exe) +
 		one(`["Dana", "Avi"].map(TOOL("h/greet", {name: _}).get("greeting")).limit(1)`)

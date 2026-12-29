@@ -99,7 +99,7 @@ type tmRule struct {
 
 func loadGrammar(t *testing.T) tmGrammar {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("syntaxes", "actum.tmLanguage.json"))
+	data, err := os.ReadFile(filepath.Join("syntaxes", "ostio.tmLanguage.json"))
 	if err != nil {
 		t.Fatalf("read grammar: %v", err)
 	}
@@ -119,11 +119,11 @@ func TestManifest(t *testing.T) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		t.Fatalf("parse package.json: %v", err)
 	}
-	if m.Name != "actum" {
-		t.Errorf("name = %q, want %q", m.Name, "actum")
+	if m.Name != "ostio" {
+		t.Errorf("name = %q, want %q", m.Name, "ostio")
 	}
-	if m.DisplayName != "Actum" {
-		t.Errorf("displayName = %q, want %q", m.DisplayName, "Actum")
+	if m.DisplayName != "Ostio" {
+		t.Errorf("displayName = %q, want %q", m.DisplayName, "Ostio")
 	}
 	if m.Version == "" {
 		t.Error("version must be set")
@@ -150,8 +150,8 @@ func TestManifest(t *testing.T) {
 		t.Fatalf("languages count = %d, want 1", len(m.Contributes.Languages))
 	}
 	lang := m.Contributes.Languages[0]
-	if lang.ID != "actum" {
-		t.Errorf("language id = %q, want %q", lang.ID, "actum")
+	if lang.ID != "ostio" {
+		t.Errorf("language id = %q, want %q", lang.ID, "ostio")
 	}
 	if !slices.Contains(lang.Extensions, ".act") {
 		t.Errorf("extensions = %v, want .act", lang.Extensions)
@@ -185,11 +185,11 @@ func TestManifest(t *testing.T) {
 		t.Fatalf("grammars count = %d, want 1", len(m.Contributes.Grammars))
 	}
 	gr := m.Contributes.Grammars[0]
-	if gr.Language != "actum" {
-		t.Errorf("grammar language = %q, want %q", gr.Language, "actum")
+	if gr.Language != "ostio" {
+		t.Errorf("grammar language = %q, want %q", gr.Language, "ostio")
 	}
-	if gr.ScopeName != "source.actum" {
-		t.Errorf("grammar scopeName = %q, want %q", gr.ScopeName, "source.actum")
+	if gr.ScopeName != "source.ostio" {
+		t.Errorf("grammar scopeName = %q, want %q", gr.ScopeName, "source.ostio")
 	}
 	if _, err := os.Stat(gr.Path); err != nil {
 		t.Errorf("grammar path %q missing: %v", gr.Path, err)
@@ -209,7 +209,7 @@ func TestLanguageConfiguration(t *testing.T) {
 		t.Errorf("lineComment = %q, want %q", cfg.Comments.LineComment, "//")
 	}
 	if len(cfg.Comments.BlockComment) != 0 {
-		t.Errorf("blockComment = %v, want empty (Actum has no block comments)", cfg.Comments.BlockComment)
+		t.Errorf("blockComment = %v, want empty (Ostio has no block comments)", cfg.Comments.BlockComment)
 	}
 
 	wantBrackets := [][2]string{{"{", "}"}, {"[", "]"}, {"(", ")"}}
@@ -306,11 +306,11 @@ func walkGrammar(g tmGrammar, visit func(path string, r *tmRule)) {
 
 func TestGrammarStructureAndIncludes(t *testing.T) {
 	g := loadGrammar(t)
-	if g.ScopeName != "source.actum" {
-		t.Errorf("scopeName = %q, want %q", g.ScopeName, "source.actum")
+	if g.ScopeName != "source.ostio" {
+		t.Errorf("scopeName = %q, want %q", g.ScopeName, "source.ostio")
 	}
-	if g.Name != "Actum" {
-		t.Errorf("name = %q, want %q", g.Name, "Actum")
+	if g.Name != "Ostio" {
+		t.Errorf("name = %q, want %q", g.Name, "Ostio")
 	}
 	if !slices.Contains(g.FileTypes, "act") {
 		t.Errorf("fileTypes = %v, want act", g.FileTypes)
@@ -450,10 +450,10 @@ func check(t *testing.T, eng *tmEngine, src, word, scope string) {
 func TestStepsCovered(t *testing.T) {
 	eng := newTMEngine(t, loadGrammar(t))
 	kinds := map[steps.Kind]string{
-		steps.Effect:   "support.function.effect.actum",
-		steps.Decision: "support.function.decision.actum",
-		steps.Pure:     "support.function.pure.actum",
-		steps.Option:   "support.function.option.actum",
+		steps.Effect:   "support.function.effect.ostio",
+		steps.Decision: "support.function.decision.ostio",
+		steps.Pure:     "support.function.pure.ostio",
+		steps.Option:   "support.function.option.ostio",
 	}
 	for kind, scope := range kinds {
 		names := steps.Names(kind)
@@ -470,7 +470,7 @@ func TestStepsCovered(t *testing.T) {
 
 func TestBlocksCovered(t *testing.T) {
 	eng := newTMEngine(t, loadGrammar(t))
-	block := func(w string) string { return "keyword.declaration." + w + ".actum" }
+	block := func(w string) string { return "keyword.declaration." + w + ".ostio" }
 	for _, w := range parserBlockWords(t) {
 		line := w + ` "x" { }`
 		switch w {
@@ -497,12 +497,12 @@ func TestKeywordsCovered(t *testing.T) {
 		if toks, err := lexer.Lex("k", []byte(kw)); err != nil || toks[0].Kind == lexer.Ident {
 			t.Fatalf("%s is not a lexer keyword", kw)
 		}
-		scope := "keyword.operator.logical.actum"
+		scope := "keyword.operator.logical.ostio"
 		switch kw {
 		case "true", "false":
-			scope = "constant.language.boolean.actum"
+			scope = "constant.language.boolean.ostio"
 		case "null":
-			scope = "constant.language.null.actum"
+			scope = "constant.language.null.ostio"
 		}
 		check(t, eng, "a "+kw+" (b)", kw, scope)
 	}
@@ -511,36 +511,36 @@ func TestKeywordsCovered(t *testing.T) {
 func TestGrammarConstructMatching(t *testing.T) {
 	eng := newTMEngine(t, loadGrammar(t))
 	const (
-		kwTest = "keyword.other.test.actum"
-		attr   = "variable.other.attribute.actum"
-		str    = "string.quoted.double.actum"
-		effect = "support.function.effect.actum"
-		typ    = "support.type.primitive.actum"
+		kwTest = "keyword.other.test.ostio"
+		attr   = "variable.other.attribute.ostio"
+		str    = "string.quoted.double.ostio"
+		effect = "support.function.effect.ostio"
+		typ    = "support.type.primitive.ostio"
 	)
 	cases := []struct{ src, word, scope string }{
-		{`// hello world`, `// hello world`, "comment.line.double-slash.actum"},
-		{`x = """multi` + "\n" + `line"""`, `"""`, "punctuation.definition.string.begin.actum"},
-		{`"a\nb"`, `\n`, "constant.character.escape.actum"},
-		{`"a\tb"`, `\t`, "constant.character.escape.actum"},
-		{`"a\"b"`, `\"`, "constant.character.escape.actum"},
-		{`"a\\b"`, `\\`, "constant.character.escape.actum"},
-		{`"a\{b}"`, `\{`, "constant.character.escape.actum"},
-		{`"a\qb"`, `\q`, "invalid.illegal.escape.actum"},
+		{`// hello world`, `// hello world`, "comment.line.double-slash.ostio"},
+		{`x = """multi` + "\n" + `line"""`, `"""`, "punctuation.definition.string.begin.ostio"},
+		{`"a\nb"`, `\n`, "constant.character.escape.ostio"},
+		{`"a\tb"`, `\t`, "constant.character.escape.ostio"},
+		{`"a\"b"`, `\"`, "constant.character.escape.ostio"},
+		{`"a\\b"`, `\\`, "constant.character.escape.ostio"},
+		{`"a\{b}"`, `\{`, "constant.character.escape.ostio"},
+		{`"a\qb"`, `\q`, "invalid.illegal.escape.ostio"},
 		// interpolation
-		{`"hi {input.name}"`, `{`, "punctuation.section.interpolation.begin.actum"},
-		{`"hi {input.name}"`, `}`, "punctuation.section.interpolation.end.actum"},
-		{`"hi {input.name}"`, `input`, "variable.language.actum"},
-		{`"hi {input.name}"`, `name`, "variable.other.property.actum"},
-		{`"n={items.len()}"`, `len`, "support.function.pure.actum"},
+		{`"hi {input.name}"`, `{`, "punctuation.section.interpolation.begin.ostio"},
+		{`"hi {input.name}"`, `}`, "punctuation.section.interpolation.end.ostio"},
+		{`"hi {input.name}"`, `input`, "variable.language.ostio"},
+		{`"hi {input.name}"`, `name`, "variable.other.property.ostio"},
+		{`"n={items.len()}"`, `len`, "support.function.pure.ostio"},
 		// durations and numbers
-		{`timeout = 500ms`, `500ms`, "constant.numeric.duration.actum"},
-		{`.timeout(1_000ms)`, `1_000ms`, "constant.numeric.duration.actum"},
-		{`.timeout(30s)`, `30s`, "constant.numeric.duration.actum"},
-		{`every = 5m`, `5m`, "constant.numeric.duration.actum"},
-		{`.timeout(2h)`, `2h`, "constant.numeric.duration.actum"},
-		{`.timeout(1d)`, `1d`, "constant.numeric.duration.actum"},
-		{`1_000.5_0`, `1_000.5_0`, "constant.numeric.float.actum"},
-		{`1_000`, `1_000`, "constant.numeric.integer.actum"},
+		{`timeout = 500ms`, `500ms`, "constant.numeric.duration.ostio"},
+		{`.timeout(1_000ms)`, `1_000ms`, "constant.numeric.duration.ostio"},
+		{`.timeout(30s)`, `30s`, "constant.numeric.duration.ostio"},
+		{`every = 5m`, `5m`, "constant.numeric.duration.ostio"},
+		{`.timeout(2h)`, `2h`, "constant.numeric.duration.ostio"},
+		{`.timeout(1d)`, `1d`, "constant.numeric.duration.ostio"},
+		{`1_000.5_0`, `1_000.5_0`, "constant.numeric.float.ostio"},
+		{`1_000`, `1_000`, "constant.numeric.integer.ostio"},
 		// types
 		{`x: str`, `str`, typ},
 		{`x: int`, `int`, typ},
@@ -549,10 +549,10 @@ func TestGrammarConstructMatching(t *testing.T) {
 		{`x: any`, `any`, typ},
 		{`output = list<Row>`, `list`, typ},
 		{`output = map<any>`, `map`, typ},
-		{`output = list<Row>`, `Row`, "entity.name.type.actum"},
-		{`type Task = {id: str}`, `Task`, "entity.name.type.actum"},
-		{`type S = "a" | "b"`, `|`, "keyword.operator.union.actum"},
-		{`type R = {a: str?}`, `?`, "keyword.operator.optional.actum"},
+		{`output = list<Row>`, `Row`, "entity.name.type.ostio"},
+		{`type Task = {id: str}`, `Task`, "entity.name.type.ostio"},
+		{`type S = "a" | "b"`, `|`, "keyword.operator.union.ostio"},
+		{`type R = {a: str?}`, `?`, "keyword.operator.optional.ostio"},
 		// mock targets
 		{`  mock GET "api.github.com/repos/*" = {a: 1}`, `mock`, kwTest},
 		{`  mock GET "api.github.com/repos/*" = {a: 1}`, `GET`, effect},
@@ -562,54 +562,54 @@ func TestGrammarConstructMatching(t *testing.T) {
 		{`  mock UUID = ["a"]`, `UUID`, effect},
 		{`  mock KV "tasks" fails "internal_error"`, `fails`, kwTest},
 		{`  mock secret API_KEY = "t"`, `secret`, kwTest},
-		{`  mock secret API_KEY = "t"`, `API_KEY`, "variable.other.constant.secret.actum"},
+		{`  mock secret API_KEY = "t"`, `API_KEY`, "variable.other.constant.secret.ostio"},
 		{`  mock setting SKU = "s"`, `setting`, kwTest},
 		{`  call add_task(title: "x")`, `call`, kwTest},
 		{`  expect add_task(title: " ") fails "empty_title"`, `expect`, kwTest},
 		{`  expect add_task(title: " ") fails "empty_title"`, `fails`, kwTest},
 		// declarations and attributes
 		{`action "add_task" {`, `"add_task"`, str},
-		{`secret TODO_KEY`, `TODO_KEY`, "variable.other.constant.secret.actum"},
-		{`setting WATCH_SKU = "sku-1"`, `WATCH_SKU`, "variable.other.constant.actum"},
+		{`secret TODO_KEY`, `TODO_KEY`, "variable.other.constant.secret.ostio"},
+		{`setting WATCH_SKU = "sku-1"`, `WATCH_SKU`, "variable.other.constant.ostio"},
 		{`  description = "Add a task"`, `description`, attr},
 		{`  codemode = true`, `codemode`, attr},
 		{`api "gh" { base = "https://api.github.com", auth = TOKEN }`, `auth`, attr},
-		{`  output = Task`, `output`, "keyword.other.section.actum"},
-		{`  input {`, `input`, "keyword.other.section.actum"},
-		{`  output {`, `output`, "keyword.other.section.actum"},
-		{`  do { 1 }`, `do`, "keyword.other.section.actum"},
-		{`  a2a {`, `a2a`, "keyword.other.section.actum"},
-		{`  allow { net = ["x"] }`, `allow`, "keyword.other.section.actum"},
+		{`  output = Task`, `output`, "keyword.other.section.ostio"},
+		{`  input {`, `input`, "keyword.other.section.ostio"},
+		{`  output {`, `output`, "keyword.other.section.ostio"},
+		{`  do { 1 }`, `do`, "keyword.other.section.ostio"},
+		{`  a2a {`, `a2a`, "keyword.other.section.ostio"},
+		{`  allow { net = ["x"] }`, `allow`, "keyword.other.section.ostio"},
 		// expressions
-		{`title: str "Title"`, `title`, "variable.parameter.actum"},
-		{`add_task(title: "x")`, `add_task`, "entity.name.function.call.actum"},
-		{`.auth(basic(U, P))`, `basic`, "support.function.builtin.actum"},
-		{`task.id`, `id`, "variable.other.property.actum"},
-		{`.when(_ == "", x)`, `_`, "variable.language.actum"},
-		{`{from: caller}`, `caller`, "variable.language.actum"},
-		{`input.caller`, `caller`, "variable.other.property.actum"},
-		{`a == b`, `==`, "keyword.operator.comparison.actum"},
-		{`a + b`, `+`, "keyword.operator.arithmetic.actum"},
-		{`auth = GITHUB_TOKEN`, `GITHUB_TOKEN`, "variable.other.constant.actum"},
-		{`llm "groq" { base = "https://h/v1", auth = GROQ_KEY }`, `llm`, "keyword.declaration.llm.actum"},
+		{`title: str "Title"`, `title`, "variable.parameter.ostio"},
+		{`add_task(title: "x")`, `add_task`, "entity.name.function.call.ostio"},
+		{`.auth(basic(U, P))`, `basic`, "support.function.builtin.ostio"},
+		{`task.id`, `id`, "variable.other.property.ostio"},
+		{`.when(_ == "", x)`, `_`, "variable.language.ostio"},
+		{`{from: caller}`, `caller`, "variable.language.ostio"},
+		{`input.caller`, `caller`, "variable.other.property.ostio"},
+		{`a == b`, `==`, "keyword.operator.comparison.ostio"},
+		{`a + b`, `+`, "keyword.operator.arithmetic.ostio"},
+		{`auth = GITHUB_TOKEN`, `GITHUB_TOKEN`, "variable.other.constant.ostio"},
+		{`llm "groq" { base = "https://h/v1", auth = GROQ_KEY }`, `llm`, "keyword.declaration.llm.ostio"},
 		{`llm "groq" { base = "https://h/v1", auth = GROQ_KEY }`, `base`, attr},
 		{`llm "groq" { base = "https://h/v1", auth = GROQ_KEY }`, `auth`, attr},
-		{`llm "groq" { base = "https://h/v1", auth = GROQ_KEY }`, `GROQ_KEY`, "variable.other.constant.actum"},
+		{`llm "groq" { base = "https://h/v1", auth = GROQ_KEY }`, `GROQ_KEY`, "variable.other.constant.ostio"},
 		{`server "s" { model = "openai/m" }`, `model`, attr},
 		{`  actions = [ask, book]`, `actions`, attr},
 		{`  turns   = 20`, `turns`, attr},
 		// v2.1: raw strings, when blocks, arrows, uniform .field/.0 after calls
-		{`r"^\d{4}$"`, `r"`, "punctuation.definition.string.begin.actum"},
-		{`r"""raw "quote" \x {not_interp}"""`, `r"""`, "punctuation.definition.string.begin.actum"},
-		{`when { _ == 1 => "one", else => "other" }`, `when`, "support.function.pure.actum"},
-		{`x.when { _ == 1 => "one" }`, `when`, "support.function.pure.actum"},
-		{`when { _ == 1 => "one", else => "other" }`, `=>`, "keyword.operator.arrow.actum"},
-		{`add_note(title: "x").id`, `id`, "variable.other.property.actum"},
-		{`list_prs(owner: "m").0.number`, `0`, "variable.other.property.actum"},
-		{`list_prs(owner: "m").0.number`, `number`, "variable.other.property.actum"},
+		{`r"^\d{4}$"`, `r"`, "punctuation.definition.string.begin.ostio"},
+		{`r"""raw "quote" \x {not_interp}"""`, `r"""`, "punctuation.definition.string.begin.ostio"},
+		{`when { _ == 1 => "one", else => "other" }`, `when`, "support.function.pure.ostio"},
+		{`x.when { _ == 1 => "one" }`, `when`, "support.function.pure.ostio"},
+		{`when { _ == 1 => "one", else => "other" }`, `=>`, "keyword.operator.arrow.ostio"},
+		{`add_note(title: "x").id`, `id`, "variable.other.property.ostio"},
+		{`list_prs(owner: "m").0.number`, `0`, "variable.other.property.ostio"},
+		{`list_prs(owner: "m").0.number`, `number`, "variable.other.property.ostio"},
 		// v2.1 Tier 2: let bindings and pure {expr} interpolation
-		{`  let events = KV("events", [])`, `let`, "keyword.declaration.let.actum"},
-		{`"next={input.n + 1}"`, `+`, "keyword.operator.arithmetic.actum"},
+		{`  let events = KV("events", [])`, `let`, "keyword.declaration.let.ostio"},
+		{`"next={input.n + 1}"`, `+`, "keyword.operator.arithmetic.ostio"},
 	}
 	for _, tc := range cases {
 		check(t, eng, tc.src, tc.word, tc.scope)
@@ -629,7 +629,7 @@ func TestGrammarConstructMatching(t *testing.T) {
 			t.Errorf("%q left an unclosed scope (depth %d)", src, depth)
 		}
 		for _, tok := range toks {
-			if tok.scope == "invalid.illegal.escape.actum" {
+			if tok.scope == "invalid.illegal.escape.ostio" {
 				t.Errorf("unexpected invalid escape in %q: %+v", src, tok)
 			}
 		}
@@ -646,9 +646,9 @@ func TestGrammarConstructMatching(t *testing.T) {
 			t.Errorf("raw %q left an unclosed scope (depth %d)", src, depth)
 		}
 		for _, tok := range toks {
-			if tok.scope == "invalid.illegal.escape.actum" ||
-				tok.scope == "constant.character.escape.actum" ||
-				tok.scope == "punctuation.section.interpolation.begin.actum" {
+			if tok.scope == "invalid.illegal.escape.ostio" ||
+				tok.scope == "constant.character.escape.ostio" ||
+				tok.scope == "punctuation.section.interpolation.begin.ostio" {
 				t.Errorf("raw %q unexpectedly tokenized escape/interpolation: %+v", src, tok)
 			}
 		}
@@ -678,7 +678,7 @@ func TestExamplesTokenizeCleanly(t *testing.T) {
 				t.Errorf("%s: nothing highlighted", file)
 			}
 			for _, tok := range toks {
-				if tok.scope == "invalid.illegal.escape.actum" {
+				if tok.scope == "invalid.illegal.escape.ostio" {
 					t.Errorf("%s: invalid escape %q", file, tok.text)
 				}
 			}

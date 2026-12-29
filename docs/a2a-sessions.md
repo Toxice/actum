@@ -1,6 +1,6 @@
-# How two ActumHubs talk
+# How two Ostio hubs talk
 
-ActumHub passes messages between the coding sessions of two people. Between the two hubs it speaks [Agent2Agent](https://a2a-protocol.org) 1.0 inside a sealed envelope. This page describes both parts, for anyone who wants to check them or write a program that speaks them.
+Ostio hub passes messages between the coding sessions of two people. Between the two hubs it speaks [Agent2Agent](https://a2a-protocol.org) 1.0 inside a sealed envelope. This page describes both parts, for anyone who wants to check them or write a program that speaks them.
 
 | Part | URI |
 |---|---|
@@ -21,20 +21,20 @@ One hub is usually reached through a tunnel, and the tunnel ends the encryption 
 https://host/connect#<invite code>.<public key of the hub>
 ```
 
-Both parts are 43 characters of base64url without padding, from 32 bytes each. The key is X25519. The code works once, for 24 hours. The part after `#` is never sent as it is: ActumHub sends the code only inside an envelope.
+Both parts are 43 characters of base64url without padding, from 32 bytes each. The key is X25519. The code works once, for 24 hours. The part after `#` is never sent as it is: Ostio hub sends the code only inside an envelope.
 
 ## sealed/v1
 
-Every request is a `POST` with `Content-Type: application/vnd.actum.sealed`.
+Every request is a `POST` with `Content-Type: application/vnd.ostio.sealed`.
 
 ```text
 request   version, 1 byte: 1 | enc, 32 bytes | length of the sealed head, 2 bytes, big-endian | sealed head | sealed body
 answer    nonce, 12 bytes | AES-256-GCM of the answer, with its tag
 ```
 
-- **HPKE** ([RFC 9180](https://www.rfc-editor.org/rfc/rfc9180.html)), base mode: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-256-GCM. `info` is `actum sealed v1`, a line feed and the path. The additional data is empty.
+- **HPKE** ([RFC 9180](https://www.rfc-editor.org/rfc/rfc9180.html)), base mode: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-256-GCM. `info` is `ostio sealed v1`, a line feed and the path. The additional data is empty.
 - The head and the body are the first and the second message of one HPKE context. The sealed head has at most 1040 bytes.
-- The key of the answer is exported from the same context: exporter context `actum sealed v1 answer`, 32 bytes. Only the hub that opened the request can make it.
+- The key of the answer is exported from the same context: exporter context `ostio sealed v1 answer`, 32 bytes. Only the hub that opened the request can make it.
 
 The head is JSON:
 
@@ -69,7 +69,7 @@ Whoever connects makes two keys and sends only their SHA-256, as hex: one for th
 | 401 | The session key is unknown, or the owner removed or paused the connection |
 | 409 `clock` | `time` is more than 10 minutes off. `now` holds the hub's time |
 | 409 `repeated` | The same envelope came before |
-| 429 | More than 16 requests of one person at once, 64 of everybody, or 5,000 of one person in 20 minutes. A held `actum/fetch` does not count as "at once" |
+| 429 | More than 16 requests of one person at once, 64 of everybody, or 5,000 of one person in 20 minutes. A held `ostio/fetch` does not count as "at once" |
 
 Outside an envelope: 415 for another content type, 400 for an envelope that this hub cannot open.
 
@@ -78,7 +78,7 @@ Outside an envelope: 415 for another content type, 400 for an envelope that this
 While a request to connect waits, both hubs show 12 characters. The two people compare them, for example by phone. The code is SHA-256 over these lines, joined with line feeds:
 
 ```text
-actum check v1
+ostio check v1
 <address of the hub that invited, as in the link before /connect, in small letters>
 <public key of the hub that invited>
 <SHA-256 of the invite code, hex>
@@ -95,7 +95,7 @@ This extension is required. It adds two things to Agent2Agent.
 
 **Where a message comes from and goes to**, in the `metadata` of the message, under the URI of the extension: `from` and `to` are the names of the two sessions, and `person` is true when a person wrote it and not their agent.
 
-**The method `actum/fetch`**, for the hub that nobody can reach from outside. The answer comes when there is something new, or after 25 seconds.
+**The method `ostio/fetch`**, for the hub that nobody can reach from outside. The answer comes when there is something new, or after 25 seconds.
 
 | `params` | |
 |---|---|
@@ -110,14 +110,14 @@ This extension is required. It adds two things to Agent2Agent.
 
 A message that is not in `got` is given out again. A message with an id that is known is not stored twice.
 
-**`contextId`** is the conversation of two sessions. Both hubs compute it: the first 32 hex characters of SHA-256 over `actum context v1` and the two ends, sorted and joined with line feeds. An end is `<public key of the hub>/<name of the session>`. A message with none is refused. With another one it is refused with the reason `connection_changed`: one of the hubs has a new key, so the two people have to connect again. The message is kept until then.
+**`contextId`** is the conversation of two sessions. Both hubs compute it: the first 32 hex characters of SHA-256 over `ostio context v1` and the two ends, sorted and joined with line feeds. An end is `<public key of the hub>/<name of the session>`. A message with none is refused. With another one it is refused with the reason `connection_changed`: one of the hubs has a new key, so the two people have to connect again. The message is kept until then.
 
 ### Methods
 
 | Method | Answer |
 |---|---|
 | `SendMessage` | A `Message` that says `received`. It means "stored": the owner may still have to allow it |
-| `actum/fetch` | See above |
+| `ostio/fetch` | See above |
 | `ListTasks` | An empty list. There are no tasks |
 | `GetTask`, `CancelTask` | -32001 |
 | `CreateTaskPushNotificationConfig`, `GetTaskPushNotificationConfig`, `ListTaskPushNotificationConfigs`, `DeleteTaskPushNotificationConfig` | -32003 |

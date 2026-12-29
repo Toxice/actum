@@ -63,7 +63,7 @@ func newDoor(t *testing.T) *door {
 	}))
 	t.Cleanup(s.Close)
 	dir := t.TempDir()
-	t.Setenv("ACTUM_HUB_DIR", dir)
+	t.Setenv("OSTIO_HUB_DIR", dir)
 	if err := peers.Put(dir, peers.Reach{Name: "dana", URL: s.URL, Key: doorKey}); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestAskPeer(t *testing.T) {
 func TestAskPeerRefused(t *testing.T) {
 	d := newDoor(t)
 	rt := newRT(t, peerSrc, realAsk{})
-	for status, fix := range map[int]string{401: "actum hub", 403: "actum hub", 404: "actum hub", 429: "wait 120 seconds and try again"} {
+	for status, fix := range map[int]string{401: "ostio hub", 403: "ostio hub", 404: "ostio hub", 429: "wait 120 seconds and try again"} {
 		d.status, d.after = status, "120"
 		_, err := rt.Call(context.Background(), "text", nil)
 		if err == nil || err.Code != "peer_refused" || !strings.Contains(err.Fix, fix) || !strings.HasPrefix(err.Message, "dana ") {
@@ -156,7 +156,7 @@ func TestAskPeerTargets(t *testing.T) {
 	fails("built", `{"who":"dana/planner/ask_calendar"}`, "permission_denied", `add: allow { peer = ["dana"] }`)
 	fails("allowed", `{"who":"dana/x"}`, "validation_error", `write "name/agent/action"`)
 	fails("allowed", `{"who":"other/planner/ask_calendar"}`, "permission_denied", `add: allow { peer = ["other"] }`)
-	fails("allowed", `{"who":"nobody/planner/ask_calendar"}`, "unknown_peer", "connect to it in the hub: actum hub")
+	fails("allowed", `{"who":"nobody/planner/ask_calendar"}`, "unknown_peer", "connect to it in the hub: ostio hub")
 	fails("auth", `{}`, "validation_error", "remove .auth")
 	if len(d.seen) != 0 {
 		t.Error("sent", d.seen)
@@ -165,8 +165,8 @@ func TestAskPeerTargets(t *testing.T) {
 
 func TestHubFolderIsClosed(t *testing.T) {
 	root := t.TempDir()
-	hub := filepath.Join(root, "myhub") // not named .actum
-	t.Setenv("ACTUM_HUB_DIR", hub)
+	hub := filepath.Join(root, "myhub") // not named .ostio
+	t.Setenv("OSTIO_HUB_DIR", hub)
 	src := `script "read" { input { p: str }, allow { read = ["` + filepath.ToSlash(root) + `"] }, do { READ(input.p) } }
 script "write" { input { p: str }, allow { write = ["` + filepath.ToSlash(root) + `"] }, do { WRITE(input.p, "x") } }
 script "literal" { do { READ("` + filepath.ToSlash(hub) + `/reach.json") } }
@@ -217,7 +217,7 @@ script "literal" { do { READ("` + filepath.ToSlash(hub) + `/reach.json") } }
 
 func TestHubFolderIsClosedToProto(t *testing.T) {
 	rt := newRT(t, `script "g" { do { GRPC("grpcs://h.example:443/p.S/M", {}).proto("hub/x.proto") } }`, nil)
-	t.Setenv("ACTUM_HUB_DIR", filepath.Join(rt.Prog.Dir, "hub"))
+	t.Setenv("OSTIO_HUB_DIR", filepath.Join(rt.Prog.Dir, "hub"))
 	if got := call(t, rt, "g", ""); got != "!permission_denied" {
 		t.Error(got)
 	}
@@ -233,11 +233,11 @@ func linkDir(t *testing.T, to, link string) {
 	}
 }
 
-// A folder with a hub.lock is a hub's, also when this process was not told of it (ACTUM_HUB_DIR points elsewhere).
+// A folder with a hub.lock is a hub's, also when this process was not told of it (OSTIO_HUB_DIR points elsewhere).
 func TestAnyHubFolderIsClosed(t *testing.T) {
 	root := t.TempDir()
 	hub := filepath.Join(root, "otherhub")
-	t.Setenv("ACTUM_HUB_DIR", filepath.Join(root, "mine"))
+	t.Setenv("OSTIO_HUB_DIR", filepath.Join(root, "mine"))
 	os.MkdirAll(filepath.Join(hub, "tasks"), 0o700)
 	for _, f := range []string{"hub.lock", "control.json"} {
 		os.WriteFile(filepath.Join(hub, f), []byte("{}"), 0o600)
@@ -284,7 +284,7 @@ script "literal" { do { READ("` + filepath.ToSlash(hub) + `/control.json") } }
 // A file of this name makes its folder a hub's, so one written by an action would close that folder for good.
 func TestWriteRefusesHubLock(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("ACTUM_HUB_DIR", filepath.Join(root, "mine"))
+	t.Setenv("OSTIO_HUB_DIR", filepath.Join(root, "mine"))
 	rt := newRT(t, `script "write" { input { p: str }, allow { write = ["`+filepath.ToSlash(root)+`"] }, do { WRITE(input.p, "x") } }
 `, &host.Real{})
 	names := []string{"hub.lock", "sub/HUB.LOCK"}

@@ -1,0 +1,22 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "{{OSTIO}}", "args": ["session-hook", "claude", "UserPromptSubmit"], "timeout": 10 } ] }
+    ],
+    "PostToolBatch": [
+      { "hooks": [ { "type": "command", "command": "{{OSTIO}}", "args": ["session-hook", "claude", "PostToolBatch"], "timeout": 5 } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "{{OSTIO}}", "args": ["session-hook", "claude", "Stop"], "asyncRewake": true, "timeout": 86400 } ] }
+    ],
+    "Interrupt": [
+      { "hooks": [ { "type": "command", "command": "{{OSTIO}}", "args": ["session-hook", "claude", "Interrupt"], "timeout": 5 } ] }
+    ],
+    "StopFailure": [
+      { "hooks": [ { "type": "command", "command": "{{OSTIO}}", "args": ["session-hook", "claude", "StopFailure"], "timeout": 5 } ] }
+    ],
+    "SessionEnd": [
+      { "hooks": [ { "type": "command", "command": "{{OSTIO}}", "args": ["session-hook", "claude", "SessionEnd"], "timeout": 5 } ] }
+    ]
+  }
+}

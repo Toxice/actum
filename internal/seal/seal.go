@@ -25,7 +25,7 @@ import (
 )
 
 // ContentType is that of a request and of its answer.
-const ContentType = "application/vnd.actum.sealed"
+const ContentType = "application/vnd.ostio.sealed"
 
 const (
 	version = 1
@@ -112,9 +112,9 @@ func ValidPublic(s string) bool {
 	return err == nil
 }
 
-func info(route string) []byte { return []byte("actum sealed v1\n" + route) }
+func info(route string) []byte { return []byte("ostio sealed v1\n" + route) }
 
-const answerContext = "actum sealed v1 answer"
+const answerContext = "ostio sealed v1 answer"
 
 // Request seals head and body for the hub with the public key hubKey. answerKey opens its answer.
 func Request(hubKey, route string, head Head, body []byte) (data, answerKey []byte, err error) {

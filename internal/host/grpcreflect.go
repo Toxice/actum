@@ -180,7 +180,7 @@ func reflectService(ctx context.Context, cc *grpc.ClientConn, service string) (*
 	return files, nil
 }
 
-// FetchDescriptors reads the schema of every service at addr, for `actum types --grpc`.
+// FetchDescriptors reads the schema of every service at addr, for `ostio types --grpc`.
 func FetchDescriptors(ctx context.Context, addr string, secure bool, meta map[string]string) (*descriptorpb.FileDescriptorSet, error) {
 	cc, err := Dial(addr, secure)
 	if err != nil {

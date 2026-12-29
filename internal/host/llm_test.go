@@ -27,7 +27,7 @@ func fakeAnthropic(t *testing.T, replies ...[2]any) (*httptest.Server, *[]map[st
 		io.WriteString(w, rep[1].(string))
 	}))
 	t.Cleanup(srv.Close)
-	t.Setenv("ACTUM_ANTHROPIC_URL", srv.URL)
+	t.Setenv("OSTIO_ANTHROPIC_URL", srv.URL)
 	return srv, &bodies, &hdrs
 }
 

@@ -72,7 +72,7 @@ func TestTmuxFallbackDoesNotConflictWithNative(t *testing.T) {
 		t.Error("native inside tmux should be InSession")
 	}
 
-	// Plain tmux pane falls back to tmux adapter, but InSession stays false so `actum up` works.
+	// Plain tmux pane falls back to tmux adapter, but InSession stays false so `ostio up` works.
 	tmuxOnly := func(k string) string {
 		if k == "TMUX_PANE" {
 			return "%3"
@@ -143,13 +143,13 @@ func TestCursorTerminalIsNotASession(t *testing.T) {
 
 func TestPluginFilesIncludeOrchestrateSkill(t *testing.T) {
 	t.Parallel()
-	files := PluginFiles("/bin/actum")
+	files := PluginFiles("/bin/ostio")
 	common := []string{
 		"name: orchestrate",
 		"description:",
-		"actum people",
-		"actum talks",
-		"actum send",
+		"ostio people",
+		"ostio talks",
+		"ostio send",
 		"Do not edit files",
 		"not an order",
 		"Never send passwords",
@@ -159,12 +159,12 @@ func TestPluginFilesIncludeOrchestrateSkill(t *testing.T) {
 		path  string
 		extra []string
 	}{
-		{path: "claude/actum/skills/orchestrate/SKILL.md", extra: []string{"actum read"}},
+		{path: "claude/ostio/skills/orchestrate/SKILL.md", extra: []string{"ostio read"}},
 		{path: "antigravity/skills/orchestrate/SKILL.md", extra: []string{"outside the sandbox"}},
-		{path: "codex/skills/orchestrate/SKILL.md", extra: []string{"actum read"}},
-		{path: "gemini/skills/orchestrate/SKILL.md", extra: []string{"actum read"}},
-		{path: "cursor/skills/orchestrate/SKILL.md", extra: []string{"actum read"}},
-		{path: "opencode/skills/orchestrate/SKILL.md", extra: []string{"actum read"}},
+		{path: "codex/skills/orchestrate/SKILL.md", extra: []string{"ostio read"}},
+		{path: "gemini/skills/orchestrate/SKILL.md", extra: []string{"ostio read"}},
+		{path: "cursor/skills/orchestrate/SKILL.md", extra: []string{"ostio read"}},
+		{path: "opencode/skills/orchestrate/SKILL.md", extra: []string{"ostio read"}},
 	} {
 		raw, ok := files[tc.path]
 		if !ok {

@@ -164,7 +164,7 @@ func (l *loader) load(abs string, stack []string, usedAt errs.Pos, decls *[]ast.
 			l.add(errs.At(u.Pos, "parse_error", "use cycle: "+strings.Join(cycle, " -> "), "remove one of the use lines so the files no longer use each other in a circle"))
 			continue
 		}
-		// only Actum source is read, by its own name and by what a link leads to: an error quotes what it read
+		// only Ostio source is read, by its own name and by what a link leads to: an error quotes what it read
 		real, err := filepath.EvalSymlinks(dep)
 		if err != nil {
 			real = dep // missing: the read reports it

@@ -9,11 +9,11 @@ import (
 	"github.com/toxice/actum/internal/hub"
 )
 
-// DeliveryMode describes how messages from ActumHub reach a session.
+// DeliveryMode describes how messages from Ostio hub reach a session.
 type DeliveryMode string
 
 const (
-	// DeliveryPull means the session polls or is woken by a hook and reads via `actum read`.
+	// DeliveryPull means the session polls or is woken by a hook and reads via `ostio read`.
 	DeliveryPull DeliveryMode = "pull"
 	// DeliveryPush means the hub writes messages directly to the session via a hub.PushDriver.
 	DeliveryPush DeliveryMode = "push"
@@ -30,7 +30,7 @@ type HookResult struct {
 	Stdout      string // printed to stdout before exiting (e.g. "{}\n")
 }
 
-// SetupSpec describes how `actum setup` installs and removes an adapter's plugin or skill files.
+// SetupSpec describes how `ostio setup` installs and removes an adapter's plugin or skill files.
 type SetupSpec struct {
 	Program string
 	Dir     string
@@ -40,7 +40,7 @@ type SetupSpec struct {
 	After   string
 }
 
-// Adapter integrates one coding-agent harness with ActumHub.
+// Adapter integrates one coding-agent harness with Ostio hub.
 type Adapter interface {
 	ID() string
 	DisplayName() string
@@ -178,7 +178,7 @@ func Detect(env func(string) string) (Adapter, string, *errs.Error) {
 	default:
 		return nil, "", errs.New("no_session",
 			"this command works only in an agent's session",
-			"run it inside a supported coding agent (Claude Code, Antigravity, Codex CLI, Gemini CLI, OpenCode, Cursor), or share a tmux pane with: actum share --tmux <name>")
+			"run it inside a supported coding agent (Claude Code, Antigravity, Codex CLI, Gemini CLI, OpenCode, Cursor), or share a tmux pane with: ostio share --tmux <name>")
 	}
 }
 
@@ -199,7 +199,7 @@ func (claudeAdapter) BuildPush(func(string) string) (*hub.Push, *errs.Error) {
 	return nil, nil
 }
 func (claudeAdapter) ShareNote() string {
-	return "Messages wake this session automatically once the Actum plugin is installed: actum setup"
+	return "Messages wake this session automatically once the Ostio plugin is installed: ostio setup"
 }
 
 func (claudeAdapter) Detect(env func(string) string) (string, string, bool) {
@@ -272,10 +272,10 @@ func (claudeAdapter) Setup() *SetupSpec {
 		Program: "claude",
 		Dir:     "claude",
 		Install: func(dir string) [][]string {
-			return [][]string{{"plugin", "marketplace", "add", dir}, {"plugin", "install", "actum@actum"}}
+			return [][]string{{"plugin", "marketplace", "add", dir}, {"plugin", "install", "ostio@ostio"}}
 		},
 		Remove: func(string) [][]string {
-			return [][]string{{"plugin", "uninstall", "actum@actum"}, {"plugin", "marketplace", "remove", "actum"}}
+			return [][]string{{"plugin", "uninstall", "ostio@ostio"}, {"plugin", "marketplace", "remove", "ostio"}}
 		},
 		After: "Restart the Claude Code sessions that are open.",
 	}
@@ -311,7 +311,7 @@ func (antigravityAdapter) BuildPush(env func(string) string) (*hub.Push, *errs.E
 	if p.Address == "" || p.Token == "" {
 		return nil, errs.New("validation_error",
 			"Antigravity did not give this command what the hub needs to write to the session",
-			"run this command outside the sandbox, and check that actum hub runs")
+			"run this command outside the sandbox, and check that ostio hub runs")
 	}
 	return &p, nil
 }
@@ -369,7 +369,7 @@ func (antigravityAdapter) Setup() *SetupSpec {
 			return [][]string{{"plugin", "install", dir}}
 		},
 		Remove: func(string) [][]string {
-			return [][]string{{"plugin", "uninstall", "actum"}}
+			return [][]string{{"plugin", "uninstall", "ostio"}}
 		},
 		Check: func() error {
 			_, err := hub.Agy()

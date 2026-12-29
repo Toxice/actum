@@ -1,4 +1,4 @@
-package actum_test
+package ostio_test
 
 import (
 	"bytes"
@@ -20,7 +20,7 @@ import (
 	"github.com/toxice/actum/internal/hub"
 )
 
-func runActumInDir(t *testing.T, dir string, env []string, args ...string) (string, string, int) {
+func runOstioInDir(t *testing.T, dir string, env []string, args ...string) (string, string, int) {
 	t.Helper()
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
@@ -57,7 +57,7 @@ func TestFileSharingLocalSameLaptopEndToEnd(t *testing.T) {
 	hubDir := filepath.Join(t.TempDir(), "hub")
 	workDir := t.TempDir()
 	port := freePortPair(t)
-	baseEnv := []string{"ACTUM_HUB_DIR=" + hubDir}
+	baseEnv := []string{"OSTIO_HUB_DIR=" + hubDir}
 
 	_, _, hubW := startCmdLines(t, baseEnv, workDir, "hub", "--port", fmt.Sprintf("%d", port))
 	hubW.waitMatch(t, regexp.MustCompile(`Hub: http://127\.0\.0\.1:`), 10*time.Second)
@@ -67,10 +67,10 @@ func TestFileSharingLocalSameLaptopEndToEnd(t *testing.T) {
 	aliceEnv := append(append([]string{}, baseEnv...), "CLAUDE_CODE_SESSION_ID=sess-local-alice")
 	bobEnv := append(append([]string{}, baseEnv...), "CLAUDE_CODE_SESSION_ID=sess-local-bob")
 
-	if out, errOut, code := runActumInDir(t, workDir, aliceEnv, "share", "backend"); code != 0 {
+	if out, errOut, code := runOstioInDir(t, workDir, aliceEnv, "share", "backend"); code != 0 {
 		t.Fatalf("alice share: code=%d out=%q err=%q", code, out, errOut)
 	}
-	if out, errOut, code := runActumInDir(t, workDir, bobEnv, "share", "frontend"); code != 0 {
+	if out, errOut, code := runOstioInDir(t, workDir, bobEnv, "share", "frontend"); code != 0 {
 		t.Fatalf("bob share: code=%d out=%q err=%q", code, out, errOut)
 	}
 	// Mark frontend as non-asking so open Tier 1 messages deliver without holding.
@@ -83,17 +83,17 @@ func TestFileSharingLocalSameLaptopEndToEnd(t *testing.T) {
 	if err := os.WriteFile(envFile, []byte("API_SECRET=supersecretvalue12345\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, errOut, code := runActumInDir(t, workDir, aliceEnv, "send", "--file", envFile, "frontend", "here is env"); code == 0 {
+	if out, errOut, code := runOstioInDir(t, workDir, aliceEnv, "send", "--file", envFile, "frontend", "here is env"); code == 0 {
 		t.Fatalf("expected .env send to fail, succeeded: out=%q err=%q", out, errOut)
 	}
 
-	// 2. Tier 1 local file transfer via compiled `actum send --file` and `actum read`.
+	// 2. Tier 1 local file transfer via compiled `ostio send --file` and `ostio read`.
 	codeFile := filepath.Join(workDir, "api.go")
 	codeContent := []byte("package api\n// shared locally\nfunc Ping() string { return \"pong\" }\n")
 	if err := os.WriteFile(codeFile, codeContent, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, errOut, code := runActumInDir(t, workDir, aliceEnv, "send", "--file", codeFile, "frontend", "please review api.go")
+	out, errOut, code := runOstioInDir(t, workDir, aliceEnv, "send", "--file", codeFile, "frontend", "please review api.go")
 	if code != 0 || !strings.Contains(out, "Waiting for your user") {
 		t.Fatalf("Tier 1 first send: code=%d out=%q err=%q", code, out, errOut)
 	}
@@ -107,15 +107,15 @@ func TestFileSharingLocalSameLaptopEndToEnd(t *testing.T) {
 		t.Fatal(e)
 	}
 
-	// Frontend runs `actum read` and gets the quarantined file path!
-	readOut, readErr, readCode := runActumInDir(t, workDir, bobEnv, "read")
+	// Frontend runs `ostio read` and gets the quarantined file path!
+	readOut, readErr, readCode := runOstioInDir(t, workDir, bobEnv, "read")
 	if readCode != 0 {
 		t.Fatalf("frontend read: code=%d out=%q err=%q", readCode, readOut, readErr)
 	}
 	re := regexp.MustCompile(`\[file\] api\.go \([^)]+\) -> (.+)`)
 	m := re.FindStringSubmatch(readOut)
 	if len(m) != 2 {
-		t.Fatalf("actum read output missing file pointer:\n%s", readOut)
+		t.Fatalf("ostio read output missing file pointer:\n%s", readOut)
 	}
 	quarantinedPath := strings.TrimSpace(m[1])
 	gotBytes, err := os.ReadFile(quarantinedPath)
@@ -128,18 +128,18 @@ func TestFileSharingLocalSameLaptopEndToEnd(t *testing.T) {
 	if err := os.WriteFile(scriptFile, []byte("#!/bin/sh\necho deploy\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	out2, errOut2, code2 := runActumInDir(t, workDir, aliceEnv, "send", "--file", scriptFile, "frontend", "check script")
+	out2, errOut2, code2 := runOstioInDir(t, workDir, aliceEnv, "send", "--file", scriptFile, "frontend", "check script")
 	if code2 != 0 || !strings.Contains(out2, "Waiting for your user") {
 		t.Fatalf("expected Tier 2 script to be held even in open talk: code=%d out=%q err=%q", code2, out2, errOut2)
 	}
 }
 
 func TestFileSharingRemoteMultiChunkOverBlindRelayEndToEnd(t *testing.T) {
-	// 1. Start real compiled `actum relay`.
+	// 1. Start real compiled `ostio relay`.
 	_, _, relayW := startCmdLines(t, nil, t.TempDir(), "relay", "--listen", "127.0.0.1:0")
 	relayURL := relayW.waitMatch(t, regexp.MustCompile(`http://127\.0\.0\.1:[0-9]+`), 10*time.Second)
 
-	afSrc := fmt.Sprintf(`actumfile 1
+	afSrc := fmt.Sprintf(`ostiofile 1
 project "file-collab" { description = "File sharing acceptance" }
 transport { relay = %q }
 slot "backend" {}
@@ -153,7 +153,7 @@ role "teammate" {
 	setupRepo := func() (repoDir, hubDir string) {
 		repoDir = t.TempDir()
 		hubDir = filepath.Join(t.TempDir(), "hub")
-		if err := os.WriteFile(filepath.Join(repoDir, "Actumfile"), []byte(afSrc), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(repoDir, "Ostiofile"), []byte(afSrc), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return repoDir, hubDir
@@ -161,10 +161,10 @@ role "teammate" {
 
 	aliceRepo, aliceHub := setupRepo()
 	bobRepo, bobHub := setupRepo()
-	aliceEnv := []string{"ACTUM_HUB_DIR=" + aliceHub}
-	bobEnv := []string{"ACTUM_HUB_DIR=" + bobHub}
+	aliceEnv := []string{"OSTIO_HUB_DIR=" + aliceHub}
+	bobEnv := []string{"OSTIO_HUB_DIR=" + bobHub}
 
-	// 2. Approve both Actumfiles.
+	// 2. Approve both Ostiofiles.
 	for _, x := range []struct {
 		dir string
 		env []string
@@ -178,7 +178,7 @@ role "teammate" {
 		}
 	}
 
-	// 3. Start `actum up` on Alice and Bob.
+	// 3. Start `ostio up` on Alice and Bob.
 	alicePort := freePortPair(t)
 	bobPort := freePortPair(t, alicePort)
 	_, _, aliceUpW := startCmdLines(t, aliceEnv, aliceRepo, "up", "--allow-insecure-local-relay", "--port", fmt.Sprintf("%d", alicePort))
@@ -186,9 +186,9 @@ role "teammate" {
 	aliceUpW.waitMatch(t, regexp.MustCompile(`file-collab up\.`), 15*time.Second)
 	bobUpW.waitMatch(t, regexp.MustCompile(`file-collab up\.`), 15*time.Second)
 
-	// 4. Pair Alice and Bob via `actum pair` subprocesses.
+	// 4. Pair Alice and Bob via `ostio pair` subprocesses.
 	alicePairCmd, aliceIn, alicePairW := startCmdLines(t, aliceEnv, aliceRepo, "pair", "--role", "teammate", "--as", "bob")
-	pairCode := alicePairW.waitMatch(t, regexp.MustCompile(`actum-pair://v1/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`), 10*time.Second)
+	pairCode := alicePairW.waitMatch(t, regexp.MustCompile(`ostio-pair://v1/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`), 10*time.Second)
 
 	bobPairCmd, bobIn, bobPairW := startCmdLines(t, bobEnv, bobRepo, "pair", pairCode, "--as", "alice", "--role", "teammate")
 	checkRe := regexp.MustCompile(`[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}`)
@@ -209,10 +209,10 @@ role "teammate" {
 	// 5. Share agent sessions inside each project repo.
 	aliceSessEnv := append(append([]string{}, aliceEnv...), "CLAUDE_CODE_SESSION_ID=sess-remote-alice")
 	bobSessEnv := append(append([]string{}, bobEnv...), "CLAUDE_CODE_SESSION_ID=sess-remote-bob")
-	if out, errOut, code := runActumInDir(t, aliceRepo, aliceSessEnv, "share", "backend"); code != 0 {
+	if out, errOut, code := runOstioInDir(t, aliceRepo, aliceSessEnv, "share", "backend"); code != 0 {
 		t.Fatalf("alice share: code=%d out=%q err=%q", code, out, errOut)
 	}
-	if out, errOut, code := runActumInDir(t, bobRepo, bobSessEnv, "share", "reviewer"); code != 0 {
+	if out, errOut, code := runOstioInDir(t, bobRepo, bobSessEnv, "share", "reviewer"); code != 0 {
 		t.Fatalf("bob share: code=%d out=%q err=%q", code, out, errOut)
 	}
 
@@ -245,7 +245,7 @@ role "teammate" {
 		t.Fatalf("Alice never discovered bob/reviewer over blind relay")
 	}
 
-	// 6. Create a 3.2 MiB (4-chunk) PDF file and send via compiled `actum send --file`.
+	// 6. Create a 3.2 MiB (4-chunk) PDF file and send via compiled `ostio send --file`.
 	pdfPath := filepath.Join(aliceRepo, "design.pdf")
 	payload := make([]byte, 3*files.RelayChunkSize+200*1024)
 	copy(payload, []byte("%PDF-1.7\n%"))
@@ -258,12 +258,12 @@ role "teammate" {
 		t.Fatal(err)
 	}
 
-	sendOut, sendErr, sendCode := runActumInDir(t, aliceRepo, aliceSessEnv, "send", "--file", pdfPath, "bob/reviewer", "review v2")
+	sendOut, sendErr, sendCode := runOstioInDir(t, aliceRepo, aliceSessEnv, "send", "--file", pdfPath, "bob/reviewer", "review v2")
 	if sendCode != 0 || !strings.Contains(sendOut, "Choose how to send this file") {
 		t.Fatalf("alice send --file: code=%d out=%q err=%q", sendCode, sendOut, sendErr)
 	}
 
-	// 7. Alice's human chooses native Actum relay transport.
+	// 7. Alice's human chooses native Ostio relay transport.
 	aliceState, e := aliceClient.State()
 	if e != nil || len(aliceState.PendingSends) != 1 {
 		t.Fatalf("expected 1 PendingSend on Alice, got %+v err=%v", aliceState.PendingSends, e)
@@ -298,13 +298,13 @@ role "teammate" {
 		t.Fatalf("Bob never received held attachment pointer over blind relay")
 	}
 
-	// 9. Bob's human approves -> pulls all 4 HPKE-sealed chunks via compiled `actum relay` `/files`.
+	// 9. Bob's human approves -> pulls all 4 HPKE-sealed chunks via compiled `ostio relay` `/files`.
 	if e := bobClient.Answer(talkID, "allow", []string{msgID}); e != nil {
 		t.Fatalf("Bob Answer allow: %v", e)
 	}
 
-	// 10. Bob's agent runs `actum read` and reads the verified quarantined file!
-	readOut, readErr, readCode := runActumInDir(t, bobRepo, bobSessEnv, "read")
+	// 10. Bob's agent runs `ostio read` and reads the verified quarantined file!
+	readOut, readErr, readCode := runOstioInDir(t, bobRepo, bobSessEnv, "read")
 	if readCode != 0 {
 		t.Fatalf("bob read: code=%d out=%q err=%q", readCode, readOut, readErr)
 	}
@@ -327,11 +327,11 @@ role "teammate" {
 func TestFileSharingStorageCLISecurityEndToEnd(t *testing.T) {
 	hubDir := filepath.Join(t.TempDir(), "hub")
 	workDir := t.TempDir()
-	humanEnv := []string{"ACTUM_HUB_DIR=" + hubDir}
-	agentEnv := []string{"ACTUM_HUB_DIR=" + hubDir, "CLAUDE_CODE_SESSION_ID=sess-sec-1"}
+	humanEnv := []string{"OSTIO_HUB_DIR=" + hubDir}
+	agentEnv := []string{"OSTIO_HUB_DIR=" + hubDir, "CLAUDE_CODE_SESSION_ID=sess-sec-1"}
 
 	// 1. Human adds an S3 profile outside an agent session.
-	out, errOut, code := runActumInDir(t, workDir, humanEnv,
+	out, errOut, code := runOstioInDir(t, workDir, humanEnv,
 		"storage", "add", "s3",
 		"--name", "team_r2",
 		"--endpoint", "https://acct.r2.cloudflarestorage.com",
@@ -348,15 +348,15 @@ func TestFileSharingStorageCLISecurityEndToEnd(t *testing.T) {
 	}
 
 	// 2. Inside an agent session: add & remove MUST be blocked (`agent_session`).
-	if _, errOut, code := runActumInDir(t, workDir, agentEnv, "storage", "remove", "team_r2"); code != 1 || !strings.Contains(errOut, "agent_session") {
+	if _, errOut, code := runOstioInDir(t, workDir, agentEnv, "storage", "remove", "team_r2"); code != 1 || !strings.Contains(errOut, "agent_session") {
 		t.Fatalf("storage remove inside agent: code=%d err=%q", code, errOut)
 	}
-	if _, errOut, code := runActumInDir(t, workDir, agentEnv, "storage", "add", "github", "--repo", "alice/drops"); code != 1 || !strings.Contains(errOut, "agent_session") {
+	if _, errOut, code := runOstioInDir(t, workDir, agentEnv, "storage", "add", "github", "--repo", "alice/drops"); code != 1 || !strings.Contains(errOut, "agent_session") {
 		t.Fatalf("storage add inside agent: code=%d err=%q", code, errOut)
 	}
 
-	// 3. Read-only `actum storage list` inside agent session succeeds and redacts all credentials!
-	listOut, listErr, listCode := runActumInDir(t, workDir, agentEnv, "storage", "list")
+	// 3. Read-only `ostio storage list` inside agent session succeeds and redacts all credentials!
+	listOut, listErr, listCode := runOstioInDir(t, workDir, agentEnv, "storage", "list")
 	if listCode != 0 || !strings.Contains(listOut, "team_r2") {
 		t.Fatalf("storage list inside agent: code=%d out=%q err=%q", listCode, listOut, listErr)
 	}

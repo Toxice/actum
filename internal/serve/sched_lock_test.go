@@ -18,7 +18,7 @@ func TestSchedulesLock(t *testing.T) {
 	}
 	defer stop()
 	if _, e := StartSchedules(rt, dir); e == nil || e.Code != "already_running" || !strings.Contains(e.Message, "t.act") ||
-		!strings.Contains(e.Fix, "actum serve") || !strings.Contains(e.Fix, "hub") {
+		!strings.Contains(e.Fix, "ostio serve") || !strings.Contains(e.Fix, "hub") {
 		t.Fatalf("second start: %v", e)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)

@@ -61,7 +61,7 @@ func chunkGCM(k CipherKey, transferID string, index int) (aead cipher.AEAD, nonc
 	nonce = make([]byte, gcmNonceSize)
 	copy(nonce[:saltBytes], k.Salt)
 	binary.BigEndian.PutUint32(nonce[saltBytes:], uint32(index))
-	aad = []byte(fmt.Sprintf("actum-file-v1\n%s\n%d", transferID, index))
+	aad = []byte(fmt.Sprintf("ostio-file-v1\n%s\n%d", transferID, index))
 	return aead, nonce, aad, nil
 }
 

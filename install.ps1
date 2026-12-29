@@ -5,15 +5,15 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $Repo = 'Toxice/actum'
-$InstallDir = if ($env:ACTUM_INSTALL_DIR) { $env:ACTUM_INSTALL_DIR } else { Join-Path $HOME 'actum' }
-$Version = if ($env:ACTUM_VERSION) { $env:ACTUM_VERSION } else { 'latest' }
-$SkipPath = ($env:ACTUM_NO_PATH -eq '1')
+$InstallDir = if ($env:OSTIO_INSTALL_DIR) { $env:OSTIO_INSTALL_DIR } else { Join-Path $HOME 'ostio' }
+$Version = if ($env:OSTIO_VERSION) { $env:OSTIO_VERSION } else { 'latest' }
+$SkipPath = ($env:OSTIO_NO_PATH -eq '1')
 
 if ($Version -eq 'latest') {
-    $Url = "https://github.com/$Repo/releases/latest/download/actum.exe"
+    $Url = "https://github.com/$Repo/releases/latest/download/ostio.exe"
 } else {
     $Tag = if ($Version.StartsWith('v')) { $Version } else { "v$Version" }
-    $Url = "https://github.com/$Repo/releases/download/$Tag/actum.exe"
+    $Url = "https://github.com/$Repo/releases/download/$Tag/ostio.exe"
 }
 
 function Test-PathContains {
@@ -47,8 +47,8 @@ function Add-PathEntry {
 }
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-$Target = Join-Path $InstallDir 'actum.exe'
-$TmpFile = Join-Path $InstallDir "actum.exe.$PID.tmp"
+$Target = Join-Path $InstallDir 'ostio.exe'
+$TmpFile = Join-Path $InstallDir "ostio.exe.$PID.tmp"
 
 Write-Host "Downloading $Url..."
 try {
@@ -58,7 +58,7 @@ try {
     if (Test-Path $TmpFile) {
         Remove-Item -Force $TmpFile -ErrorAction SilentlyContinue
     }
-    throw "Failed to install actum.exe (if actum is currently running, close it and try again): $($_.Exception.Message)"
+    throw "Failed to install ostio.exe (if ostio is currently running, close it and try again): $($_.Exception.Message)"
 }
 
 $PathAdded = $false
@@ -77,7 +77,7 @@ if (-not $SkipPath) {
 
 $verOutput = & $Target version
 if ($LASTEXITCODE -ne 0) {
-    throw "actum.exe was downloaded to $Target, but 'actum version' exited with code $LASTEXITCODE."
+    throw "ostio.exe was downloaded to $Target, but 'ostio version' exited with code $LASTEXITCODE."
 }
 
 Write-Host "Installed $verOutput to $Target"
@@ -85,4 +85,4 @@ if ($PathAdded) {
     Write-Host "Added $InstallDir to your user PATH (and this terminal session)."
 }
 Write-Host ''
-Write-Host 'Run: actum setup'
+Write-Host 'Run: ostio setup'

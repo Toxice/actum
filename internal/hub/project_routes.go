@@ -4,8 +4,8 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/toxice/actum/internal/actumfile"
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/ostiofile"
 )
 
 type mountProjectForm struct {
@@ -43,24 +43,24 @@ func (h *Hub) projectRoutes(keyed func(string, http.HandlerFunc)) {
 			return
 		}
 		if f.Path == "" {
-			respond(w, nil, errs.New("validation_error", "Actumfile path is required", "run actum up from a repository with an Actumfile"))
+			respond(w, nil, errs.New("validation_error", "Ostiofile path is required", "run ostio up from a repository with an Ostiofile"))
 			return
 		}
-		m, es := actumfile.Load(f.Path, actumfile.Options{AllowInsecureLocalRelay: f.AllowInsecureLocalRelay})
+		m, es := ostiofile.Load(f.Path, ostiofile.Options{AllowInsecureLocalRelay: f.AllowInsecureLocalRelay})
 		if len(es) > 0 {
 			respond(w, nil, es[0])
 			return
 		}
-		gate := actumfile.NewGate(actumfile.NewFileStore(h.dir), h.now)
+		gate := ostiofile.NewGate(ostiofile.NewFileStore(h.dir), h.now)
 		v, e := gate.Verify(m)
 		if e != nil {
 			respond(w, nil, e)
 			return
 		}
-		if v.State != actumfile.Unchanged {
+		if v.State != ostiofile.Unchanged {
 			respond(w, nil, errs.New("approval_required",
-				"this Actumfile or its .act files have not been approved yet",
-				"review and approve changes with: actum approve"))
+				"this Ostiofile or its .act files have not been approved yet",
+				"review and approve changes with: ostio approve"))
 			return
 		}
 		// Use a background context independent of the HTTP request lifecycle so the relay mailbox

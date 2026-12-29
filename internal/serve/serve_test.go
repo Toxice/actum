@@ -295,11 +295,11 @@ func TestMCPOverHTTPRoundTrip(t *testing.T) {
 func TestHTTPMCPRequiresTokenOffLocalhost(t *testing.T) {
 	rt := newRT(t, prog, nil)
 	err := Run(context.Background(), rt, "0.0.0.0:0", t.TempDir())
-	if e, ok := err.(*errs.Error); !ok || e.Code != "missing_secret" || !strings.Contains(e.Fix, "ACTUM_TOKEN") {
+	if e, ok := err.(*errs.Error); !ok || e.Code != "missing_secret" || !strings.Contains(e.Fix, "OSTIO_TOKEN") {
 		t.Fatalf("want missing_secret, got %v", err)
 	}
 
-	env := map[string]string{"HOOK_TOKEN": "hook-secret", "API_TOKEN": "api-s3cr3t", "ACTUM_TOKEN": "srv-token"}
+	env := map[string]string{"HOOK_TOKEN": "hook-secret", "API_TOKEN": "api-s3cr3t", "OSTIO_TOKEN": "srv-token"}
 	ts := newServer(t, newRT(t, prog, env), "0.0.0.0:0")
 	if code, body := do(t, "POST", ts.URL+"/mcp", "{}", nil); code != 401 || strings.Contains(body, "srv-token") {
 		t.Fatalf("no header: %d %s", code, body)
@@ -321,7 +321,7 @@ func TestHTTPMCPRequiresTokenOffLocalhost(t *testing.T) {
 }
 
 func TestLocalTokenStillRequiredWhenSet(t *testing.T) {
-	env := map[string]string{"HOOK_TOKEN": "hook-secret", "API_TOKEN": "x", "ACTUM_TOKEN": "srv-token"}
+	env := map[string]string{"HOOK_TOKEN": "hook-secret", "API_TOKEN": "x", "OSTIO_TOKEN": "srv-token"}
 	ts := newServer(t, newRT(t, prog, env), "127.0.0.1:0")
 	if code, _ := do(t, "POST", ts.URL+"/mcp", "{}", nil); code != 401 {
 		t.Fatalf("%d", code)

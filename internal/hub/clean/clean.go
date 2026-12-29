@@ -7,7 +7,7 @@ import (
 	"unicode"
 )
 
-const rtlNotice = "(contains right-to-left text; open Actum to read it)"
+const rtlNotice = "(contains right-to-left text; open Ostio to read it)"
 
 // escapes is every whole escape sequence: CSI, OSC and the other strings, then what is left of ESC with its byte.
 var escapes = regexp.MustCompile(`(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]` +

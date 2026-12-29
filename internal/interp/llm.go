@@ -28,9 +28,9 @@ func (f *frame) llmRequest(s *ast.Step) (host.LLMRequest, *errs.Error) {
 	if err != nil {
 		return q, err
 	}
-	// the model: .model() on the step, else the server block, else ACTUM_MODEL, else the default
+	// the model: .model() on the step, else the server block, else OSTIO_MODEL, else the default
 	model := llmDefault
-	if m, ok := h.Getenv("ACTUM_MODEL"); ok && m != "" {
+	if m, ok := h.Getenv("OSTIO_MODEL"); ok && m != "" {
 		model = m
 	}
 	if s := f.rt.Prog.Server; s != nil && s.ModelPos.Line > 0 {

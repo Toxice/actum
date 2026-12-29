@@ -3,7 +3,7 @@ package clean
 import "testing"
 
 func TestText(t *testing.T) {
-	const rtl = "(contains right-to-left text; open Actum to read it)"
+	const rtl = "(contains right-to-left text; open Ostio to read it)"
 	for in, want := range map[string]string{
 		"plain text, 42 + 3 € ok":         "plain text, 42 + 3 € ok",
 		"café Łódź 🎉 👨\u200d👩\u200d👧 ❤️":  "café Łódź 🎉 👨\u200d👩\u200d👧 ❤️",

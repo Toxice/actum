@@ -1,6 +1,6 @@
 # Third-party licences
 
-The `actum` binary links the Go standard library and runtime and the modules below. Each section holds the licence, notice and patent files that the module ships, word for word.
+The `ostio` binary links the Go standard library and runtime and the modules below. Each section holds the licence, notice and patent files that the module ships, word for word.
 
 A test (`licenses_test.go`) fails when a linked module or its text is missing. Update this file when `go.mod` changes.
 

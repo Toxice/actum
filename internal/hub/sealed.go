@@ -27,7 +27,7 @@ import (
 
 const (
 	clockSlack = 10 * time.Minute // how far two clocks may differ
-	maxSeen    = 5000             // requests of one person that are remembered; an ActumHub makes half of that at most
+	maxSeen    = 5000             // requests of one person that are remembered; an Ostio hub makes half of that at most
 )
 
 // sealedRoute is one route of the door that takes only sealed requests.
@@ -109,7 +109,7 @@ func sayBusy(retry time.Duration) sealedReply {
 func (d *door) sealed(path string, s sealedRoute) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct != seal.ContentType {
-			refuse(w, http.StatusUnsupportedMediaType, "not_sealed", "this hub takes only sealed requests here", "update Actum on both computers")
+			refuse(w, http.StatusUnsupportedMediaType, "not_sealed", "this hub takes only sealed requests here", "update Ostio on both computers")
 			return
 		}
 		o, err := d.seal.Open(path, r.Body)
@@ -216,7 +216,7 @@ const checkLetters = "0123456789ABCDEFGHJKMNPQRSTVWXYZ" // Crockford's: none loo
 // checkCode is what both people see while a request waits: 60 bits of everything that the request ties together. With
 // a stolen link, a hub in between, or a link that leads to another address, the two codes differ.
 func checkCode(ownerAddress, ownerHubKey, inviteHash, keyHash, sessionHash, friendHubKey string) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{"actum check v1", strings.ToLower(ownerAddress), ownerHubKey, inviteHash, keyHash, sessionHash, friendHubKey}, "\n")))
+	sum := sha256.Sum256([]byte(strings.Join([]string{"ostio check v1", strings.ToLower(ownerAddress), ownerHubKey, inviteHash, keyHash, sessionHash, friendHubKey}, "\n")))
 	n := binary.BigEndian.Uint64(sum[:8])
 	var b strings.Builder
 	for i := range 12 {

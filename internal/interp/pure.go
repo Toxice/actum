@@ -275,7 +275,7 @@ func (f *frame) textStep(s *ast.Step) (any, *errs.Error) {
 		}
 		return re.MatchString(text), nil
 	}
-	return nil, errs.New("internal_error", s.Name+" is not built", "report this as a bug in actum")
+	return nil, errs.New("internal_error", s.Name+" is not built", "report this as a bug in ostio")
 }
 
 // when tries its pairs in order, all with the same _.
@@ -447,7 +447,7 @@ func (f *frame) listStep(s *ast.Step) (any, *errs.Error) {
 		}
 		return out, nil
 	}
-	return nil, errs.New("internal_error", s.Name+" is not built", "report this as a bug in actum")
+	return nil, errs.New("internal_error", s.Name+" is not built", "report this as a bug in ostio")
 }
 
 // copied is a new list with the items of xs, so no two lists share memory.

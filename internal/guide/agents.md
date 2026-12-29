@@ -1,10 +1,10 @@
-# Actum guide for agents
+# Ostio guide for agents
 
-Read this when a program offers actions to other agents, or asks them. The language itself: `actum guide`.
+Read this when a program offers actions to other agents, or asks them. The language itself: `ostio guide`.
 
 ## Offer actions to friends
 
-```actum
+```ostio
 server "calendar" {
   description = "Says whether a day is free"
   a2a {
@@ -22,12 +22,12 @@ action "ask_calendar" {
 ```
 
 - `actions` lists the actions a friend may call. A friend sees one only after the user ticks it in the hub. `action = x` still works for one action.
-- Several actions: `actum serve --http` refuses with `needs_hub`. Run the file with `actum hub planner.act` instead.
-- `ACTUM_A2A_TOKEN` sets the token of `/a2a` under `serve`. It does not open `/mcp`, and `ACTUM_TOKEN` then does not open `/a2a`.
+- Several actions: `ostio serve --http` refuses with `needs_hub`. Run the file with `ostio hub planner.act` instead.
+- `OSTIO_A2A_TOKEN` sets the token of `/a2a` under `serve`. It does not open `/mcp`, and `OSTIO_TOKEN` then does not open `/a2a`.
 
 ## Ask a friend's agent
 
-```actum
+```ostio
 ASK("dana/calendar/ask_calendar", input.day)
 ```
 
@@ -39,15 +39,15 @@ ASK("dana/calendar/ask_calendar", input.day)
 
 ## Know who is asking
 
-`caller` is the name the user gave that person, such as `"dana"`. It is `"local"` when the user or a schedule runs the program. It is `"outside"` for someone who calls through `actum serve`. Text from a friend cannot change it.
+`caller` is the name the user gave that person, such as `"dana"`. It is `"local"` when the user or a schedule runs the program. It is `"outside"` for someone who calls through `ostio serve`. Text from a friend cannot change it.
 
-```actum
+```ostio
 KV("notes", []).append({from: caller, text: input.message}).SAVE("notes")
 ```
 
 ## Test it
 
-```actum
+```ostio
 server "planner" {
   description = "Asks our friends' calendars"
 }
@@ -75,6 +75,5 @@ test "dana's answer is passed on" {
 
 ## Hub commands
 
-- `actum hub f.act` runs the files and the control page on 127.0.0.1:7717. `actum hub --terminal` shows the same in the terminal.
-- `actum hub --install f.act` makes an icon that starts the hub with those files.
-- `actum connect <link> --as <name>` asks another hub to let you in. The hub that made the link confirms the request.
+- `ostio hub f.act` runs the files and the hub on 127.0.0.1:7717.
+- `ostio connect <link> --as <name>` asks another hub to let you in. The hub that made the link confirms the request.

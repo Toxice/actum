@@ -21,8 +21,8 @@ import (
 // MaxInput is the largest event read from stdin.
 const MaxInput = 10 << 20
 
-// grace is how long past the hook's own limit Actum waits before it gives up; the snippet tells Claude Code
-// to wait longer still, so Actum always answers first.
+// grace is how long past the hook's own limit Ostio waits before it gives up; the snippet tells Claude Code
+// to wait longer still, so Ostio always answers first.
 const grace = 5 * time.Second
 
 var events = map[string]string{"before_tool": "PreToolUse", "after_tool": "PostToolUse", "stop": "Stop"}
@@ -160,7 +160,7 @@ func Run(rt *interp.Runtime, name string, stdin []byte) (stdout []byte, exit int
 		return fail("hook " + name + ": the event on stdin is not a JSON object: " + err.Error())
 	}
 	if !eventMatches(a.On, event) {
-		return fail("hook " + name + " has on = " + a.On + " but got a " + event + " event; print the settings again with actum hooks print")
+		return fail("hook " + name + " has on = " + a.On + " but got a " + event + " event; print the settings again with ostio hooks print")
 	}
 	// a broken chain under fail = open is no opinion; stop hooks are open unless they say otherwise
 	open := a.Fail == "open" || a.Fail == "" && a.On == "stop"

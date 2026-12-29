@@ -184,7 +184,7 @@ type Talks struct {
 }
 
 // SetAutoExpose installs a lock-free predicate reporting whether person may reach session s through an active
-// Actumfile project. Pass nil to clear auto-exposure (e.g., on UnmountProject).
+// Ostiofile project. Pass nil to clear auto-exposure (e.g., on UnmountProject).
 func (t *Talks) SetAutoExpose(fn func(person string, s Session) bool) {
 	t.mu.Lock()
 	t.autoExpose = fn
@@ -474,7 +474,7 @@ func (s *talkState) talk(id string) (*talk, *errs.Error) {
 }
 
 // waiting is what name has to get, oldest first. What a person sent is not given out while the session is not ticked
-// for them (or auto-exposed via an active Actumfile project).
+// for them (or auto-exposed via an active Ostiofile project).
 func (s *talkState) waiting(name string, auto func(person string, x Session) bool) (list []Message) {
 	return s.waitingFiltered(name, auto, nil)
 }
@@ -646,10 +646,10 @@ func (t *Talks) Share(s Session) *errs.Error {
 	}
 	agent, rest, _ := strings.Cut(s.ID, ":")
 	if !KnownAgentPrefix(agent) || rest == "" || len(s.ID) > 200 {
-		return errs.New("validation_error", "the session's id is not usable", "share the session from inside a supported coding agent, or with: actum share --tmux <name>")
+		return errs.New("validation_error", "the session's id is not usable", "share the session from inside a supported coding agent, or with: ostio share --tmux <name>")
 	}
 	if s.Push == nil && agent == "antigravity" { // it could never get a message
-		return errs.New("validation_error", "the hub cannot write to this session", "run this command outside the sandbox, and check that actum hub runs")
+		return errs.New("validation_error", "the hub cannot write to this session", "run this command outside the sandbox, and check that ostio hub runs")
 	}
 	if s.Push != nil {
 		if !s.Push.good() {
@@ -709,7 +709,7 @@ func (t *Talks) Share(s Session) *errs.Error {
 }
 
 func notShared() *errs.Error {
-	return errs.New("not_shared", "this session is not shared", "share it first: actum share <name>")
+	return errs.New("not_shared", "this session is not shared", "share it first: ostio share <name>")
 }
 
 // Unshare forgets the session and its conversations, so that no later session of that name inherits a yes. A refusal
@@ -816,7 +816,7 @@ func (t *Talks) validateSendTarget(fromID, to string) (from Session, person stri
 	from = s.sessions[i]
 	if p, name, isRemote := strings.Cut(to, "/"); isRemote {
 		if !t.canReach(from, p) {
-			return Session{}, "", false, errs.New("not_ticked", "this session is not ticked for "+strconv.Quote(p), "ask your user to tick this session for "+p+" in Actum")
+			return Session{}, "", false, errs.New("not_ticked", "this session is not ticked for "+strconv.Quote(p), "ask your user to tick this session for "+p+" in Ostio")
 		}
 		if _, ok := t.offer(p, name); !ok && s.between(from.Name, to) < 0 {
 			return Session{}, "", false, errs.New("unknown_session", strconv.Quote(p)+" shares no session named "+strconv.Quote(name)+" with you", "ask your user which sessions "+p+" shares")
@@ -859,7 +859,7 @@ func (t *Talks) sendWithAttachments(fromID, to, text string, attachments []files
 		j := -1
 		if person, name, far := strings.Cut(to, "/"); far {
 			if !t.canReach(s.sessions[i], person) {
-				return errs.New("not_ticked", "this session is not ticked for "+strconv.Quote(person), "ask your user to tick this session for "+person+" in Actum")
+				return errs.New("not_ticked", "this session is not ticked for "+strconv.Quote(person), "ask your user to tick this session for "+person+" in Ostio")
 			}
 			if _, ok := t.offer(person, name); !ok && s.between(from, to) < 0 {
 				return errs.New("unknown_session", strconv.Quote(person)+" shares no session named "+strconv.Quote(name)+" with you", "ask your user which sessions "+person+" shares")
@@ -896,7 +896,7 @@ func (t *Talks) sendWithAttachments(fromID, to, text string, attachments []files
 			return errs.New("talk_refused", "the user refused this conversation", "do not send again; tell your user")
 		}
 		if k.State == "paused" || k.Count >= beforePause {
-			return errs.New("talk_paused", "this conversation is paused", "tell your user: it resumes when they press p in Actum")
+			return errs.New("talk_paused", "this conversation is paused", "tell your user: it resumes when they press p in Ostio")
 		}
 		hour, oldest := lastHour(k.Messages, now)
 		if hour >= perHour {

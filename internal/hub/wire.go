@@ -21,7 +21,7 @@ const (
 	bindingURI  = "https://github.com/Toxice/actum/blob/main/docs/a2a-sessions.md#sealed/v1"
 	sessionsURI = "https://github.com/Toxice/actum/blob/main/docs/a2a-sessions.md#sessions/v1"
 	a2aVersion  = "1.0"
-	fetchMethod = "actum/fetch"
+	fetchMethod = "ostio/fetch"
 )
 
 // wireMessage is an Agent2Agent Message.
@@ -36,7 +36,7 @@ type wireMessage struct {
 }
 
 const (
-	wireFileKind   = "actum_file_v1"
+	wireFileKind   = "ostio_file_v1"
 	maxAttachments = 10
 )
 
@@ -111,7 +111,7 @@ func (m wireMessage) parcel(ours, theirs string) (p Parcel, ok, fits bool) {
 func contextID(ourKey, ourSession, theirKey, theirSession string) string {
 	ends := []string{ourKey + "/" + ourSession, theirKey + "/" + theirSession}
 	slices.Sort(ends)
-	sum := sha256.Sum256([]byte("actum context v1\n" + ends[0] + "\n" + ends[1]))
+	sum := sha256.Sum256([]byte("ostio context v1\n" + ends[0] + "\n" + ends[1]))
 	return hex.EncodeToString(sum[:])[:32]
 }
 
@@ -144,7 +144,7 @@ var ourCodes = map[string]int{"validation_error": -32602, "not_found": -32050, "
 // the two have connected again.
 const keyChanged = "connection_changed"
 
-const ourDomain = "actum"
+const ourDomain = "ostio"
 
 // rpcRefuse sends one of our codes and nothing that tells more.
 func rpcRefuse(status int, id json.RawMessage, code string) sealedReply {
@@ -188,7 +188,7 @@ func otherMethod(method string, id json.RawMessage) sealedReply {
 func (d *door) sessionCard(w http.ResponseWriter, _ *http.Request) {
 	text := []string{"text/plain"}
 	answer(w, http.StatusOK, a2a.Card{
-		Name: "Actum", Version: "1",
+		Name: "Ostio", Version: "1",
 		Description:         "Passes messages between the coding sessions of two people. Connect with a link from the owner.",
 		SupportedInterfaces: []a2a.Interface{{URL: d.doorAddress() + "/sessions", ProtocolBinding: bindingURI, ProtocolVersion: a2aVersion}},
 		Capabilities: a2a.Capabilities{Extensions: []a2a.Extension{{URI: sessionsURI, Required: true,

@@ -147,7 +147,7 @@ func listen(ctx context.Context, id string, asks bool, errOut io.Writer, dial fu
 				if n > 1 {
 					noun, them = "messages", "them"
 				}
-				fmt.Fprintf(errOut, "You have %d %s in Actum. Read %s with: actum read\n", n, noun, them)
+				fmt.Fprintf(errOut, "You have %d %s in Ostio. Read %s with: ostio read\n", n, noun, them)
 				return 2
 			}
 		}
@@ -164,7 +164,7 @@ func listen(ctx context.Context, id string, asks bool, errOut io.Writer, dial fu
 var plugins embed.FS
 
 // PluginFiles is the files of both plugins by their path, which starts with claude/ or antigravity/. program is the
-// absolute path of actum that their hooks run.
+// absolute path of ostio that their hooks run.
 func PluginFiles(program string) map[string][]byte {
 	quoted, _ := json.Marshal(program)        // a string cannot fail
 	path := string(quoted[1 : len(quoted)-1]) // not Trim: a path may end in a quote
@@ -172,7 +172,7 @@ func PluginFiles(program string) map[string][]byte {
 	_ = fs.WalkDir(plugins, "plugins", func(name string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			data, _ := plugins.ReadFile(name) // embedded: it is there
-			files[strings.TrimPrefix(name, "plugins/")] = []byte(strings.ReplaceAll(string(data), "{{ACTUM}}", path))
+			files[strings.TrimPrefix(name, "plugins/")] = []byte(strings.ReplaceAll(string(data), "{{OSTIO}}", path))
 		}
 		return err
 	})

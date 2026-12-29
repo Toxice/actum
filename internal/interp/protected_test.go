@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/value"
 )
 
@@ -45,9 +46,9 @@ action "literal" {
 action "named" {
   description = "allow names the file."
   input { p: str "path" }
-  allow { read = ["./.env"], write = ["./.actum/note.txt"] }
+  allow { read = ["./.env"], write = ["./.ostio/note.txt"] }
   output = str
-  do { WRITE("./.actum/note.txt", "x").then(READ(input.p)) }
+  do { WRITE("./.ostio/note.txt", "x").then(READ(input.p)) }
 }
 
 action "named_rw" {
@@ -60,8 +61,8 @@ action "named_rw" {
 `
 
 func protected(t *testing.T) (*Runtime, string) {
-	return folder(t, protectedSrc, map[string]string{".env": "TOK=tok-123\n", ".actum/store.json": "{}", ".actum/grpc/a.bin": "x",
-		"lib.act": "// used\n", "notes/a.md": "hi", "env.txt": "fine"})
+	return folder(t, protectedSrc, map[string]string{".env": "TOK=tok-123\n", ".ostio/store.json": "{}", ".ostio/grpc/a.bin": "x",
+		"." + disk.OldName + "/store.json": "{}", "lib.act": "// used\n", "notes/a.md": "hi", "env.txt": "fine"})
 }
 
 func try(rt *Runtime, action, path string) (any, string) {
@@ -85,7 +86,8 @@ func refused(t *testing.T, rt *Runtime, action, path string) {
 func TestBuiltPathsStayOutOfProtectedFiles(t *testing.T) {
 	rt, dir := protected(t)
 	paths := []string{".env", "./.env", "notes/../.env", ".ENV", ".env.", ".env ", ".env::$DATA", "notes/.env", filepath.Join(dir, ".env"),
-		".actum/store.json", ".actum/grpc/a.bin", ".actum/new.txt", ".ACTUM/store.json", ".actum./store.json", ".actum /store.json", ".actum::$INDEX_ALLOCATION/store.json",
+		".ostio/store.json", ".ostio/grpc/a.bin", ".ostio/new.txt", ".OSTIO/store.json", ".ostio./store.json", ".ostio /store.json", ".ostio::$INDEX_ALLOCATION/store.json",
+		"." + disk.OldName + "/store.json", "." + disk.OldName + "/new.txt",
 		"t.act", "lib.act", "T.ACT", "t.act.", "t.act::$DATA"}
 	for _, p := range paths {
 		refused(t, rt, "rd", p)
@@ -93,7 +95,7 @@ func TestBuiltPathsStayOutOfProtectedFiles(t *testing.T) {
 	}
 	refused(t, rt, "inferred", ".env")
 	refused(t, rt, "inferred", "t.act")
-	for name, want := range map[string]string{".env": "TOK=tok-123\n", "t.act": protectedSrc, "lib.act": "// used\n", ".actum/store.json": "{}"} {
+	for name, want := range map[string]string{".env": "TOK=tok-123\n", "t.act": protectedSrc, "lib.act": "// used\n", ".ostio/store.json": "{}"} {
 		if b, _ := os.ReadFile(filepath.Join(dir, name)); string(b) != want {
 			t.Errorf("%s was changed: %q", name, b)
 		}
@@ -114,12 +116,12 @@ func TestNamedProtectedFilesStillWork(t *testing.T) {
 	if v, err := rt.Call(context.Background(), "literal", nil); err != nil || v != "TOK=tok-123\n" {
 		t.Errorf("literal: %v %v", v, err)
 	}
-	for _, p := range []string{".env", "./.actum/note.txt"} {
+	for _, p := range []string{".env", "./.ostio/note.txt"} {
 		if _, code := try(rt, "named", p); code != "" {
 			t.Errorf("named %s: %s", p, code)
 		}
 	}
-	refused(t, rt, "named", ".actum/store.json")
+	refused(t, rt, "named", ".ostio/store.json")
 	if _, code := try(rt, "named_rw", "t.act"); code != "" {
 		t.Errorf("named_rw: %s", code)
 	}
@@ -128,14 +130,14 @@ func TestNamedProtectedFilesStillWork(t *testing.T) {
 
 func TestProtectedThroughLinks(t *testing.T) {
 	rt, dir := protected(t)
-	for link, target := range map[string]string{"hard.txt": ".env", "hard.md": "t.act", "hard.bin": ".actum/grpc/a.bin"} {
+	for link, target := range map[string]string{"hard.txt": ".env", "hard.md": "t.act", "hard.bin": ".ostio/grpc/a.bin"} {
 		if err := os.Link(filepath.Join(dir, target), filepath.Join(dir, link)); err != nil {
 			t.Fatal(err)
 		}
 		refused(t, rt, "rd", link)
 		refused(t, rt, "wr", link)
 	}
-	if err := os.Symlink(filepath.Join(dir, ".actum"), filepath.Join(dir, "data")); err == nil {
+	if err := os.Symlink(filepath.Join(dir, ".ostio"), filepath.Join(dir, "data")); err == nil {
 		refused(t, rt, "rd", "data/store.json")
 		refused(t, rt, "wr", "data/new.txt")
 		os.Symlink(filepath.Join(dir, "sub", ".env"), filepath.Join(dir, "dangling")) // .env that is not there yet
@@ -147,7 +149,7 @@ func TestProtectedThroughLinks(t *testing.T) {
 
 func TestDataFolderFromTheEnvironment(t *testing.T) {
 	rt, dir := folder(t, protectedSrc, map[string]string{"lib.act": "", "state/store.json": "{}"})
-	t.Setenv("ACTUM_DATA_DIR", filepath.Join(dir, "state"))
+	t.Setenv("OSTIO_DATA_DIR", filepath.Join(dir, "state"))
 	refused(t, rt, "rd", "state/store.json")
 	refused(t, rt, "wr", "state/new.txt")
 }

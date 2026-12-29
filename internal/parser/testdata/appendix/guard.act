@@ -37,7 +37,7 @@ test "rm -rf / is denied and DROP TABLE asks" {
 test "log_web keeps the last 500 entries" {
   mock NOW = "2026-01-01T09:00:00Z"
   mock KV "web_log" = range(500).map({at: "old", tool: "WebFetch"})
-  call log_web(tool: "WebSearch", args: {query: "actum"})
+  call log_web(tool: "WebSearch", args: {query: "ostio"})
   expect KV("web_log", []).len() == 500
   expect KV("web_log", []).last().get("tool") == "WebSearch"
 }

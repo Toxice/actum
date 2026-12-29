@@ -25,7 +25,7 @@ func loadTree(t *testing.T, files map[string]string) []*errs.Error {
 	return list
 }
 
-// use reads Actum source only: nothing else is opened and quoted back, and the reading is bounded.
+// use reads Ostio source only: nothing else is opened and quoted back, and the reading is bounded.
 func TestUseTakesActFilesOnly(t *testing.T) {
 	for _, name := range []string{".env", "token.txt", "token"} {
 		list := loadTree(t, map[string]string{"app/t.act": `use "../` + name + `"`, name: "madeUpToken123"})

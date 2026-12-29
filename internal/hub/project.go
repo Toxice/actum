@@ -7,12 +7,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/toxice/actum/internal/actumfile"
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/ostiofile"
 	"github.com/toxice/actum/internal/relay"
 )
 
-// ProjectStatus is a snapshot of the currently mounted Actumfile project (if any).
+// ProjectStatus is a snapshot of the currently mounted Ostiofile project (if any).
 type ProjectStatus struct {
 	Active     bool        `json:"active"`
 	ID         string      `json:"id,omitempty"`
@@ -28,7 +28,7 @@ type ProjectStatus struct {
 }
 
 type mountedProject struct {
-	manifest   *actumfile.Manifest
+	manifest   *ostiofile.Manifest
 	prevFiles  []string
 	mailbox    *relay.Mailbox
 	mbCancel   context.CancelFunc
@@ -53,7 +53,7 @@ func (h *Hub) activeProjectID() string {
 	return h.proj.manifest.ID
 }
 
-func (h *Hub) activeManifest() *actumfile.Manifest {
+func (h *Hub) activeManifest() *ostiofile.Manifest {
 	h.projMu.Lock()
 	defer h.projMu.Unlock()
 	if h.proj == nil {
@@ -62,7 +62,7 @@ func (h *Hub) activeManifest() *actumfile.Manifest {
 	return h.proj.manifest
 }
 
-// ActiveProject returns a snapshot of the currently mounted Actumfile project.
+// ActiveProject returns a snapshot of the currently mounted Ostiofile project.
 func (h *Hub) ActiveProject() ProjectStatus {
 	h.projMu.Lock()
 	p := h.proj
@@ -88,11 +88,11 @@ func (h *Hub) ActiveProject() ProjectStatus {
 	return st
 }
 
-// MountProject activates one approved Actumfile project on the hub.
-// It refuses with project_already_active if another Actumfile project is currently mounted.
-func (h *Hub) MountProject(ctx context.Context, m *actumfile.Manifest) *errs.Error {
+// MountProject activates one approved Ostiofile project on the hub.
+// It refuses with project_already_active if another Ostiofile project is currently mounted.
+func (h *Hub) MountProject(ctx context.Context, m *ostiofile.Manifest) *errs.Error {
 	if m == nil || m.File == nil {
-		return errs.New("validation_error", "cannot mount an empty manifest", "load a valid Actumfile first")
+		return errs.New("validation_error", "cannot mount an empty manifest", "load a valid Ostiofile first")
 	}
 
 	h.projMu.Lock()
@@ -101,7 +101,7 @@ func (h *Hub) MountProject(ctx context.Context, m *actumfile.Manifest) *errs.Err
 		h.projMu.Unlock()
 		return errs.New("project_already_active",
 			"project "+activeName+" is already active on this hub",
-			"stop the other actum up session (Ctrl+C) before mounting "+m.File.Project.Name)
+			"stop the other ostio up session (Ctrl+C) before mounting "+m.File.Project.Name)
 	}
 
 	// Collect agent .act files (skipping library files without a server block).
@@ -132,7 +132,7 @@ func (h *Hub) MountProject(ctx context.Context, m *actumfile.Manifest) *errs.Err
 	}
 
 	// Start blind relay mailbox when in relay mode.
-	if m.File.Transport.Mode == actumfile.ModeRelay {
+	if m.File.Transport.Mode == ostiofile.ModeRelay {
 		d := h.ensureDoorLocked()
 		mbCfg := relay.MailboxConfig{
 			RelayURL: m.File.Transport.Relay,
@@ -286,7 +286,7 @@ func (h *Hub) ensureDoor() *door {
 	return h.ensureDoorLocked()
 }
 
-// ProjectPeer summarizes one teammate paired in the active Actumfile project.
+// ProjectPeer summarizes one teammate paired in the active Ostiofile project.
 type ProjectPeer struct {
 	Name    string `json:"name"`
 	Role    string `json:"role"`
@@ -304,7 +304,7 @@ type ProjectOverview struct {
 	Remote   []RemotePerson `json:"remote,omitempty"`
 }
 
-// ProjectOverview returns the full status view used by `actum status` and GET /api/project/status.
+// ProjectOverview returns the full status view used by `ostio status` and GET /api/project/status.
 func (h *Hub) ProjectOverview() ProjectOverview {
 	ov := ProjectOverview{ProjectStatus: h.ActiveProject()}
 	if h.talks != nil {

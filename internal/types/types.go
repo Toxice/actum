@@ -1,4 +1,4 @@
-// Package types holds the Actum type model (spec 5.3): FromAST resolves written types, Validate checks runtime
+// Package types holds the Ostio type model (spec 5.3): FromAST resolves written types, Validate checks runtime
 // values against them, Assignable compares two types, JSONSchema describes a type for MCP.
 package types
 
@@ -193,7 +193,7 @@ func FromAST(te ast.TypeExpr, named map[string]Type) (Type, *errs.Error) {
 		}
 		return r, nil
 	}
-	return nil, errs.New("internal_error", "unknown type expression", "report this as a bug in actum")
+	return nil, errs.New("internal_error", "unknown type expression", "report this as a bug in ostio")
 }
 
 // Closest returns the candidate nearest to name (edit distance 2 or less, counted in runes), or "" when none is that close.

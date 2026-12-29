@@ -1,5 +1,5 @@
 // Converts money with the daily rates of frankfurter.dev, a free web API that needs no key.
-// Run: actum run currency.act convert amount=100 from=USD to=ILS
+// Run: ostio run currency.act convert amount=100 from=USD to=ILS
 server "currency" { description = "Converts money" }
 
 api "rates" { base = "https://api.frankfurter.dev/v1", timeout = 10s }

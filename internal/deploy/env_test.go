@@ -30,7 +30,7 @@ func TestUpRefusesAnyEnvThatWouldTravel(t *testing.T) {
 		"in a subfolder, anchored upload":   {map[string]string{"sub/.env": "k", ".gitignore": "/.env\n"}, false},
 		"in a subfolder, folder ignored":    {map[string]string{"sub/.env": "k", ".gitignore": "sub/\n", ".dockerignore": "sub\n"}, true},
 		"in a subfolder, any depth":         {map[string]string{"sub/deep/.Env": "k", ".gitignore": good}, true},
-		"the files Actum writes":            {merge(ours, map[string]string{".env": "k", "sub/.ENV": "k"}), true},
+		"the files Ostio writes":            {merge(ours, map[string]string{".env": "k", "sub/.ENV": "k"}), true},
 		"no .env anywhere":                  {map[string]string{"a.env.md": "k"}, true},
 	}
 	for name, c := range cases {

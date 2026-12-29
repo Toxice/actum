@@ -66,7 +66,7 @@ func states(h *Hub) string {
 	return strings.Join(out, ",")
 }
 
-func TestLinkBothWays(t *testing.T) { // not parallel: ASK reads ACTUM_HUB_DIR
+func TestLinkBothWays(t *testing.T) { // not parallel: ASK reads OSTIO_HUB_DIR
 	ctx := context.Background()
 	a, b := linkRig(t, "Alice"), linkRig(t, "Bob")
 	if e := b.hub.Connect(a.linkFor("bob"), "alice", true); e != nil {
@@ -99,7 +99,7 @@ func TestLinkBothWays(t *testing.T) { // not parallel: ASK reads ACTUM_HUB_DIR
 		t.Fatal(states(a.hub), reached(t, a.dir))
 	}
 	for dir, target := range map[string]string{b.dir: "alice/cook/echo", a.dir: "bob/cook/echo"} {
-		t.Setenv("ACTUM_HUB_DIR", dir)
+		t.Setenv("OSTIO_HUB_DIR", dir)
 		if v, err := (&host.Real{}).Ask(ctx, host.AskRequest{Peer: target, Text: "soup?"}); err != nil || v != "soup?" {
 			t.Error(target, v, err)
 		}

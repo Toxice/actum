@@ -95,7 +95,7 @@ func (s *S3Store) objectURL(key string) string {
 func (s *S3Store) PutChunk(ctx context.Context, transferID string, index int, ciphertext []byte) (string, *errs.Error) {
 	if s.endpoint == nil || s.cfg.Bucket == "" || s.cfg.AccessKey == "" || s.cfg.SecretKey == "" {
 		return "", errs.New("validation_error", "S3 endpoint, bucket, and credentials are required for upload",
-			"configure them with actum storage add --type s3")
+			"configure them with ostio storage add --type s3")
 	}
 	key := s.objectKey(transferID, index)
 	target := s.objectURL(key)

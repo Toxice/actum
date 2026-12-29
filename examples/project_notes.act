@@ -1,8 +1,8 @@
 // Keeps notes as Markdown files in the folder project-notes, and can touch nothing outside it.
-// Run: actum run project_notes.act add_note topic=ideas line="Try a dark theme"
+// Run: ostio run project_notes.act add_note topic=ideas line="Try a dark theme"
 server "project_notes" { description = "Notes in one folder" }
 
-// The path starts with written text, so Actum allows that folder only. A topic such as
+// The path starts with written text, so Ostio allows that folder only. A topic such as
 // "../secrets" is refused. A path built entirely at run time would need an allow { } block.
 action "read_note" {
   description = "Read the note on a topic."

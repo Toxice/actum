@@ -1,5 +1,5 @@
 // Records every deployment that a build server reports, and lists the ones that failed.
-// Set DEPLOY_TOKEN in .env. Run: actum serve deploy_log.act --http 127.0.0.1:8080
+// Set DEPLOY_TOKEN in .env. Run: ostio serve deploy_log.act --http 127.0.0.1:8080
 // Then send {"app": "shop", "version": "1.4.0", "status": "ok"} to /hooks/deploys with the token.
 server "deploy_log" { description = "A log of deployments" }
 

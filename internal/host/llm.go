@@ -43,14 +43,14 @@ func (r *Real) LLM(ctx context.Context, q LLMRequest) (string, error) {
 	if err != nil {
 		return "", errs.New("llm_error", "cannot encode the request: "+err.Error(), "check the schema and the prompt")
 	}
-	base, _ := r.Getenv("ACTUM_ANTHROPIC_URL")
+	base, _ := r.Getenv("OSTIO_ANTHROPIC_URL")
 	if base == "" {
 		base = defaultAnthropicURL
 	}
 	header := http.Header{}
 	header.Set("x-api-key", q.APIKey)
 	header.Set("anthropic-version", "2023-06-01")
-	status, raw, serr := post(ctx, strings.TrimRight(base, "/")+"/v1/messages", b, header, "check ACTUM_ANTHROPIC_URL", "check the network, then try again")
+	status, raw, serr := post(ctx, strings.TrimRight(base, "/")+"/v1/messages", b, header, "check OSTIO_ANTHROPIC_URL", "check the network, then try again")
 	if serr != nil {
 		return "", serr
 	}
@@ -67,7 +67,7 @@ func (r *Real) LLM(ctx context.Context, q LLMRequest) (string, error) {
 		return "", statusError("the LLM", status, out.Error.Message, jerr, raw, llmFix(status))
 	}
 	if jerr != nil {
-		return "", errs.New("llm_error", "the LLM reply is not JSON: "+strings.ToValidUTF8(string(raw), "?"), "try again; if it keeps happening check ACTUM_ANTHROPIC_URL")
+		return "", errs.New("llm_error", "the LLM reply is not JSON: "+strings.ToValidUTF8(string(raw), "?"), "try again; if it keeps happening check OSTIO_ANTHROPIC_URL")
 	}
 	if out.StopReason == "max_tokens" {
 		return "", cutOff()
@@ -236,7 +236,7 @@ func chatFix(status int, q LLMRequest) string {
 	case status == 401 || status == 403:
 		return "check that " + q.KeyName + " is a valid key"
 	case status == 404:
-		return "check that " + q.Vendor + " has a model named " + q.Model + "; it is set by .model(name), the server block's model or ACTUM_MODEL"
+		return "check that " + q.Vendor + " has a model named " + q.Model + "; it is set by .model(name), the server block's model or OSTIO_MODEL"
 	}
 	return llmFix(status) // the rest is the same for every vendor
 }
@@ -251,7 +251,7 @@ func llmFix(status int) string {
 	case busy(status):
 		return "the service is busy; add .retry(3) to the step, or try again later"
 	case status == 404:
-		return "check the model name in .model(name) or ACTUM_MODEL"
+		return "check the model name in .model(name) or OSTIO_MODEL"
 	}
 	return "read the message above and fix the request"
 }

@@ -77,7 +77,7 @@ func (d tmuxPushDriver) Push(ctx context.Context, p Push, text string) error {
 
 	var raw [6]byte
 	_, _ = rand.Read(raw[:])
-	buf := "actum-" + hex.EncodeToString(raw[:])
+	buf := "ostio-" + hex.EncodeToString(raw[:])
 
 	load := exec.CommandContext(ctx, tmux, "load-buffer", "-b", buf, "-")
 	load.Stdin = strings.NewReader(text)

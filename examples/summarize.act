@@ -1,6 +1,6 @@
 // Turns a text file into a title and three points.
 // Needs ANTHROPIC_API_KEY. Put article.txt in a folder named texts, next to this file.
-// Run: actum run summarize.act summarize file=article.txt
+// Run: ostio run summarize.act summarize file=article.txt
 server "summarize" { description = "Short summaries of text files" }
 
 type Summary = {title: str, points: list<str>}

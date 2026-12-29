@@ -1,10 +1,10 @@
-# Actum for VS Code
+# Ostio for VS Code
 
-Syntax detection, syntax highlighting, and language configuration for [Actum](https://github.com/Toxice/actum) (`.act`) files.
+Syntax detection, syntax highlighting, and language configuration for [Ostio](https://github.com/Toxice/actum) (`.act`) files.
 
-`.act` files show the Actum icon when the active file icon theme has no icon of its own for them.
+`.act` files show the Ostio icon when the active file icon theme has no icon of its own for them.
 
-This extension provides TextMate syntax highlighting and editor language configuration (comments, bracket matching, auto-closing pairs, indentation, and folding) only. There is no Language Server Protocol (LSP) integration yet; run `actum check` and `actum test` from the terminal for type checking, permission checks, and tests.
+This extension provides TextMate syntax highlighting and editor language configuration (comments, bracket matching, auto-closing pairs, indentation, and folding) only. There is no Language Server Protocol (LSP) integration yet; run `ostio check` and `ostio test` from the terminal for type checking, permission checks, and tests.
 
 ## Try it locally (Extension Development Host)
 
@@ -16,8 +16,8 @@ This extension provides TextMate syntax highlighting and editor language configu
 
 Copy or symlink `editors/vscode` into your VS Code extensions directory:
 
-- **macOS / Linux:** `~/.vscode/extensions/toxice.actum-0.2.0`
-- **Windows:** `%USERPROFILE%\.vscode\extensions\toxice.actum-0.2.0`
+- **macOS / Linux:** `~/.vscode/extensions/toxice.ostio-0.2.0`
+- **Windows:** `%USERPROFILE%\.vscode\extensions\toxice.ostio-0.2.0`
 
 Restart or reload VS Code (`Developer: Reload Window`).
 
@@ -28,4 +28,4 @@ cd editors/vscode
 npx @vscode/vsce package
 ```
 
-Install the generated `actum-0.2.0.vsix` via **Extensions: Install from VSIX...** in VS Code or `code --install-extension actum-0.2.0.vsix`.
+Install the generated `ostio-0.2.0.vsix` via **Extensions: Install from VSIX...** in VS Code or `code --install-extension ostio-0.2.0.vsix`.

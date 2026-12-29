@@ -1,5 +1,5 @@
 // Writes last week's git commits to weekly_commits.md, every Monday at 09:00 UTC.
-// Put this file in a git repository. Run: actum serve weekly_commits.act --http 127.0.0.1:8080
+// Put this file in a git repository. Run: ostio serve weekly_commits.act --http 127.0.0.1:8080
 server "weekly_commits" { description = "A weekly list of git commits" }
 
 action "write_commits" {

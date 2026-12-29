@@ -260,7 +260,7 @@ func (a *Agents) stopping() bool {
 }
 
 func errStopping() *errs.Error {
-	return errs.New("internal_error", "the hub is stopping", "start it again: actum hub")
+	return errs.New("internal_error", "the hub is stopping", "start it again: ostio hub")
 }
 
 // halt stops l if it runs. The caller holds l.op.
@@ -400,7 +400,7 @@ func (a *Agents) forgetRemoved() {
 // one whose file is gone becomes broken, which frees its name.
 func (a *Agents) fail(l *loaded, problems ...*errs.Error) *errs.Error {
 	if len(problems) == 0 {
-		problems = []*errs.Error{errs.New("internal_error", l.file+" cannot be loaded", "run: actum check "+l.file)}
+		problems = []*errs.Error{errs.New("internal_error", l.file+" cannot be loaded", "run: ostio check "+l.file)}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

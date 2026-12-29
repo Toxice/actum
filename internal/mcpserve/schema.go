@@ -84,7 +84,7 @@ func outputSchema(p *program.Program, a *ast.Action) (schema map[string]any, wra
 }
 
 // ToolSchemas lists every action as the tool a client would see: name, signature, description, inputSchema and
-// outputSchema (when there is one), sorted by name. `actum types --json` prints it.
+// outputSchema (when there is one), sorted by name. `ostio types --json` prints it.
 func ToolSchemas(p *program.Program) []map[string]any {
 	out := []map[string]any{}
 	for _, a := range p.Tools() {

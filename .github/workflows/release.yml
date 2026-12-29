@@ -60,25 +60,25 @@ jobs:
         run: |
           mkdir -p dist
           export CGO_ENABLED=0
-          GOOS=windows GOARCH=amd64 go build -o dist/actum.exe ./cmd/actum
-          GOOS=linux   GOARCH=amd64 go build -o dist/actum-linux ./cmd/actum
-          GOOS=linux   GOARCH=arm64 go build -o dist/actum-linux-arm64 ./cmd/actum
-          GOOS=darwin  GOARCH=arm64 go build -o dist/actum-darwin-arm64 ./cmd/actum
-          GOOS=darwin  GOARCH=amd64 go build -o dist/actum-darwin-amd64 ./cmd/actum
+          GOOS=windows GOARCH=amd64 go build -o dist/ostio.exe ./cmd/ostio
+          GOOS=linux   GOARCH=amd64 go build -o dist/ostio-linux ./cmd/ostio
+          GOOS=linux   GOARCH=arm64 go build -o dist/ostio-linux-arm64 ./cmd/ostio
+          GOOS=darwin  GOARCH=arm64 go build -o dist/ostio-darwin-arm64 ./cmd/ostio
+          GOOS=darwin  GOARCH=amd64 go build -o dist/ostio-darwin-amd64 ./cmd/ostio
           ls -lh dist
 
       - name: Generate SHA256 checksums
         id: checksums
         run: |
           cd dist
-          sha256sum actum.exe actum-linux actum-linux-arm64 actum-darwin-arm64 actum-darwin-amd64 > checksums.txt
+          sha256sum ostio.exe ostio-linux ostio-linux-arm64 ostio-darwin-arm64 ostio-darwin-amd64 > checksums.txt
           cat checksums.txt
           {
-            echo "windows_amd64=$(awk '$2=="actum.exe"{print $1}' checksums.txt)"
-            echo "linux_amd64=$(awk '$2=="actum-linux"{print $1}' checksums.txt)"
-            echo "linux_arm64=$(awk '$2=="actum-linux-arm64"{print $1}' checksums.txt)"
-            echo "darwin_arm64=$(awk '$2=="actum-darwin-arm64"{print $1}' checksums.txt)"
-            echo "darwin_amd64=$(awk '$2=="actum-darwin-amd64"{print $1}' checksums.txt)"
+            echo "windows_amd64=$(awk '$2=="ostio.exe"{print $1}' checksums.txt)"
+            echo "linux_amd64=$(awk '$2=="ostio-linux"{print $1}' checksums.txt)"
+            echo "linux_arm64=$(awk '$2=="ostio-linux-arm64"{print $1}' checksums.txt)"
+            echo "darwin_arm64=$(awk '$2=="ostio-darwin-arm64"{print $1}' checksums.txt)"
+            echo "darwin_amd64=$(awk '$2=="ostio-darwin-amd64"{print $1}' checksums.txt)"
           } >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
@@ -89,7 +89,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "Actum $TAG" --generate-notes
+            gh release create "$TAG" dist/* --title "Ostio $TAG" --generate-notes
           fi
 
   update-package-managers:
@@ -121,8 +121,8 @@ jobs:
         run: |
           git clone "https://x-access-token:${TAP_GITHUB_TOKEN}@github.com/Toxice/homebrew-tap.git" tap-repo
           mkdir -p tap-repo/Formula
-          cat > tap-repo/Formula/actum.rb <<EOF
-          class Actum < Formula
+          cat > tap-repo/Formula/ostio.rb <<EOF
+          class Ostio < Formula
             desc "Open-source hub that lets coding agents talk and work together"
             homepage "https://github.com/Toxice/actum"
             version "${VERSION}"
@@ -130,40 +130,40 @@ jobs:
 
             on_macos do
               on_arm do
-                url "https://github.com/Toxice/actum/releases/download/${TAG}/actum-darwin-arm64", using: :nounzip
+                url "https://github.com/Toxice/actum/releases/download/${TAG}/ostio-darwin-arm64", using: :nounzip
                 sha256 "${SHA_DARWIN_ARM64}"
 
                 def install
-                  bin.install "actum-darwin-arm64" => "actum"
+                  bin.install "ostio-darwin-arm64" => "ostio"
                 end
               end
 
               on_intel do
-                url "https://github.com/Toxice/actum/releases/download/${TAG}/actum-darwin-amd64", using: :nounzip
+                url "https://github.com/Toxice/actum/releases/download/${TAG}/ostio-darwin-amd64", using: :nounzip
                 sha256 "${SHA_DARWIN_AMD64}"
 
                 def install
-                  bin.install "actum-darwin-amd64" => "actum"
+                  bin.install "ostio-darwin-amd64" => "ostio"
                 end
               end
             end
 
             on_linux do
               on_intel do
-                url "https://github.com/Toxice/actum/releases/download/${TAG}/actum-linux", using: :nounzip
+                url "https://github.com/Toxice/actum/releases/download/${TAG}/ostio-linux", using: :nounzip
                 sha256 "${SHA_LINUX_AMD64}"
 
                 def install
-                  bin.install "actum-linux" => "actum"
+                  bin.install "ostio-linux" => "ostio"
                 end
               end
 
               on_arm do
-                url "https://github.com/Toxice/actum/releases/download/${TAG}/actum-linux-arm64", using: :nounzip
+                url "https://github.com/Toxice/actum/releases/download/${TAG}/ostio-linux-arm64", using: :nounzip
                 sha256 "${SHA_LINUX_ARM64}"
 
                 def install
-                  bin.install "actum-linux-arm64" => "actum"
+                  bin.install "ostio-linux-arm64" => "ostio"
                 end
               end
             end
@@ -171,21 +171,21 @@ jobs:
             def caveats
               <<~EOS
                 Connect your coding agents by running:
-                  actum setup
+                  ostio setup
               EOS
             end
 
             test do
-              assert_match "actum #{version}", shell_output("#{bin}/actum version").downcase
+              assert_match "ostio #{version}", shell_output("#{bin}/ostio version").downcase
             end
           end
           EOF
           cd tap-repo
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet Formula/actum.rb; then
-            git add Formula/actum.rb
-            git commit -m "chore: update actum to ${TAG}"
+          if ! git diff --quiet Formula/ostio.rb; then
+            git add Formula/ostio.rb
+            git commit -m "chore: update ostio to ${TAG}"
             git push origin HEAD
           fi
 
@@ -211,25 +211,25 @@ jobs:
               "description": "Open-source hub that lets coding agents talk and work together",
               "homepage": "https://github.com/Toxice/actum",
               "license": "MIT",
-              "url": f"https://github.com/Toxice/actum/releases/download/{tag}/actum.exe",
+              "url": f"https://github.com/Toxice/actum/releases/download/{tag}/ostio.exe",
               "hash": sha,
-              "bin": "actum.exe",
+              "bin": "ostio.exe",
               "checkver": "github",
               "autoupdate": {
-                  "url": "https://github.com/Toxice/actum/releases/download/v$version/actum.exe"
+                  "url": "https://github.com/Toxice/actum/releases/download/v$version/ostio.exe"
               },
-              "notes": "Connect your coding agents by running: actum setup"
+              "notes": "Connect your coding agents by running: ostio setup"
           }
 
-          path = pathlib.Path("scoop-repo/bucket/actum.json")
+          path = pathlib.Path("scoop-repo/bucket/ostio.json")
           path.write_text(json.dumps(manifest, indent=4) + "\n", encoding="utf-8")
           json.loads(path.read_text(encoding="utf-8"))
           PY
           cd scoop-repo
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet bucket/actum.json; then
-            git add bucket/actum.json
-            git commit -m "chore: update actum to ${TAG}"
+          if ! git diff --quiet bucket/ostio.json; then
+            git add bucket/ostio.json
+            git commit -m "chore: update ostio to ${TAG}"
             git push origin HEAD
           fi

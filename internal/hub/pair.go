@@ -16,8 +16,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/toxice/actum/internal/a2a"
-	"github.com/toxice/actum/internal/actumfile"
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/ostiofile"
 	"github.com/toxice/actum/internal/peers"
 	"github.com/toxice/actum/internal/seal"
 )
@@ -26,34 +26,34 @@ const (
 	// PairTTL is how long a one-time pairing code and pending pair stay valid in memory.
 	PairTTL = 15 * time.Minute
 	// PairCodePrefix is the compact one-time pairing URI prefix.
-	PairCodePrefix = "actum-pair://v1/"
+	PairCodePrefix = "ostio-pair://v1/"
 	maxPairPending = 64
 )
 
-// PairCode holds a parsed actum-pair://v1/<invite>.<hub_key> code.
+// PairCode holds a parsed ostio-pair://v1/<invite>.<hub_key> code.
 type PairCode struct {
 	Invite string
 	HubKey string
 }
 
-// ParsePairCode validates and splits an actum-pair://v1/... pairing code.
+// ParsePairCode validates and splits an ostio-pair://v1/... pairing code.
 func ParsePairCode(raw string) (PairCode, *errs.Error) {
 	s := strings.TrimSpace(raw)
 	rest, ok := strings.CutPrefix(s, PairCodePrefix)
 	if !ok {
-		return PairCode{}, errs.New("bad_invite", "pairing code must start with "+PairCodePrefix, "paste the full pairing code from your teammate's actum pair output")
+		return PairCode{}, errs.New("bad_invite", "pairing code must start with "+PairCodePrefix, "paste the full pairing code from your teammate's ostio pair output")
 	}
 	inv, hk, ok := strings.Cut(rest, ".")
 	if !ok || !ourCode.MatchString(inv) || !seal.ValidPublic(hk) {
-		return PairCode{}, errs.New("bad_invite", "pairing code is malformed", "copy the entire actum-pair://v1/... code without edits")
+		return PairCode{}, errs.New("bad_invite", "pairing code is malformed", "copy the entire ostio-pair://v1/... code without edits")
 	}
 	return PairCode{Invite: inv, HubKey: hk}, nil
 }
 
-// PairCheckCode computes the 12-char Crockford Base32 `actum check v2` code bound to every pairing parameter.
+// PairCheckCode computes the 12-char Crockford Base32 `ostio check v2` code bound to every pairing parameter.
 func PairCheckCode(origin, projectName, aliceHubKey, bobHubKey, inviteHash, bobKeyHash, bobSessionHash, aliceKeyHash, aliceSessionHash string) string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{
-		"actum check v2",
+		"ostio check v2",
 		strings.ToLower(strings.TrimRight(origin, "/")),
 		projectName,
 		aliceHubKey,
@@ -110,7 +110,7 @@ type pairInviteRec struct {
 	projectName string
 	origin      string
 	mode        string
-	role        actumfile.Role
+	role        ostiofile.Role
 	asName      string
 	expiresAt   time.Time
 	used        bool
@@ -123,7 +123,7 @@ type inviterPair struct {
 	projectName      string
 	origin           string
 	mode             string
-	role             actumfile.Role
+	role             ostiofile.Role
 	localName        string
 	saidName         string
 	bobHubKey        string
@@ -150,7 +150,7 @@ type joinerPair struct {
 	projectName      string
 	origin           string
 	mode             string
-	role             actumfile.Role
+	role             ostiofile.Role
 	localName        string
 	aliceHubKey      string
 	aliceKeyHash     string
@@ -203,18 +203,18 @@ func (ps *pairStore) sweepLocked(now time.Time) {
 	}
 }
 
-func projectOrigin(m *actumfile.Manifest) (origin, mode string, e *errs.Error) {
+func projectOrigin(m *ostiofile.Manifest) (origin, mode string, e *errs.Error) {
 	if m == nil || m.File == nil {
-		return "", "", errs.New("no_active_project", "no Actumfile project is active on this hub", "run actum up in your project folder first")
+		return "", "", errs.New("no_active_project", "no Ostiofile project is active on this hub", "run ostio up in your project folder first")
 	}
 	mode = m.File.Transport.Mode
-	if mode == actumfile.ModeRelay {
+	if mode == ostiofile.ModeRelay {
 		return m.File.Transport.Relay, mode, nil
 	}
 	return m.File.Transport.URL, mode, nil
 }
 
-func findRole(m *actumfile.Manifest, roleName string) (actumfile.Role, *errs.Error) {
+func findRole(m *ostiofile.Manifest, roleName string) (ostiofile.Role, *errs.Error) {
 	var names []string
 	for _, r := range m.File.Roles {
 		names = append(names, r.Name)
@@ -223,8 +223,8 @@ func findRole(m *actumfile.Manifest, roleName string) (actumfile.Role, *errs.Err
 		}
 	}
 	slices.Sort(names)
-	return actumfile.Role{}, errs.New("unknown_role",
-		"role "+strconv.Quote(roleName)+" is not declared in Actumfile",
+	return ostiofile.Role{}, errs.New("unknown_role",
+		"role "+strconv.Quote(roleName)+" is not declared in Ostiofile",
 		"use one of: "+strings.Join(names, ", "))
 }
 
@@ -249,7 +249,7 @@ func (h *Hub) checkProjectNameFree(projectID, name string) *errs.Error {
 	for _, c := range h.book.ConnectionsFor(projectID) {
 		if c.Name == name {
 			return errs.New("duplicate_name", "the name "+strconv.Quote(name)+" is already paired in this project",
-				"choose another --as name, or run actum unpair "+name+" first")
+				"choose another --as name, or run ostio unpair "+name+" first")
 		}
 	}
 	return nil
@@ -337,7 +337,7 @@ func (h *Hub) PairWatch(id string) (PairView, *errs.Error) {
 			ExpiresAt: inv.expiresAt,
 		}, nil
 	}
-	return PairView{}, errs.New("not_found", "no pairing with this id is active", "start a new pairing with: actum pair --role <role>")
+	return PairView{}, errs.New("not_found", "no pairing with this id is active", "start a new pairing with: ostio pair --role <role>")
 }
 
 func (ip *inviterPair) view(now time.Time) PairView {
@@ -383,7 +383,7 @@ func (h *Hub) PairConfirmInviter(id, localName string, confirm bool) (PairView, 
 			return PairView{ID: id, Side: "inviter", State: "refused", Project: inv.projectName, Role: inv.role.Name, ExpiresAt: inv.expiresAt}, nil
 		}
 		ps.mu.Unlock()
-		return PairView{}, errs.New("not_found", "no pending pairing with this id", "start a new pairing with: actum pair --role <role>")
+		return PairView{}, errs.New("not_found", "no pending pairing with this id", "start a new pairing with: ostio pair --role <role>")
 	}
 	if now.After(ip.expiresAt) {
 		delete(ps.inviters, id)
@@ -445,7 +445,7 @@ func (h *Hub) PairConfirmInviter(id, localName string, confirm bool) (PairView, 
 func (h *Hub) commitInviter(ip *inviterPair) *errs.Error {
 	perHourVal := ip.role.PerHour
 	if perHourVal == 0 {
-		perHourVal = actumfile.DefaultPerHour
+		perHourVal = ostiofile.DefaultPerHour
 	}
 	c := Connection{
 		Name:        ip.localName,
@@ -458,7 +458,7 @@ func (h *Hub) commitInviter(ip *inviterPair) *errs.Error {
 		PerHour:     perHourVal,
 		Since:       h.now(),
 	}
-	if ip.mode == actumfile.ModeDirect {
+	if ip.mode == ostiofile.ModeDirect {
 		c.Address = ip.origin
 	}
 	if e := h.book.AddProjectConnection(c); e != nil {
@@ -471,7 +471,7 @@ func (h *Hub) commitInviter(ip *inviterPair) *errs.Error {
 		SessionKey: ip.aliceSession,
 		HubKey:     ip.bobHubKey,
 	}
-	if ip.mode == actumfile.ModeRelay {
+	if ip.mode == ostiofile.ModeRelay {
 		r.Relay = ip.origin
 	} else {
 		r.URL = ip.origin
@@ -723,7 +723,7 @@ func (h *Hub) PairPropose(ctx context.Context, rawCode, asName, roleName string)
 		return PairView{}, e
 	}
 	if pc.HubKey == h.seal.Public() {
-		return PairView{}, errs.New("self_pair", "cannot pair a hub with itself", "run actum pair on your teammate's machine")
+		return PairView{}, errs.New("self_pair", "cannot pair a hub with itself", "run ostio pair on your teammate's machine")
 	}
 	m := h.activeManifest()
 	origin, mode, e := projectOrigin(m)
@@ -775,7 +775,7 @@ func (h *Hub) PairPropose(ctx context.Context, rawCode, asName, roleName string)
 	if err := json.Unmarshal(rep.Body, &resp); err != nil || resp.PairID == "" || resp.Wait == "" ||
 		!hexHash.MatchString(resp.AliceKeyHash) || !hexHash.MatchString(resp.AliceSessionHash) ||
 		resp.AliceKeyHash == resp.AliceSessionHash {
-		return PairView{}, errs.New("bad_response", "inviter returned malformed pairing response", "check that both machines run the same Actum version")
+		return PairView{}, errs.New("bad_response", "inviter returned malformed pairing response", "check that both machines run the same Ostio version")
 	}
 
 	check := PairCheckCode(origin, m.File.Project.Name, pc.HubKey, h.seal.Public(), invHash,
@@ -850,7 +850,7 @@ func (h *Hub) PairConfirmJoiner(ctx context.Context, id string, confirm bool) (P
 	jp, ok := ps.joiners[id]
 	if !ok {
 		ps.mu.Unlock()
-		return PairView{}, errs.New("not_found", "no pending pairing with this id", "run actum pair <code> --as <name> --role <role> again")
+		return PairView{}, errs.New("not_found", "no pending pairing with this id", "run ostio pair <code> --as <name> --role <role> again")
 	}
 	copyJP := *jp
 	ps.mu.Unlock()
@@ -899,7 +899,7 @@ func (h *Hub) PairPollJoiner(ctx context.Context, id string) (PairView, *errs.Er
 	jp, ok := ps.joiners[id]
 	if !ok {
 		ps.mu.Unlock()
-		return PairView{}, errs.New("not_found", "no pending pairing with this id", "run actum pair again")
+		return PairView{}, errs.New("not_found", "no pending pairing with this id", "run ostio pair again")
 	}
 	if jp.committed || jp.refused {
 		v := jp.view(now)
@@ -936,7 +936,7 @@ func (h *Hub) applyJoinerState(id, remoteState string) (PairView, *errs.Error) {
 	jp, ok := ps.joiners[id]
 	if !ok {
 		ps.mu.Unlock()
-		return PairView{}, errs.New("not_found", "pending pairing expired", "run actum pair again")
+		return PairView{}, errs.New("not_found", "pending pairing expired", "run ostio pair again")
 	}
 	jp.decided = true
 	switch remoteState {
@@ -980,7 +980,7 @@ func (h *Hub) applyJoinerState(id, remoteState string) (PairView, *errs.Error) {
 func (h *Hub) commitJoiner(jp *joinerPair) *errs.Error {
 	perHourVal := jp.role.PerHour
 	if perHourVal == 0 {
-		perHourVal = actumfile.DefaultPerHour
+		perHourVal = ostiofile.DefaultPerHour
 	}
 	c := Connection{
 		Name:        jp.localName,
@@ -993,7 +993,7 @@ func (h *Hub) commitJoiner(jp *joinerPair) *errs.Error {
 		PerHour:     perHourVal,
 		Since:       h.now(),
 	}
-	if jp.mode == actumfile.ModeDirect {
+	if jp.mode == ostiofile.ModeDirect {
 		c.Address = jp.origin
 	}
 	if e := h.book.AddProjectConnection(c); e != nil {
@@ -1006,7 +1006,7 @@ func (h *Hub) commitJoiner(jp *joinerPair) *errs.Error {
 		SessionKey: jp.bobSession,
 		HubKey:     jp.aliceHubKey,
 	}
-	if jp.mode == actumfile.ModeRelay {
+	if jp.mode == ostiofile.ModeRelay {
 		r.Relay = jp.origin
 	} else {
 		r.URL = jp.origin
@@ -1020,12 +1020,12 @@ func (h *Hub) commitJoiner(jp *joinerPair) *errs.Error {
 	return nil
 }
 
-// UnpairProject revokes a teammate's access for the active Actumfile project, removing both inbound
+// UnpairProject revokes a teammate's access for the active Ostiofile project, removing both inbound
 // hub.json and outbound reach.json records scoped to the active project_id.
 func (h *Hub) UnpairProject(name string) *errs.Error {
 	pid := h.activeProjectID()
 	if pid == "" {
-		return errs.New("no_active_project", "no Actumfile project is active on this hub", "run actum up in the project folder first")
+		return errs.New("no_active_project", "no Ostiofile project is active on this hub", "run ostio up in the project folder first")
 	}
 	if e := CheckName(name); e != nil {
 		return e
@@ -1042,7 +1042,7 @@ func (h *Hub) UnpairProject(name string) *errs.Error {
 }
 
 func (h *Hub) sendPairSealed(ctx context.Context, mode, origin, peerHubKey, route string, body []byte) (sealedReply, bool, error) {
-	if mode == actumfile.ModeRelay {
+	if mode == ostiofile.ModeRelay {
 		return h.toSealedViaRelay(ctx, origin, route, peerHubKey, seal.Head{}, body)
 	}
 	return h.toSealed(ctx, a2a.NoRedirect, origin, route, peerHubKey, seal.Head{}, body, connectBody)
@@ -1050,9 +1050,9 @@ func (h *Hub) sendPairSealed(ctx context.Context, mode, origin, peerHubKey, rout
 
 func pairUnsealedErr(rep sealedReply) *errs.Error {
 	if rep.Status == http.StatusServiceUnavailable {
-		return errs.New("peer_offline", "teammate's hub is offline on the relay", "ask your teammate to keep actum up running while pairing")
+		return errs.New("peer_offline", "teammate's hub is offline on the relay", "ask your teammate to keep ostio up running while pairing")
 	}
-	return errs.New("not_sealed", "could not reach teammate's hub over sealed transport", "verify both machines are running actum up with the same relay")
+	return errs.New("not_sealed", "could not reach teammate's hub over sealed transport", "verify both machines are running ostio up with the same relay")
 }
 
 func pairWireErr(rep sealedReply) *errs.Error {
@@ -1064,11 +1064,11 @@ func pairWireErr(rep sealedReply) *errs.Error {
 	_ = json.Unmarshal(rep.Body, &body)
 	switch body.Error.Code {
 	case "bad_invite":
-		return errs.New("bad_invite", "this pairing code is invalid, expired, or already used", "ask your teammate to generate a fresh code with actum pair")
+		return errs.New("bad_invite", "this pairing code is invalid, expired, or already used", "ask your teammate to generate a fresh code with ostio pair")
 	case "project_mismatch":
-		return errs.New("project_mismatch", "the pairing code is for a different project name", "make sure both machines are running actum up in the same repository")
+		return errs.New("project_mismatch", "the pairing code is for a different project name", "make sure both machines are running ostio up in the same repository")
 	case "no_active_project":
-		return errs.New("no_active_project", "teammate does not have this project mounted", "ask your teammate to run actum up first")
+		return errs.New("no_active_project", "teammate does not have this project mounted", "ask your teammate to run ostio up first")
 	case "too_many_requests":
 		return errs.New("too_many_requests", "too many pairing attempts", "wait a moment and try again")
 	default:

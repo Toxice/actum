@@ -1,6 +1,6 @@
 // Fills the to-do list of todo.act with a few first tasks. Running it again adds nothing twice.
 // Files in one folder share a store, so todo.act sees these tasks.
-// Run: actum run seed_tasks.act seed_tasks
+// Run: ostio run seed_tasks.act seed_tasks
 use "./todo.act"
 
 script "seed_tasks" {

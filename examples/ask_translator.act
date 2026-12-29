@@ -1,6 +1,6 @@
 // Greets someone in Italian. It asks another agent, translator_agent.act, for the words.
-// First, in another terminal: actum serve translator_agent.act --http 127.0.0.1:8090
-// Run: actum run ask_translator.act greet name=Ada
+// First, in another terminal: ostio serve translator_agent.act --http 127.0.0.1:8090
+// Run: ostio run ask_translator.act greet name=Ada
 server "greeter" { description = "Greets people in Italian" }
 
 action "greet" {

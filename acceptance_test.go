@@ -1,4 +1,4 @@
-package actum_test
+package ostio_test
 
 import (
 	"bufio"
@@ -35,18 +35,18 @@ import (
 var bin string
 
 func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "actumacc")
+	dir, err := os.MkdirTemp("", "ostioacc")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	bin = filepath.Join(dir, "actum.exe")
-	if out, err := exec.Command("go", "build", "-o", bin, "./cmd/actum").CombinedOutput(); err != nil {
+	bin = filepath.Join(dir, "ostio.exe")
+	if out, err := exec.Command("go", "build", "-o", bin, "./cmd/ostio").CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "build failed: %v\n%s", err, out)
 		os.RemoveAll(dir)
 		os.Exit(1)
 	}
-	os.Setenv("ACTUM_HUB_DIR", filepath.Join(dir, "hub")) // never the real one
+	os.Setenv("OSTIO_HUB_DIR", filepath.Join(dir, "hub")) // never the real one
 	// the tests may run inside an agent's session, where some commands are refused
 	os.Unsetenv("CLAUDE_CODE_SESSION_ID")
 	os.Unsetenv("ANTIGRAVITY_CONVERSATION_ID")
@@ -61,7 +61,7 @@ func cleanEnv(extra ...string) []string {
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(k) {
-		case "ACTUM_TOKEN", "ACTUM_A2A_TOKEN", "ACTUM_DATA_DIR", "ACTUM_MODEL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY":
+		case "OSTIO_TOKEN", "OSTIO_A2A_TOKEN", "OSTIO_DATA_DIR", "OSTIO_MODEL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY":
 			continue
 		}
 		env = append(env, kv)
@@ -69,13 +69,13 @@ func cleanEnv(extra ...string) []string {
 	return append(env, extra...)
 }
 
-func actum(t *testing.T, args ...string) (out, errOut string, code int) {
+func ostio(t *testing.T, args ...string) (out, errOut string, code int) {
 	t.Helper()
-	return actumEnv(t, nil, args...)
+	return ostioEnv(t, nil, args...)
 }
 
-// actumEnv is actum with env added to the environment.
-func actumEnv(t *testing.T, env []string, args ...string) (out, errOut string, code int) {
+// ostioEnv is ostio with env added to the environment.
+func ostioEnv(t *testing.T, env []string, args ...string) (out, errOut string, code int) {
 	t.Helper()
 	cmd := exec.Command(bin, args...)
 	cmd.Env = cleanEnv(env...)
@@ -116,10 +116,10 @@ func TestExamplesCheckAndTest(t *testing.T) {
 	passed := regexp.MustCompile(`(\d+) passed, 0 failed`)
 	for _, f := range files {
 		t.Run(filepath.Base(f), func(t *testing.T) {
-			if out, errOut, code := actum(t, "check", f); code != 0 {
+			if out, errOut, code := ostio(t, "check", f); code != 0 {
 				t.Fatalf("check exit %d\n%s%s", code, out, errOut)
 			}
-			out, errOut, code := actum(t, "test", f)
+			out, errOut, code := ostio(t, "test", f)
 			m := passed.FindStringSubmatch(out)
 			if code != 0 || m == nil || m[1] == "0" {
 				t.Fatalf("test exit %d\n%s%s", code, out, errOut)
@@ -147,22 +147,22 @@ func TestGuideWordLimit(t *testing.T) {
 	}
 }
 
-var actumBlock = regexp.MustCompile("(?s)```actum\n(.*?)```")
+var ostioBlock = regexp.MustCompile("(?s)```ostio\n(.*?)```")
 
 // TestGuideExamplesCheck is what an agent copies: every example in the guide and the skill passes check (and its
 // own tests); an example that is only a chain parses.
 func TestGuideExamplesCheck(t *testing.T) {
-	for _, doc := range []string{filepath.Join("internal", "guide", "guide.md"), filepath.Join("skills", "actum", "SKILL.md")} {
+	for _, doc := range []string{filepath.Join("internal", "guide", "guide.md"), filepath.Join("skills", "ostio", "SKILL.md")} {
 		checkExamples(t, doc)
 	}
 }
 
-// checkExamples runs every actum example of doc through check and test (a chain only has to parse).
+// checkExamples runs every ostio example of doc through check and test (a chain only has to parse).
 func checkExamples(t *testing.T, doc string) {
 	blockStart := regexp.MustCompile(`^(\s|//[^\n]*\n)*(use|server|secret|setting|type|api|mcp|action|script|hook|schedule|webhook|test)\b`)
-	blocks := actumBlock.FindAllStringSubmatch(readText(t, doc), -1)
+	blocks := ostioBlock.FindAllStringSubmatch(readText(t, doc), -1)
 	if len(blocks) == 0 {
-		t.Errorf("%s has no actum examples", doc)
+		t.Errorf("%s has no ostio examples", doc)
 	}
 	for i, m := range blocks {
 		t.Run(fmt.Sprintf("%s-%d", filepath.Base(doc), i), func(t *testing.T) {
@@ -176,27 +176,27 @@ func checkExamples(t *testing.T, doc string) {
 			if err := os.WriteFile(file, []byte(m[1]), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if out, errOut, code := actum(t, "check", file); code != 0 {
+			if out, errOut, code := ostio(t, "check", file); code != 0 {
 				t.Fatalf("check exit %d\n%s%s", code, out, errOut)
 			}
-			if out, errOut, code := actum(t, "test", file); code != 0 {
+			if out, errOut, code := ostio(t, "test", file); code != 0 {
 				t.Fatalf("test exit %d\n%s%s", code, out, errOut)
 			}
 		})
 	}
 }
 
-// TestAgentsGuide: agents.md has at most 600 words, `actum guide --agents` prints it, its examples pass check and
+// TestAgentsGuide: agents.md has at most 600 words, `ostio guide --agents` prints it, its examples pass check and
 // test, and --full is a usage error with it.
 func TestAgentsGuide(t *testing.T) {
 	text := readText(t, filepath.Join("internal", "guide", "agents.md"))
 	if n := len(strings.Fields(text)); n > 600 {
 		t.Fatalf("agents.md has %d words, the limit is 600", n)
 	}
-	if out, errOut, code := actum(t, "guide", "--agents"); code != 0 || strings.ReplaceAll(out, "\r\n", "\n") != text {
+	if out, errOut, code := ostio(t, "guide", "--agents"); code != 0 || strings.ReplaceAll(out, "\r\n", "\n") != text {
 		t.Fatalf("guide --agents: exit %d, and it prints %d bytes, not the %d of agents.md\n%s%s", code, len(out), len(text), out, errOut)
 	}
-	if _, _, code := actum(t, "guide", "--agents", "--full"); code != 2 {
+	if _, _, code := ostio(t, "guide", "--agents", "--full"); code != 2 {
 		t.Fatalf("guide --agents --full: exit %d, want the usage error 2", code)
 	}
 	checkExamples(t, filepath.Join("internal", "guide", "agents.md"))
@@ -304,11 +304,11 @@ func TestNotesServesOverStdio(t *testing.T) {
 	}
 }
 
-// startHTTP runs `actum serve --http 127.0.0.1:0` and returns its base URL, read from the "listening" line on stderr.
+// startHTTP runs `ostio serve --http 127.0.0.1:0` and returns its base URL, read from the "listening" line on stderr.
 func startHTTP(t *testing.T, file, data string, env ...string) string {
 	t.Helper()
 	cmd := exec.Command(bin, "serve", file, "--http", "127.0.0.1:0")
-	cmd.Env = cleanEnv(append(env, "ACTUM_DATA_DIR="+data)...)
+	cmd.Env = cleanEnv(append(env, "OSTIO_DATA_DIR="+data)...)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -466,7 +466,7 @@ script "hi" { do { LLM("hello") } }
 	}
 }
 
-// hubProc is an `actum hub` process of a test. It is stopped when the test ends.
+// hubProc is an `ostio hub` process of a test. It is stopped when the test ends.
 type hubProc struct {
 	t      *testing.T
 	port   int
@@ -523,12 +523,12 @@ func freePorts(t *testing.T) int {
 	return 0
 }
 
-// launch starts `actum hub` on port in dir. It reports false when the process ends before it is ready
+// launch starts `ostio hub` on port in dir. It reports false when the process ends before it is ready
 // (a port that another program took), and the caller tries again.
 func launch(t *testing.T, port int, dir string, env []string, files []string) (*hubProc, string, bool) {
 	t.Helper()
 	cmd := exec.Command(bin, append([]string{"hub", "--port", strconv.Itoa(port)}, files...)...)
-	cmd.Env = cleanEnv(append(env, "ACTUM_HUB_DIR="+dir)...)
+	cmd.Env = cleanEnv(append(env, "OSTIO_HUB_DIR="+dir)...)
 	out := &watch{ready: make(chan struct{})}
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {
@@ -681,7 +681,7 @@ func answerText(got map[string]any) string {
 	return strings.Join(out, "\n")
 }
 
-// otherKey makes an invite for an agent that is not Actum: the key is the hub's answer, with the actions ticked.
+// otherKey makes an invite for an agent that is not Ostio: the key is the hub's answer, with the actions ticked.
 func otherKey(t *testing.T, h *hubProc, name string, actions ...string) string {
 	t.Helper()
 	inv, e := dial(t, h.dir).Invite(name, true, actions)
@@ -750,7 +750,7 @@ func joinSealed(t *testing.T, link string) int {
 func TestTwoHubs(t *testing.T) {
 	t.Parallel()
 	calendar, _ := filepath.Abs(filepath.Join("examples", "calendar_agent.act"))
-	a := startHub(t, t.TempDir(), []string{"ACTUM_DATA_DIR=" + t.TempDir()}, func(int) []string { return []string{calendar} })
+	a := startHub(t, t.TempDir(), []string{"OSTIO_DATA_DIR=" + t.TempDir()}, func(int) []string { return []string{calendar} })
 	bDir := t.TempDir()
 	// B's program asks dana, which is the name B gives A
 	planner := filepath.Join(t.TempDir(), "planner.act")
@@ -774,7 +774,7 @@ action "ask_dana" {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if out, errOut, code := actumEnv(t, []string{"ACTUM_HUB_DIR=" + bDir}, "connect", inv.Link, "--as", "dana"); code != 0 {
+	if out, errOut, code := ostioEnv(t, []string{"OSTIO_HUB_DIR=" + bDir}, "connect", inv.Link, "--as", "dana"); code != 0 {
 		t.Fatalf("connect: exit %d\n%s%s", code, out, errOut)
 	}
 	var requestID string
@@ -803,7 +803,7 @@ action "ask_dana" {
 		return slices.ContainsFunc(st.Reach, func(r hub.Reachable) bool { return r.Name == "dana" })
 	})
 
-	out, errOut, code := actumEnv(t, []string{"ACTUM_HUB_DIR=" + bDir}, "run", planner, "ask_dana", "day=2026-12-29")
+	out, errOut, code := ostioEnv(t, []string{"OSTIO_HUB_DIR=" + bDir}, "run", planner, "ask_dana", "day=2026-12-29")
 	t.Logf("run output: %s", out)
 	if code != 0 || !strings.Contains(out, "dana: free on 2026-12-29.") {
 		t.Fatalf("run: exit %d, want the calendar's answer\n%s%s", code, out, errOut)
@@ -845,7 +845,7 @@ func TestHubAttacks(t *testing.T) {
 	// poke lives in root and may write there, so the hub folder, inside root, is within its reach
 	root := t.TempDir()
 	dir, data := filepath.Join(root, "hub"), t.TempDir()
-	env := []string{"ACTUM_DATA_DIR=" + data}
+	env := []string{"OSTIO_DATA_DIR=" + data}
 	files := func(port int) []string {
 		p := filepath.Join(root, "poke.act")
 		if err := os.WriteFile(p, []byte(fmt.Sprintf(poke, port)), 0o644); err != nil {

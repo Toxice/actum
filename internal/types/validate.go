@@ -188,7 +188,7 @@ func describe(v any) string {
 
 var durUnits = map[string]time.Duration{"ms": time.Millisecond, "s": time.Second, "m": time.Minute, "h": time.Hour, "d": 24 * time.Hour}
 
-// parseDuration reads the Actum duration form: a whole number plus ms, s, m, h or d.
+// parseDuration reads the Ostio duration form: a whole number plus ms, s, m, h or d.
 func parseDuration(s string) (time.Duration, bool) {
 	i := 0
 	for i < len(s) && s[i] >= '0' && s[i] <= '9' {

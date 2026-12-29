@@ -1,12 +1,12 @@
-# Actum guide
+# Ostio guide
 
-Actum builds agent MCP tools in `.act` files. After each edit: `actum check f.act`, apply each `fix`, `actum test f.act`. Reference: `actum guide --full`.
+Ostio builds agent MCP tools in `.act` files. After each edit: `ostio check f.act`, apply each `fix`, `ostio test f.act`. Reference: `ostio guide --full`.
 
 ## A file
 
 Blocks: `server secret setting type api mcp llm action script hook schedule webhook test use`. No mutable variables, loops, `if`, `return`, lambdas or functions.
 
-```actum
+```ostio
 server "books" { description = "Find books and keep a reading list" }
 
 secret CATALOG_KEY
@@ -110,7 +110,7 @@ or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s
 - `RUN` returns stdout, or raises `run_failed`.
 - `KV(k)...SAVE(k)` in one chain is atomic. Fetch first, then `KV`. A read in a called action or `map` item loses its lock too early (`lock_released_early`).
 - `TOOL` returns text unless the server sends structured content (`.json()`). `LLM` asks Claude (`ANTHROPIC_API_KEY`); `.model(m)` also takes `"openai/M"` (`OPENAI_API_KEY`), `"gemini/M"` (`GEMINI_API_KEY`), `"ollama/M"` (local) or `"groq/M"` (an `llm` block's name). It returns text, or a validated value if `check(T)` follows or it ends a non-`str` action.
-- `GRPC("grpcs://h:443/pkg.Service/Method", {...})`: schema from `actum types f.act --grpc grpcs://h:443` or `.proto(file)`. `grpc://` is localhost only.
+- `GRPC("grpcs://h:443/pkg.Service/Method", {...})`: schema from `ostio types f.act --grpc grpcs://h:443` or `.proto(file)`. `grpc://` is localhost only.
 
 ## Values
 
@@ -123,11 +123,11 @@ or(default) json() text() trim lower upper split(sep?) contains(s) starts_with(s
 
 `secret X` comes from the environment or `.env`. It appears only in `auth()`, `basic()`, a `header()` value, `env({...})` and the `auth` of `api`/`mcp`/`llm`; elsewhere it is `secret_leak`.
 
-Literal hosts, programs, paths and servers give permission. A run-time-built target needs `allow { net = ["*.x.com"], run = ["git"], read = ["./docs"] }` (also `write`, `mcp`) on the action, or it is `permission_denied`. `READ`/`WRITE` paths are relative to the file's folder; a run-time-built path never reaches `.env`, `.actum` or a `.act` file unless `allow` names that file. `RUN` arguments are not path-checked.
+Literal hosts, programs, paths and servers give permission. A run-time-built target needs `allow { net = ["*.x.com"], run = ["git"], read = ["./docs"] }` (also `write`, `mcp`) on the action, or it is `permission_denied`. `READ`/`WRITE` paths are relative to the file's folder; a run-time-built path never reaches `.env`, `.ostio` or a `.act` file unless `allow` names that file. `RUN` arguments are not path-checked.
 
 ## Server, triggers, settings
 
-```actum
+```ostio
 server "ops" {
   description = "Nightly site check"
   codemode    = true // adds run_script
@@ -156,11 +156,11 @@ schedule "daily" { at = "07:00 UTC", action = nightly } // or every = 30m, cron 
 webhook "/check" { token = HOOK_TOKEN, action = check_site } // POST /hooks/check
 ```
 
-Schedules and webhooks need `serve --http`. `a2a { actions = [...] }` inside `server` offers actions to other agents: read `actum guide --agents`.
+Schedules and webhooks need `serve --http`. `a2a { actions = [...] }` inside `server` offers actions to other agents: read `ostio guide --agents`.
 
 ## Hooks (guard Claude Code)
 
-```actum
+```ostio
 hook "guard" {
   on    = before_tool // before_tool | after_tool | stop
   match = "Bash"      // whole-name regex; not for stop
@@ -178,7 +178,7 @@ test "guard" {
 }
 ```
 
-`input` is `{tool, args, result, session, cwd}`. `after_tool` allows `DENY NOTE`, `stop` only `DENY`. A failing `before_tool` hook blocks the call, unless `fail = open`. `actum hooks print f.act` prints settings.
+`input` is `{tool, args, result, session, cwd}`. `after_tool` allows `DENY NOTE`, `stop` only `DENY`. A failing `before_tool` hook blocks the call, unless `fail = open`. `ostio hooks print f.act` prints settings.
 
 ## Tests
 
@@ -201,6 +201,6 @@ Lines: `mock`, `call X`, `expect cond`, `expect X fails "code"`. Mock `GET "host
 ## CLI
 
 ```text
-actum run f.act name [key=value ...] [--args '{json}']
-actum serve f.act [--http ADDR]
+ostio run f.act name [key=value ...] [--args '{json}']
+ostio serve f.act [--http ADDR]
 ```

@@ -1,4 +1,4 @@
-// Package interp is the runtime of Actum (design 5.2 to 5.10): an action's body is one chain of steps.
+// Package interp is the runtime of Ostio (design 5.2 to 5.10): an action's body is one chain of steps.
 package interp
 
 import (
@@ -38,7 +38,7 @@ type Runtime struct {
 	Host    host.Host
 	Secrets map[string]string // secret name -> value
 	Log     io.Writer         // stderr by default, never stdout
-	NoScrub bool              // actum test: secrets are literals in the file, so hiding them only garbles text
+	NoScrub bool              // ostio test: secrets are literals in the file, so hiding them only garbles text
 
 	settings   map[string]any
 	settingErr map[string]*errs.Error
@@ -286,7 +286,7 @@ const PanicPrefix = "internal panic: "
 func guard(fn func() (any, *errs.Error)) (v any, err *errs.Error) {
 	defer func() {
 		if r := recover(); r != nil {
-			v, err = nil, errs.New("internal_error", fmt.Sprintf(PanicPrefix+"%v", r), "this is a bug in actum; report it together with the code that caused it")
+			v, err = nil, errs.New("internal_error", fmt.Sprintf(PanicPrefix+"%v", r), "this is a bug in ostio; report it together with the code that caused it")
 		}
 	}()
 	return fn()

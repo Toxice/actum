@@ -37,7 +37,7 @@ func init() {
 
 func (f *frame) host() (host.Host, *errs.Error) {
 	if f.rt.Host == nil {
-		return nil, errs.New("internal_error", "this run has no host for outside calls", "run the file with the actum command, or give the Runtime a host")
+		return nil, errs.New("internal_error", "this run has no host for outside calls", "run the file with the ostio command, or give the Runtime a host")
 	}
 	return f.rt.Host, nil
 }

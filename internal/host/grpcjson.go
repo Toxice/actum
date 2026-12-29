@@ -8,7 +8,7 @@ import (
 	"github.com/toxice/actum/internal/value"
 )
 
-// fromJSON turns the ProtoJSON form of a message into Actum values where the two differ (design 5.11):
+// fromJSON turns the ProtoJSON form of a message into Ostio values where the two differ (design 5.11):
 // 64-bit integers are strings there and int here, and a whole double looks like an int there.
 func fromJSON(d protoreflect.MessageDescriptor, v any) any {
 	switch d.FullName() {

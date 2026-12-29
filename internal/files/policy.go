@@ -16,6 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/errs"
 )
 
@@ -83,10 +84,10 @@ func (p *PolicyInspector) inspect(path, sessionFolder string) (Inspection, *errs
 
 	// Check BOTH the user-supplied name and the resolved symlink target against blocked paths.
 	if reason := p.blockedPath(abs); reason != "" {
-		return Inspection{}, errs.New("blocked_file", reason, "credential, private key, and Actum hub files cannot be shared")
+		return Inspection{}, errs.New("blocked_file", reason, "credential, private key, and Ostio hub files cannot be shared")
 	}
 	if reason := p.blockedPath(real); reason != "" {
-		return Inspection{}, errs.New("blocked_file", reason, "credential, private key, and Actum hub files cannot be shared")
+		return Inspection{}, errs.New("blocked_file", reason, "credential, private key, and Ostio hub files cannot be shared")
 	}
 
 	st, err := os.Stat(real)
@@ -198,12 +199,12 @@ func (p *PolicyInspector) blockedPath(absPath string) string {
 		return "refused to share key/certificate file " + filepath.Base(clean)
 	}
 
-	// Check protected directories: ~/.actum/hub, ~/.ssh, ~/.aws, ~/.gnupg.
+	// Check protected directories: ~/.ostio/hub, ~/.ssh, ~/.aws, ~/.gnupg.
 	if p.HubDir != "" && pathUnderDir(p.HubDir, clean) {
-		return "refused to share files inside Actum hub directory"
+		return "refused to share files inside Ostio hub directory"
 	}
 	if p.HomeDir != "" {
-		for _, sub := range []string{".ssh", ".aws", ".gnupg"} {
+		for _, sub := range []string{".ssh", ".aws", ".gnupg", "." + disk.OldName} {
 			if pathUnderDir(filepath.Join(p.HomeDir, sub), clean) {
 				return "refused to share files inside ~/" + sub
 			}

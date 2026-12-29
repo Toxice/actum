@@ -1,6 +1,6 @@
-# Actum writability eval: tasks
+# Ostio writability eval: tasks
 
-Spec §8.6. v2 (design 8, items 1a and 5). The task texts are the ones v1 was measured with; only the lists are new. Give the agent only the output of `actum guide` plus one task below. Pass bar: at least 4 of 5 pass `actum check` on the first try, all 5 within two tries (second try sees the error output). The grader then reads the program against the task's "must include" list; a missed item counts as a failed task.
+Spec §8.6. v2 (design 8, items 1a and 5). The task texts are the ones v1 was measured with; only the lists are new. Give the agent only the output of `ostio guide` plus one task below. Pass bar: at least 4 of 5 pass `ostio check` on the first try, all 5 within two tries (second try sees the error output). The grader then reads the program against the task's "must include" list; a missed item counts as a failed task.
 
 ---
 
@@ -37,7 +37,7 @@ Must include:
 
 ## Task 3: Price watcher (schedule + store)
 
-> Write an Actum automation that checks the price of a product every 30 minutes by GETting `https://shop.example.net/api/products/{sku}` (the JSON has `price` as a number) for the SKU in the setting `WATCH_SKU`. It keeps the last 48 prices with their timestamps in the key-value store. Expose an MCP tool `price_history(limit)` (default 10) returning the most recent entries, and a tool `lowest_price()` returning the lowest stored price or null when nothing is stored yet. Retry the GET twice on network errors. Add tests.
+> Write an Ostio automation that checks the price of a product every 30 minutes by GETting `https://shop.example.net/api/products/{sku}` (the JSON has `price` as a number) for the SKU in the setting `WATCH_SKU`. It keeps the last 48 prices with their timestamps in the key-value store. Expose an MCP tool `price_history(limit)` (default 10) returning the most recent entries, and a tool `lowest_price()` returning the lowest stored price or null when nothing is stored yet. Retry the GET twice on network errors. Add tests.
 
 Must include:
 - [ ] `schedule` with `every = 30m` and an action that fetches and stores

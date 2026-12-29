@@ -1,7 +1,7 @@
 {
-  "name": "actum",
-  "displayName": "Actum",
-  "description": "Syntax highlighting and language configuration for Actum (.act) files.",
+  "name": "ostio",
+  "displayName": "Ostio",
+  "description": "Syntax highlighting and language configuration for Ostio (.act) files.",
   "version": "0.2.0",
   "publisher": "toxice",
   "license": "MIT",
@@ -17,17 +17,17 @@
     "Programming Languages"
   ],
   "keywords": [
-    "actum",
+    "ostio",
     "mcp",
     "agents"
   ],
   "contributes": {
     "languages": [
       {
-        "id": "actum",
+        "id": "ostio",
         "aliases": [
-          "Actum",
-          "actum"
+          "Ostio",
+          "ostio"
         ],
         "extensions": [
           ".act"
@@ -41,9 +41,9 @@
     ],
     "grammars": [
       {
-        "language": "actum",
-        "scopeName": "source.actum",
-        "path": "./syntaxes/actum.tmLanguage.json"
+        "language": "ostio",
+        "scopeName": "source.ostio",
+        "path": "./syntaxes/ostio.tmLanguage.json"
       }
     ]
   }

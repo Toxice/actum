@@ -1,6 +1,6 @@
 // An agent that translates short English texts into Italian for other agents.
 // It uses the free MyMemory service, so it needs no key. Send it nothing private.
-// Run: actum serve translator_agent.act --http 127.0.0.1:8090, then try ask_translator.act
+// Run: ostio serve translator_agent.act --http 127.0.0.1:8090, then try ask_translator.act
 server "translator" {
   description = "Translates short English texts into Italian"
   a2a {

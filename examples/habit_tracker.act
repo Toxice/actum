@@ -1,5 +1,5 @@
-// Remembers on which days you kept a habit, in Actum's built-in store.
-// Run: actum run habit_tracker.act mark_done habit=reading
+// Remembers on which days you kept a habit, in Ostio's built-in store.
+// Run: ostio run habit_tracker.act mark_done habit=reading
 server "habits" { description = "Tracks daily habits" }
 
 type Progress = {habit: str, days: int, last_day: str?}

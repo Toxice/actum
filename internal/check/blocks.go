@@ -222,7 +222,7 @@ func (c *checker) hook(a *ast.Action) {
 		bad("has no match", `add match = "Bash", a regex over the whole tool name`)
 	default:
 		if _, err := regexp.Compile(a.Match); err != nil || jsOnly.MatchString(a.Match) {
-			bad("has a match that is not a regex both Actum and the harness read", `write plain regex syntax, such as "Edit|Write" or "files/delete.*"`)
+			bad("has a match that is not a regex both Ostio and the harness read", `write plain regex syntax, such as "Edit|Write" or "files/delete.*"`)
 		}
 	}
 }

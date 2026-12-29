@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/actumfile"
 	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/actum/internal/ostiofile"
 	"github.com/toxice/actum/internal/peers"
 	"github.com/toxice/actum/internal/relay"
 	"github.com/toxice/actum/internal/seal"
@@ -38,7 +38,7 @@ func TestParsePairCodeAndCheckCodeSensitivity(t *testing.T) {
 	if e != nil || pc.Invite != inv || pc.HubKey != h.seal.Public() {
 		t.Fatalf("ParsePairCode = %+v, %v", pc, e)
 	}
-	for _, bad := range []string{"", "https://example.com", "actum-pair://v1/short.key", "actum-pair://v1/" + inv + ".badkey"} {
+	for _, bad := range []string{"", "https://example.com", "ostio-pair://v1/short.key", "ostio-pair://v1/" + inv + ".badkey"} {
 		if _, e := ParsePairCode(bad); e == nil || e.Code != "bad_invite" {
 			t.Errorf("bad code %q -> %v", bad, e)
 		}
@@ -405,13 +405,13 @@ func TestProjectAndPairingControlAPIRoundTrip(t *testing.T) {
 
 	m, _ := writeProjectDir(t, "payments-api", relayTS.URL)
 
-	// Mounting an unapproved Actumfile through /api/project/mount MUST be refused with approval_required!
+	// Mounting an unapproved Ostiofile through /api/project/mount MUST be refused with approval_required!
 	if _, e := client.MountProject(m.Path, true); e == nil || e.Code != "approval_required" {
 		t.Fatalf("unapproved MountProject = %v, want approval_required", e)
 	}
 
 	// Approve in projects.json, then mount via Client.
-	if e := actumfile.NewGate(actumfile.NewFileStore(h.dir), h.now).Approve(m, m.Digest); e != nil {
+	if e := ostiofile.NewGate(ostiofile.NewFileStore(h.dir), h.now).Approve(m, m.Digest); e != nil {
 		t.Fatal(e)
 	}
 	st, e := client.MountProject(m.Path, true)
