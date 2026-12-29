@@ -201,6 +201,16 @@ type peopleRow struct {
 	Remote bool   `json:"remote"`
 }
 
+type talkRow struct {
+	ID            string `json:"id"`
+	Peer          string `json:"peer"`
+	State         string `json:"state"`
+	AfterTurnOnly bool   `json:"after_turn_only"`
+	HeldOut       int    `json:"held_out"`
+	WaitingOut    int    `json:"waiting_out"`
+	UnreadIn      int    `json:"unread_in"`
+}
+
 func printShareOutcome(w io.Writer, name, note string) {
 	if l, print, styled := look.Of(w); styled {
 		print(l.Good.Render("✓ ") + "Shared as " + l.Bold.Render(fmt.Sprintf("%q", name)) + ". " +
@@ -281,6 +291,59 @@ func cmdPeople(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	printPeople(stdout, rows)
+	return 0
+}
+
+func cmdTalks(args []string, stdout, stderr io.Writer) int {
+	_, _, id, code := sessionArgs("talks", "actum talks", 0, args, stdout, stderr)
+	if code >= 0 {
+		return code
+	}
+	_, state, e := reach()
+	if e != nil {
+		return sessionFailed(e, stderr)
+	}
+	me, shared := own(state, id)
+	if !shared {
+		return sessionFailed(errs.New("not_shared", "this session is not shared", "share it first: actum share <name>"), stderr)
+	}
+	rows := make([]talkRow, 0)
+	for _, k := range state.Talks {
+		var peer string
+		switch me.Name {
+		case k.A:
+			peer = k.B
+		case k.B:
+			peer = k.A
+		default:
+			continue
+		}
+		var heldOut, waitingOut, unreadIn int
+		for _, m := range k.Messages {
+			if m.From == me.Name {
+				switch m.State {
+				case "held":
+					heldOut++
+				case "waiting":
+					waitingOut++
+				}
+			} else if m.State == "waiting" {
+				unreadIn++
+			}
+		}
+		rows = append(rows, talkRow{
+			ID:            k.ID,
+			Peer:          peer,
+			State:         k.State,
+			AfterTurnOnly: k.AfterTurnOnly,
+			HeldOut:       heldOut,
+			WaitingOut:    waitingOut,
+			UnreadIn:      unreadIn,
+		})
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(rows)
 	return 0
 }
 

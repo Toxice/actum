@@ -595,7 +595,7 @@ func TestRootHelpAndVersion(t *testing.T) {
 func TestSubcommandHelpAllCommands(t *testing.T) {
 	cmds := []string{
 		"hub", "open", "connect", "setup",
-		"share", "unshare", "people", "send", "read",
+		"share", "unshare", "people", "talks", "send", "read",
 		"check", "test", "run", "serve", "deploy", "types", "hooks", "hook", "guide",
 	}
 	for _, cmd := range cmds {

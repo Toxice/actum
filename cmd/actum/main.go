@@ -40,7 +40,8 @@ Projects & Relay (Actumfile):
 Inside an Agent Session:
   actum share [--tmux [--target <pane>]] <name>    share the current session
   actum unshare                                    stop sharing the current session
-  actum people                                     list shared sessions and peers
+  actum people                                     list shared sessions and peers as JSON
+  actum talks                                      list this session's conversations as JSON
   actum send [--file <path>]... <name> [text]      send a message or files (reads stdin if omitted)
   actum read                                       print unread messages
 
@@ -153,6 +154,8 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 		return cmdUnshare(rest, stdout, stderr)
 	case "people":
 		return cmdPeople(rest, stdout, stderr)
+	case "talks":
+		return cmdTalks(rest, stdout, stderr)
 	case "send":
 		return cmdSend(rest, os.Stdin, stdout, stderr)
 	case "read":

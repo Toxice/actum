@@ -103,6 +103,14 @@ var cmdHelps = map[string]helpSpec{
 			"actum people",
 		},
 	},
+	"talks": {
+		Name:    "talks",
+		Summary: "list this session's conversations and message counts as JSON",
+		Usage:   "actum talks",
+		Examples: []string{
+			"actum talks",
+		},
+	},
 	"send": {
 		Name:    "send",
 		Summary: "send a message (and optional files) to another shared session",

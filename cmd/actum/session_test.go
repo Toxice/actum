@@ -705,3 +705,113 @@ func TestPeopleJSONLocalAndRemote(t *testing.T) {
 		t.Fatalf("remote row must omit folder: %q", out)
 	}
 }
+
+func TestTalksScopedToCallerSessionOnly(t *testing.T) {
+	c := testHub(t)
+	for _, s := range []hub.Session{
+		{ID: "claude:coord", Name: "coord", Agent: "Claude Code"},
+		{ID: "claude:wa", Name: "worker_a", Agent: "Claude Code"},
+		{ID: "claude:wb", Name: "worker_b", Agent: "Claude Code"},
+	} {
+		if e := c.Share(s); e != nil {
+			t.Fatal(e)
+		}
+		if e := c.Mark(s.ID, "idle", false); e != nil {
+			t.Fatal(e)
+		}
+	}
+
+	// Talk 1: coord <-> worker_a (open, after_turn_only=true, 1 waiting_out, 1 unread_in)
+	r1, e := c.SendMessage("claude:coord", "worker_a", "init")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e := c.Answer(r1.Talk, "allow", []string{r1.Message}); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.Ack("claude:wa", []string{r1.Message}); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.SetAfterTurnOnly(r1.Talk, true); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := c.SendMessage("claude:coord", "worker_a", "BODY-WAITING-OUT"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := c.SendMessage("claude:wa", "coord", "BODY-UNREAD-IN"); e != nil {
+		t.Fatal(e)
+	}
+
+	// Talk 2: coord -> worker_b (asked, 1 held_out)
+	r2, e := c.SendMessage("claude:coord", "worker_b", "BODY-HELD-OUT")
+	if e != nil || r2.State != "held" {
+		t.Fatalf("expected held: %+v %v", r2, e)
+	}
+
+	// Talk 3: worker_a -> worker_b (unrelated talk that coord must NEVER see)
+	r3, e := c.SendMessage("claude:wa", "worker_b", "BODY-OTHER-TALK")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e := c.Answer(r3.Talk, "allow", []string{r3.Message}); e != nil {
+		t.Fatal(e)
+	}
+
+	out, errOut, code := session(t, t.TempDir(), sessionEnv("coord", ""), "", "talks")
+	if code != 0 {
+		t.Fatalf("talks: exit %d out=%q err=%q", code, out, errOut)
+	}
+	for _, secret := range []string{"BODY-WAITING-OUT", "BODY-UNREAD-IN", "BODY-HELD-OUT", "BODY-OTHER-TALK", r3.Talk} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("talks output leaked %q: %s", secret, out)
+		}
+	}
+	var rows []talkRow
+	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+		t.Fatalf("invalid talks JSON %q: %v", out, err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("want 2 talks for coord, got %d: %+v", len(rows), rows)
+	}
+	byPeer := map[string]talkRow{}
+	for _, row := range rows {
+		byPeer[row.Peer] = row
+	}
+	wantA := talkRow{ID: r1.Talk, Peer: "worker_a", State: "open", AfterTurnOnly: true, HeldOut: 0, WaitingOut: 1, UnreadIn: 1}
+	if byPeer["worker_a"] != wantA {
+		t.Fatalf("worker_a talk = %+v, want %+v", byPeer["worker_a"], wantA)
+	}
+	wantB := talkRow{ID: r2.Talk, Peer: "worker_b", State: "asked", AfterTurnOnly: false, HeldOut: 1, WaitingOut: 0, UnreadIn: 0}
+	if byPeer["worker_b"] != wantB {
+		t.Fatalf("worker_b talk = %+v, want %+v", byPeer["worker_b"], wantB)
+	}
+}
+
+func TestTalksEmptyReturnsArray(t *testing.T) {
+	testHub(t)
+	dir := t.TempDir()
+	env := sessionEnv("c-talks-empty", "")
+	if _, errOut, code := session(t, dir, env, "", "share", "solo_talks"); code != 0 {
+		t.Fatalf("share: exit %d err %q", code, errOut)
+	}
+	out, errOut, code := session(t, dir, env, "", "talks")
+	if code != 0 || out != "[]\n" {
+		t.Fatalf("empty talks: exit %d out=%q err=%q, want []\\n", code, out, errOut)
+	}
+}
+
+func TestTalksRefusesOutsideSessionAndUnshared(t *testing.T) {
+	testHub(t)
+	// Outside any agent session -> no_session
+	if _, errOut, code := session(t, t.TempDir(), sessionEnv("", ""), "", "talks"); code != 1 || !strings.Contains(errOut, "no_session") {
+		t.Fatalf("outside session: exit %d err=%q", code, errOut)
+	}
+	// Inside an unshared session -> not_shared
+	if _, errOut, code := session(t, t.TempDir(), sessionEnv("unshared-1", ""), "", "talks"); code != 1 || !strings.Contains(errOut, "not_shared") {
+		t.Fatalf("unshared session: exit %d err=%q", code, errOut)
+	}
+	// Extra positional arg -> exit 2
+	if _, errOut, code := session(t, t.TempDir(), sessionEnv("unshared-1", ""), "", "talks", "extra"); code != 2 {
+		t.Fatalf("extra arg: exit %d err=%q", code, errOut)
+	}
+}
