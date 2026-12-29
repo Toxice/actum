@@ -36,13 +36,7 @@ Ostio is one program, with nothing else to install.
 
 **macOS & Linux**
 
-With [Homebrew](https://brew.sh):
-
-```sh
-brew install toxice/tap/ostio
-```
-
-Or with the install script (places `ostio` in `~/.local/bin`):
+With the install script (places `ostio` in `~/.local/bin`):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Toxice/ostio-cli/main/install.sh | sh
@@ -50,18 +44,13 @@ curl -fsSL https://raw.githubusercontent.com/Toxice/ostio-cli/main/install.sh | 
 
 **Windows**
 
-With [Scoop](https://scoop.sh):
-
-```powershell
-scoop bucket add toxice https://github.com/Toxice/scoop-bucket
-scoop install ostio
-```
-
-Or with PowerShell (places `ostio.exe` in `$HOME\ostio` and adds it to your user `Path`):
+With PowerShell (places `ostio.exe` in `$HOME\ostio` and adds it to your user `Path`):
 
 ```powershell
 irm https://raw.githubusercontent.com/Toxice/ostio-cli/main/install.ps1 | iex
 ```
+
+Homebrew and Scoop still have only the old version, from before the rename to Ostio.
 
 **Direct download or from source**
 

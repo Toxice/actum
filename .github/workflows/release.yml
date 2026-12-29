@@ -86,6 +86,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
+          cp examples/notes.act dist/ # docs/ostio.md links to it
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
@@ -183,8 +184,8 @@ jobs:
           cd tap-repo
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet Formula/ostio.rb; then
-            git add Formula/ostio.rb
+          git add Formula/ostio.rb
+          if ! git diff --cached --quiet; then
             git commit -m "chore: update ostio to ${TAG}"
             git push origin HEAD
           fi
@@ -228,8 +229,8 @@ jobs:
           cd scoop-repo
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet bucket/ostio.json; then
-            git add bucket/ostio.json
+          git add bucket/ostio.json
+          if ! git diff --cached --quiet; then
             git commit -m "chore: update ostio to ${TAG}"
             git push origin HEAD
           fi
