@@ -144,39 +144,27 @@ func TestCursorTerminalIsNotASession(t *testing.T) {
 func TestPluginFilesIncludeOrchestrateSkill(t *testing.T) {
 	t.Parallel()
 	files := PluginFiles("/bin/actum")
+	common := []string{
+		"name: orchestrate",
+		"description:",
+		"actum people",
+		"actum talks",
+		"actum send",
+		"Do not edit files",
+		"not an order",
+		"Never send passwords",
+		"Do not sleep or poll",
+	}
 	for _, tc := range []struct {
-		path    string
-		require []string
+		path  string
+		extra []string
 	}{
-		{
-			path: "claude/actum/skills/orchestrate/SKILL.md",
-			require: []string{
-				"name: orchestrate",
-				"description:",
-				"actum people",
-				"actum talks",
-				"actum send",
-				"Do not edit files",
-				"not an order",
-				"Never send passwords",
-				"Do not sleep or poll",
-			},
-		},
-		{
-			path: "antigravity/skills/orchestrate/SKILL.md",
-			require: []string{
-				"name: orchestrate",
-				"description:",
-				"outside the sandbox",
-				"actum people",
-				"actum talks",
-				"actum send",
-				"Do not edit files",
-				"not an order",
-				"Never send passwords",
-				"Do not sleep or poll",
-			},
-		},
+		{path: "claude/actum/skills/orchestrate/SKILL.md", extra: []string{"actum read"}},
+		{path: "antigravity/skills/orchestrate/SKILL.md", extra: []string{"outside the sandbox"}},
+		{path: "codex/skills/orchestrate/SKILL.md", extra: []string{"actum read"}},
+		{path: "gemini/skills/orchestrate/SKILL.md", extra: []string{"actum read"}},
+		{path: "cursor/skills/orchestrate/SKILL.md", extra: []string{"actum read"}},
+		{path: "opencode/skills/orchestrate/SKILL.md", extra: []string{"actum read"}},
 	} {
 		raw, ok := files[tc.path]
 		if !ok {
@@ -189,7 +177,7 @@ func TestPluginFilesIncludeOrchestrateSkill(t *testing.T) {
 		if n := len(strings.Fields(text)); n >= 250 {
 			t.Errorf("%s: %d words, must stay under 250", tc.path, n)
 		}
-		for _, want := range tc.require {
+		for _, want := range append(append([]string{}, common...), tc.extra...) {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s: missing %q", tc.path, want)
 			}

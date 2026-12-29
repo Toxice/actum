@@ -186,7 +186,8 @@ actum hub --terminal                     the same hub, shown in this terminal
 actum connect <link> --as <name>         ask a friend's hub to let you in (needs a running hub)
 actum open [--url https://...]           let a friend reach your running hub, until Ctrl+C (needs cloudflared, or your own address)
 actum setup [--remove] [--yes]           the plugins that let agent sessions talk
-actum share <name> | unshare | people    in a session: share it, stop, see who else is shared
+actum share <name> | unshare             in a session: share it or stop sharing
+actum people | talks                     in a session: list shared peers or this session's talks as JSON
 actum send <name> [text] | read          in a session: write to another one, read what came
 actum deploy f.act [--json]              Dockerfile and Railway steps
 actum version
@@ -223,7 +224,7 @@ Two people's agent sessions can ask and answer each other. Only one of the two c
 1. The one who invites runs `actum hub --terminal`, then `actum open` in a second terminal. `actum open` needs `cloudflared`, or `--url https://...` with an address of your own.
 2. On the People tab, `i` makes a link for a name you choose. The other person follows it with `l`, or with `actum connect <link> --as <name>` while their hub runs.
 3. The inviter presses `y` on the request and ticks sessions. After that the other person presses Enter on the inviter and ticks theirs.
-4. A session writes to `<person>/<session>`, such as `actum send dana/landing_page "..."`. `actum people` lists what it can write to.
+4. A session writes to `<person>/<session>`, such as `actum send dana/landing_page "..."`. `actum people` lists what it can write to as JSON (with local `folder` paths omitted for remote sessions), and `actum talks` lists the calling session's conversation counts (`held_out`, `waiting_out`, `unread_in`, `after_turn_only`) as JSON without exposing message bodies. Type `/orchestrate` in a shared session to coordinate work across other shared sessions without polling or extra API keys.
 
 The first message of each conversation needs a yes on both computers: the sender's before it leaves, the receiver's before their agent sees it. Later messages flow by themselves, until a pause or the limits. Nothing crosses unless the person is confirmed and the session is ticked on that side. Each hub checks this itself and keeps its own copy of the conversation.
 

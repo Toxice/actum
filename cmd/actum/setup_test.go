@@ -262,8 +262,8 @@ func TestSetupMultiHarness(t *testing.T) {
 		t.Fatalf("install: %d\n%s", code, out)
 	}
 	files := w.files()
-	if len(files) != 4 {
-		t.Fatalf("expected 4 files (codex + gemini hooks & skills), got %v", files)
+	if len(files) != 6 {
+		t.Fatalf("expected 6 files (codex + gemini hooks & skills), got %v", files)
 	}
 	// --remove removes them cleanly
 	out, code = w.run("", false, "--remove", "--yes")
@@ -272,7 +272,7 @@ func TestSetupMultiHarness(t *testing.T) {
 	}
 	// --agent filters to a single harness
 	out, code = w.run("", false, "--agent", "codex", "--yes")
-	if code != 0 || len(w.files()) != 2 {
+	if code != 0 || len(w.files()) != 3 {
 		t.Fatalf("--agent codex: %d files %v\n%s", code, w.files(), out)
 	}
 	// unknown --agent fails with usage code 2

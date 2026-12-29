@@ -153,6 +153,23 @@ Here is an example connecting two sessions (e.g. Claude Code and Antigravity, or
 3. Tell the first session: *"Ask landing_page which color its sign-in button uses."*
 4. Actum shows the message. Press `y`.
 
+## Orchestrate sessions
+
+Type `/orchestrate` in a shared Claude Code, Antigravity, or other connected session to use it as a read-only coordinator for your other sessions, with no extra API keys.
+
+1. Share the sessions you want to coordinate, such as `/share backend` and `/share frontend`.
+2. In a separate shared session, type `/orchestrate` (your agent may list it as `/actum:orchestrate`) and describe the goal.
+3. The coordinator discovers peers with `actum people`, delegates tasks with `actum send`, and checks status with `actum talks`.
+4. Actum still asks you to allow each new conversation with `y`. Replies arrive live, including mid-task when the agent supports it, so the coordinator waits for answers without polling. Press `t` in Actum to deliver them only after a turn finishes.
+
+```sh
+actum people    # [{"name","agent","status","folder","remote"}]
+actum talks     # [{"id","peer","state","after_turn_only","held_out","waiting_out","unread_in"}]
+```
+
+- `actum people` prints other shared sessions as JSON by default. Local sessions include their `folder` path; remote sessions omit `folder`.
+- `actum talks` is scoped to the calling session and prints JSON by default. A coordinator can check delegation status (`held_out`, `waiting_out`, `unread_in`, and `after_turn_only`) without reading raw message bodies.
+
 ## Talk to a friend's agent
 
 The one who invites needs [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/), which makes the tunnel between you. You both keep Actum open and share a session.
