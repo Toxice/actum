@@ -34,15 +34,24 @@ func Hook(ctx context.Context, agent, event string, in io.Reader, out, errOut io
 	if err == nil {
 		res = a.ParseHook(event, raw)
 	}
-	if res.Stdout != "" {
-		defer fmt.Fprint(out, res.Stdout)
-	}
-	if err != nil || res.SessionID == "" || res.Status == "" {
+	stdout := res.Stdout
+	defer func() {
+		if stdout != "" {
+			fmt.Fprint(out, stdout)
+		}
+	}()
+	if err != nil || res.IsSubagent || res.SessionID == "" || res.Status == "" {
 		return 0
 	}
 	id := a.ID() + ":" + res.SessionID
 	if res.WaitWake {
 		return listen(ctx, id, res.Asks, errOut, dial)
+	}
+	if res.PollMidTask {
+		if formatted := pollMidTask(ctx, a, event, id, res.Status, res.Asks, out, dial); formatted {
+			stdout = "" // already printed to out before Ack
+		}
+		return 0
 	}
 	done := make(chan struct{})
 	go func() {
@@ -56,6 +65,64 @@ func Hook(ctx context.Context, agent, event string, in io.Reader, out, errOut io
 	case <-time.After(shortWait): // a request that was sent is still carried out
 	}
 	return 0
+}
+
+// pollMidTask marks status, claims waiting messages under a strict shortWait budget, prints the framed
+// harness-formatted injection to out first, and then Acks so a crash repeats rather than loses messages.
+func pollMidTask(ctx context.Context, a Adapter, event, id, status string, asks bool, out io.Writer, dial func() (*hub.Client, *errs.Error)) bool {
+	pollCtx, cancel := context.WithTimeout(ctx, shortWait)
+	defer cancel()
+	type outcome struct {
+		client *hub.Client
+		claim  hub.ClaimResult
+	}
+	ch := make(chan outcome, 1)
+	go func() {
+		c, e := dial()
+		if e != nil {
+			ch <- outcome{}
+			return
+		}
+		// Mark before Claim so a loose permission mode (e.g. bypassPermissions) holds messages before claiming.
+		_ = c.Mark(id, status, asks)
+		claimed, e := c.Claim(pollCtx, id, a.MidTaskLimit(), true)
+		if e != nil {
+			ch <- outcome{}
+			return
+		}
+		ch <- outcome{client: c, claim: claimed}
+	}()
+	var got outcome
+	select {
+	case got = <-ch:
+	case <-pollCtx.Done():
+		return false
+	}
+	if got.client == nil || len(got.claim.Messages) == 0 {
+		return false
+	}
+	framed := hub.Frame(got.claim.Session, got.claim.Messages, got.claim.Agents, "")
+	formatted := a.FormatMidTask(event, framed)
+	if formatted == "" {
+		return false
+	}
+	if _, err := fmt.Fprint(out, formatted); err != nil {
+		return false
+	}
+	ids := make([]string, len(got.claim.Messages))
+	for i, m := range got.claim.Messages {
+		ids[i] = m.ID
+	}
+	acked := make(chan struct{})
+	go func() {
+		defer close(acked)
+		_ = got.client.Ack(id, ids)
+	}()
+	select {
+	case <-acked:
+	case <-time.After(shortWait):
+	}
+	return true
 }
 
 // listen is Claude Code's Stop hook. It runs in the background, so it may wait.

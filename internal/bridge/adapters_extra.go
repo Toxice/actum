@@ -34,8 +34,10 @@ func (a *pullHarnessAdapter) SandboxFix() bool   { return false }
 func (a *pullHarnessAdapter) BuildPush(func(string) string) (*hub.Push, *errs.Error) {
 	return nil, nil
 }
-func (a *pullHarnessAdapter) ShareNote() string { return a.shareNote }
-func (a *pullHarnessAdapter) Setup() *SetupSpec { return a.setup }
+func (a *pullHarnessAdapter) ShareNote() string                   { return a.shareNote }
+func (a *pullHarnessAdapter) MidTaskLimit() int                   { return 0 }
+func (a *pullHarnessAdapter) FormatMidTask(string, string) string { return "" }
+func (a *pullHarnessAdapter) Setup() *SetupSpec                   { return a.setup }
 
 func (a *pullHarnessAdapter) Detect(env func(string) string) (string, string, bool) {
 	for _, k := range a.envVars {

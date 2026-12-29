@@ -21,11 +21,13 @@ const (
 
 // HookResult is the normalized outcome of parsing one harness hook payload.
 type HookResult struct {
-	SessionID string
-	Status    string // "working", "idle", "away", "failed", or ""
-	Asks      bool
-	WaitWake  bool   // block waiting for messages and exit 2 to wake the harness
-	Stdout    string // printed to stdout before exiting (e.g. "{}\n")
+	SessionID   string
+	Status      string // "working", "idle", "away", "failed", or ""
+	Asks        bool
+	WaitWake    bool   // block waiting for messages and exit 2 to wake the harness
+	PollMidTask bool   // claim waiting messages and inject them into the running step
+	IsSubagent  bool   // hook fired inside a subagent: never claim main-session messages or overwrite status
+	Stdout      string // printed to stdout before exiting (e.g. "{}\n")
 }
 
 // SetupSpec describes how `actum setup` installs and removes an adapter's plugin or skill files.
@@ -53,8 +55,12 @@ type Adapter interface {
 	BuildPush(env func(string) string) (*hub.Push, *errs.Error)
 	ShareNote() string
 	ParseHook(event string, payload []byte) HookResult
+	MidTaskLimit() int
+	FormatMidTask(event, framed string) string
 	Setup() *SetupSpec
 }
+
+const defaultMidTaskLimit = 24000
 
 var (
 	adaptersMu sync.RWMutex
@@ -207,16 +213,24 @@ func (claudeAdapter) ParseHook(event string, payload []byte) HookResult {
 	var f struct {
 		Session string `json:"session_id"`
 		Mode    string `json:"permission_mode"`
+		AgentID string `json:"agent_id"`
 	}
 	if json.Unmarshal(payload, &f) != nil || f.Session == "" {
 		return HookResult{}
 	}
+	if f.AgentID != "" {
+		return HookResult{SessionID: f.Session, IsSubagent: true}
+	}
 	// only default and plan ask before acting; a mode that is new or not said may not
 	asks := f.Mode != "default" && f.Mode != "plan"
 	var status string
+	var poll bool
 	switch event {
 	case "UserPromptSubmit":
 		status = "working"
+	case "PostToolBatch", "PostToolUse":
+		status = "working"
+		poll = true
 	case "Stop", "Interrupt": // Stop does not run when the user presses Esc
 		status = "idle"
 	case "StopFailure": // an API error ends a turn without a Stop; its input says no permission mode
@@ -225,11 +239,32 @@ func (claudeAdapter) ParseHook(event string, payload []byte) HookResult {
 		status = "away"
 	}
 	return HookResult{
-		SessionID: f.Session,
-		Status:    status,
-		Asks:      asks,
-		WaitWake:  event == "Stop",
+		SessionID:   f.Session,
+		Status:      status,
+		Asks:        asks,
+		WaitWake:    event == "Stop",
+		PollMidTask: poll,
 	}
+}
+
+func (claudeAdapter) MidTaskLimit() int { return defaultMidTaskLimit }
+
+func (claudeAdapter) FormatMidTask(event, framed string) string {
+	b, err := json.Marshal(struct {
+		Out struct {
+			Event string `json:"hookEventName"`
+			Text  string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}{
+		Out: struct {
+			Event string `json:"hookEventName"`
+			Text  string `json:"additionalContext"`
+		}{Event: event, Text: framed},
+	})
+	if err != nil {
+		return ""
+	}
+	return string(b) + "\n"
 }
 
 func (claudeAdapter) Setup() *SetupSpec {
@@ -284,19 +319,46 @@ func (antigravityAdapter) BuildPush(env func(string) string) (*hub.Push, *errs.E
 func (antigravityAdapter) ParseHook(event string, payload []byte) HookResult {
 	res := HookResult{Stdout: "{}\n"}
 	var f struct {
-		Conversation string `json:"conversationId"`
+		Conversation     string `json:"conversationId"`
+		RootConversation string `json:"rootConversationId"`
 	}
 	if json.Unmarshal(payload, &f) != nil || f.Conversation == "" {
+		return res
+	}
+	if f.RootConversation != "" && f.RootConversation != f.Conversation {
+		res.SessionID = f.Conversation
+		res.IsSubagent = true
 		return res
 	}
 	switch event {
 	case "PreInvocation":
 		res.Status = "working"
+		res.PollMidTask = true
 	case "Stop":
 		res.Status = "idle"
 	}
 	res.SessionID = f.Conversation
 	return res
+}
+
+func (antigravityAdapter) MidTaskLimit() int { return defaultMidTaskLimit }
+
+func (antigravityAdapter) FormatMidTask(_, framed string) string {
+	type sysMsg struct {
+		SystemMessage string `json:"systemMessage"`
+	}
+	type step struct {
+		SystemMessage sysMsg `json:"systemMessage"`
+	}
+	b, err := json.Marshal(struct {
+		InjectSteps []step `json:"injectSteps"`
+	}{
+		InjectSteps: []step{{SystemMessage: sysMsg{SystemMessage: framed}}},
+	})
+	if err != nil {
+		return ""
+	}
+	return string(b) + "\n"
 }
 
 func (antigravityAdapter) Setup() *SetupSpec {

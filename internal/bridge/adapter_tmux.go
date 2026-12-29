@@ -20,6 +20,8 @@ func (tmuxAdapter) ShareNote() string {
 	return "Messages are pasted into this tmux pane by Actum."
 }
 func (tmuxAdapter) ParseHook(string, []byte) HookResult { return HookResult{} }
+func (tmuxAdapter) MidTaskLimit() int                   { return 0 }
+func (tmuxAdapter) FormatMidTask(string, string) string { return "" }
 func (tmuxAdapter) Setup() *SetupSpec                   { return nil }
 
 func (tmuxAdapter) Detect(env func(string) string) (string, string, bool) {

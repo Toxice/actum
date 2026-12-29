@@ -3,6 +3,9 @@
     "UserPromptSubmit": [
       { "hooks": [ { "type": "command", "command": "{{ACTUM}}", "args": ["session-hook", "claude", "UserPromptSubmit"], "timeout": 10 } ] }
     ],
+    "PostToolBatch": [
+      { "hooks": [ { "type": "command", "command": "{{ACTUM}}", "args": ["session-hook", "claude", "PostToolBatch"], "timeout": 5 } ] }
+    ],
     "Stop": [
       { "hooks": [ { "type": "command", "command": "{{ACTUM}}", "args": ["session-hook", "claude", "Stop"], "asyncRewake": true, "timeout": 86400 } ] }
     ],

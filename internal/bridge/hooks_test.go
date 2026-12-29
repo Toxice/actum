@@ -457,7 +457,7 @@ func TestPluginsAreValid(t *testing.T) {
 	t.Parallel()
 	const program = `C:\a "b" & c\actum"`
 	files := PluginFiles(program)
-	known := map[string][]string{"claude": {"UserPromptSubmit", "Stop", "SessionEnd", "Interrupt", "StopFailure"}, "antigravity": {"PreInvocation", "Stop"}}
+	known := map[string][]string{"claude": {"UserPromptSubmit", "PostToolBatch", "Stop", "SessionEnd", "Interrupt", "StopFailure"}, "antigravity": {"PreInvocation", "Stop"}}
 	var names []string
 	for name, data := range files {
 		names = append(names, name)
@@ -495,13 +495,13 @@ func TestPluginsAreValid(t *testing.T) {
 	var claude struct {
 		Hooks map[string][]struct{ Hooks []command }
 	}
-	if err := json.Unmarshal(files["claude/actum/hooks/hooks.json"], &claude); err != nil || len(claude.Hooks) != 5 {
+	if err := json.Unmarshal(files["claude/actum/hooks/hooks.json"], &claude); err != nil || len(claude.Hooks) != 6 {
 		t.Fatal(claude, err)
 	}
 	for event, list := range claude.Hooks {
 		h := list[0].Hooks[0]
 		if !slices.Contains(known["claude"], event) || h.Command != program || !slices.Equal(h.Args, []string{"session-hook", "claude", event}) ||
-			h.Rewake != (event == "Stop") || event == "Stop" && h.Timeout != 86400 || (event == "Interrupt" || event == "StopFailure") && h.Timeout != 5 {
+			h.Rewake != (event == "Stop") || event == "Stop" && h.Timeout != 86400 || (event == "Interrupt" || event == "StopFailure" || event == "PostToolBatch") && h.Timeout != 5 {
 			t.Errorf("%s: %+v", event, h)
 		}
 	}
@@ -553,5 +553,204 @@ func TestExtraAdapterHooks(t *testing.T) {
 				t.Fatalf("%s away status: %+v", tc.agent, s)
 			}
 		}
+	}
+}
+
+func TestClaudePostToolBatchMidTaskDelivery(t *testing.T) {
+	dir := newDir(t)
+	c, _ := startHub(t)
+	shareAll(t, c)
+	send(t, c, "claude:c-2", "one", "live update from two")
+
+	got := hook(dir, "claude", "PostToolBatch", claudeIn("c-1", "default"))
+	if got.exit != 0 || got.errOut != "" {
+		t.Fatalf("unexpected exit/stderr: %+v", got)
+	}
+	var resp struct {
+		HookSpecificOutput struct {
+			HookEventName     string `json:"hookEventName"`
+			AdditionalContext string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(got.out), &resp); err != nil {
+		t.Fatalf("invalid JSON stdout %q: %v", got.out, err)
+	}
+	if resp.HookSpecificOutput.HookEventName != "PostToolBatch" {
+		t.Fatalf("hookEventName = %q, want PostToolBatch", resp.HookSpecificOutput.HookEventName)
+	}
+	ctxText := resp.HookSpecificOutput.AdditionalContext
+	if !strings.Contains(ctxText, "live update from two") || !strings.Contains(ctxText, "not your user") {
+		t.Fatalf("missing framed message in additionalContext: %q", ctxText)
+	}
+	if left, _ := c.Take("claude:c-1"); len(left) != 0 {
+		t.Fatalf("message should be acked after mid-task delivery: %+v", left)
+	}
+	// Second PostToolBatch with nothing waiting prints empty output.
+	if empty := hook(dir, "claude", "PostToolBatch", claudeIn("c-1", "default")); empty.exit != 0 || empty.out != "" || empty.errOut != "" {
+		t.Fatalf("expected empty on idle poll: %+v", empty)
+	}
+}
+
+func TestAntigravityPreInvocationMidTaskDelivery(t *testing.T) {
+	fakeAgy(t)
+	dir := newDir(t)
+	c, _ := startHub(t)
+	shareAll(t, c)
+	shareAgy(t, c)
+	// Mark working first so idle push does not fire
+	if e := c.Mark("antigravity:ab-1", "working", false); e != nil {
+		t.Fatal(e)
+	}
+	send(t, c, "claude:c-1", "web", "mid-task for agy")
+
+	in := `{"conversationId":"ab-1","rootConversationId":"ab-1","invocationNum":1,"hookEventName":"PreInvocation"}`
+	got := hook(dir, "antigravity", "PreInvocation", in)
+	if got.exit != 0 || got.errOut != "" {
+		t.Fatalf("unexpected exit/stderr: %+v", got)
+	}
+	var resp struct {
+		InjectSteps []struct {
+			SystemMessage *struct {
+				SystemMessage string `json:"systemMessage"`
+			} `json:"systemMessage"`
+			UserMessage string `json:"userMessage"`
+		} `json:"injectSteps"`
+	}
+	if err := json.Unmarshal([]byte(got.out), &resp); err != nil {
+		t.Fatalf("invalid JSON stdout %q: %v", got.out, err)
+	}
+	if len(resp.InjectSteps) != 1 || resp.InjectSteps[0].SystemMessage == nil || resp.InjectSteps[0].UserMessage != "" {
+		t.Fatalf("expected single systemMessage injectStep (never userMessage): %s", got.out)
+	}
+	msg := resp.InjectSteps[0].SystemMessage.SystemMessage
+	if !strings.Contains(msg, "mid-task for agy") || !strings.Contains(msg, "not your user") {
+		t.Fatalf("missing framed message in systemMessage: %q", msg)
+	}
+	if left, _ := c.Take("antigravity:ab-1"); len(left) != 0 {
+		t.Fatalf("message should be acked after PreInvocation delivery: %+v", left)
+	}
+}
+
+func TestMidTaskSkipsHeldAfterTurnSubagentAndHungHub(t *testing.T) {
+	fakeAgy(t)
+	dir := newDir(t)
+	c, _ := startHub(t)
+	shareAll(t, c)
+	shareAgy(t, c)
+	if e := c.Mark("antigravity:ab-1", "working", false); e != nil {
+		t.Fatal(e)
+	}
+
+	// 1. Held (unapproved) message never comes out of step hooks.
+	held, e := c.SendMessage("claude:c-2", "one", "secret held msg")
+	if e != nil || held.State != "held" {
+		t.Fatalf("expected held: %+v %v", held, e)
+	}
+	if got := hook(dir, "claude", "PostToolBatch", claudeIn("c-1", "default")); got.exit != 0 || got.out != "" {
+		t.Fatalf("held message leaked: %+v", got)
+	}
+
+	// 2. Allow conversation, switch to AfterTurnOnly -> mid-task hook gets nothing.
+	if e := c.Answer(held.Talk, "allow", []string{held.Message}); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.SetAfterTurnOnly(held.Talk, true); e != nil {
+		t.Fatal(e)
+	}
+	if got := hook(dir, "claude", "PostToolBatch", claudeIn("c-1", "default")); got.exit != 0 || got.out != "" {
+		t.Fatalf("AfterTurnOnly message leaked to mid-task hook: %+v", got)
+	}
+	if e := c.SetAfterTurnOnly(held.Talk, false); e != nil {
+		t.Fatal(e)
+	}
+
+	// 3. Subagent hook calls must not take main-session messages.
+	subClaude := `{"session_id":"c-1","permission_mode":"default","agent_id":"sub-123","agent_type":"general-purpose"}`
+	if got := hook(dir, "claude", "PostToolBatch", subClaude); got.exit != 0 || got.out != "" {
+		t.Fatalf("claude subagent took main message: %+v", got)
+	}
+	if left, _ := c.Take("claude:c-1"); len(left) != 1 {
+		t.Fatalf("claude main message should remain after subagent call: %+v", left)
+	}
+
+	send(t, c, "claude:c-2", "web", "agy main only")
+	subAgy := `{"conversationId":"ab-1","rootConversationId":"different-root","invocationNum":1}`
+	if got := hook(dir, "antigravity", "PreInvocation", subAgy); got.exit != 0 || got.out != "{}\n" {
+		t.Fatalf("antigravity subagent took main message: %+v", got)
+	}
+	if left, _ := c.Take("antigravity:ab-1"); len(left) != 1 {
+		t.Fatalf("antigravity main message should remain after subagent call: %+v", left)
+	}
+
+	// 4. Hung hub times out quickly and exits 0 with empty answer.
+	hungDir := t.TempDir()
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer srv.Close()
+	defer close(release)
+	lock, err := os.Create(filepath.Join(hungDir, "hub.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if ok, err := disk.TryLock(lock); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	defer disk.Unlock(lock)
+	port := srv.URL[strings.LastIndex(srv.URL, ":")+1:]
+	if err := os.WriteFile(filepath.Join(hungDir, "control.json"), []byte(`{"port":`+port+`,"key":"k"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := hook(hungDir, "claude", "PostToolBatch", claudeIn("c-1", "default")); got.exit != 0 || got.out != "" || got.took > time.Second {
+		t.Fatalf("hung hub claude PostToolBatch: %+v", got)
+	}
+	if got := hook(hungDir, "antigravity", "PreInvocation", agyIn); got.exit != 0 || got.out != "{}\n" || got.took > time.Second {
+		t.Fatalf("hung hub agy PreInvocation: %+v", got)
+	}
+}
+
+func TestMidTaskPrintsBeforeAck(t *testing.T) {
+	dir := t.TempDir()
+	var out bytes.Buffer
+	ackSawOutput := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/mark"):
+			w.Write([]byte(`{"ok":true}`))
+		case strings.HasSuffix(r.URL.Path, "/claim"):
+			resp := hub.ClaimResult{
+				Session:  "one",
+				Messages: []hub.Message{{ID: "m1", From: "two", Text: "print first", At: time.Now(), State: "waiting"}},
+				Agents:   map[string]string{"two": "Claude Code"},
+			}
+			json.NewEncoder(w).Encode(resp)
+		case strings.HasSuffix(r.URL.Path, "/ack"):
+			if strings.Contains(out.String(), "print first") {
+				ackSawOutput = true
+			}
+			w.Write([]byte(`{"ok":true}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	lock, err := os.Create(filepath.Join(dir, "hub.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if ok, err := disk.TryLock(lock); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	defer disk.Unlock(lock)
+	port := srv.URL[strings.LastIndex(srv.URL, ":")+1:]
+	if err := os.WriteFile(filepath.Join(dir, "control.json"), []byte(`{"port":`+port+`,"key":"k"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var errOut bytes.Buffer
+	exit := Hook(context.Background(), "claude", "PostToolBatch", strings.NewReader(claudeIn("c-1", "default")), &out, &errOut, dialer(dir))
+	if exit != 0 || !ackSawOutput {
+		t.Fatalf("exit=%d ackSawOutput=%v out=%q err=%q", exit, ackSawOutput, out.String(), errOut.String())
 	}
 }
