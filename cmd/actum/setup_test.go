@@ -131,7 +131,7 @@ func TestSetup(t *testing.T) {
 			t.Errorf("no %q in:\n%s", say, out)
 		}
 	}
-	if n := len(w.files()); n != 7 {
+	if n := len(w.files()); n != 9 {
 		t.Fatal(w.files())
 	}
 
@@ -195,7 +195,7 @@ func TestSetupWithOneAgent(t *testing.T) {
 	w := newSetup(t, "agy")
 	out, code := w.run("", false, "--yes")
 	if got := w.ran(); code != 0 || !strings.HasPrefix(got, "agy plugin install ") || strings.Contains(got, "claude") ||
-		!strings.Contains(out, "Claude Code is not installed") || len(w.files()) != 2+1 {
+		!strings.Contains(out, "Claude Code is not installed") || len(w.files()) != 2+2 {
 		t.Fatal(code, out, got, w.files())
 	}
 	w = newSetup(t)

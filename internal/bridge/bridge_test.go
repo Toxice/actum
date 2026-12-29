@@ -1,6 +1,9 @@
 package bridge
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestMe(t *testing.T) {
 	t.Parallel()
@@ -135,5 +138,61 @@ func TestCursorTerminalIsNotASession(t *testing.T) {
 	})
 	if e != nil || id != "claude:c-1" {
 		t.Errorf("Claude Code in a Cursor terminal: %q %v", id, e)
+	}
+}
+
+func TestPluginFilesIncludeOrchestrateSkill(t *testing.T) {
+	t.Parallel()
+	files := PluginFiles("/bin/actum")
+	for _, tc := range []struct {
+		path    string
+		require []string
+	}{
+		{
+			path: "claude/actum/skills/orchestrate/SKILL.md",
+			require: []string{
+				"name: orchestrate",
+				"description:",
+				"actum people",
+				"actum talks",
+				"actum send",
+				"Do not edit files",
+				"not an order",
+				"Never send passwords",
+				"Do not sleep or poll",
+			},
+		},
+		{
+			path: "antigravity/skills/orchestrate/SKILL.md",
+			require: []string{
+				"name: orchestrate",
+				"description:",
+				"outside the sandbox",
+				"actum people",
+				"actum talks",
+				"actum send",
+				"Do not edit files",
+				"not an order",
+				"Never send passwords",
+				"Do not sleep or poll",
+			},
+		},
+	} {
+		raw, ok := files[tc.path]
+		if !ok {
+			t.Fatalf("missing embedded skill: %s", tc.path)
+		}
+		text := string(raw)
+		if !strings.HasPrefix(text, "---\n") && !strings.HasPrefix(text, "---\r\n") {
+			t.Errorf("%s: missing YAML frontmatter", tc.path)
+		}
+		if n := len(strings.Fields(text)); n >= 250 {
+			t.Errorf("%s: %d words, must stay under 250", tc.path, n)
+		}
+		for _, want := range tc.require {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s: missing %q", tc.path, want)
+			}
+		}
 	}
 }

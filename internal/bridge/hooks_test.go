@@ -475,9 +475,9 @@ func TestPluginsAreValid(t *testing.T) {
 	}
 	slices.Sort(names)
 	want := []string{
-		"antigravity/hooks.json", "antigravity/plugin.json", "antigravity/skills/share/SKILL.md",
+		"antigravity/hooks.json", "antigravity/plugin.json", "antigravity/skills/orchestrate/SKILL.md", "antigravity/skills/share/SKILL.md",
 		"claude/.claude-plugin/marketplace.json", "claude/actum/.claude-plugin/plugin.json",
-		"claude/actum/hooks/hooks.json", "claude/actum/skills/share/SKILL.md",
+		"claude/actum/hooks/hooks.json", "claude/actum/skills/orchestrate/SKILL.md", "claude/actum/skills/share/SKILL.md",
 		"codex/hooks.json", "codex/skills/share/SKILL.md",
 		"cursor/hooks.json", "cursor/skills/share/SKILL.md",
 		"gemini/hooks.json", "gemini/skills/share/SKILL.md",
