@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // lockedInc is one read-modify-write under the key's lock, as KV(k)...SAVE(k) does it.

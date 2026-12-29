@@ -14,10 +14,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/toxice/actum/internal/disk"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/ostio-cli/internal/disk"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/host"
+	"github.com/toxice/ostio-cli/internal/program"
 )
 
 // Package variables so tests can replace the PATH lookup and the command, and never run a real railway.
@@ -56,7 +56,7 @@ func writeNew(path, text string) (bool, error) {
 // WriteDockerfile writes dir/Dockerfile for the entry file (a name relative to dir). It reports false and
 // leaves the file alone when a Dockerfile already exists. Otherwise it needs the local ostio-linux binary in dir
 // (scripts/build.sh makes it) and stops with missing_binary when that is absent.
-// shortcut: no Dockerfile that builds ostio itself; restore the `go install github.com/toxice/actum/cmd/ostio@latest` variant once the module is published.
+// shortcut: no Dockerfile that builds ostio itself; restore the `go install github.com/toxice/ostio-cli/cmd/ostio@latest` variant once the module is published.
 func WriteDockerfile(dir, entry string) (bool, error) {
 	if !entryPat.MatchString(entry) {
 		return false, errs.New("bad_entry",

@@ -5,9 +5,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 func init() {

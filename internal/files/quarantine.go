@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/toxice/actum/internal/disk"
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/disk"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 var safeTransferID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)

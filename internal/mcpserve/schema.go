@@ -4,10 +4,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/program"
-	"github.com/toxice/actum/internal/types"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/program"
+	"github.com/toxice/ostio-cli/internal/types"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 // inputSchema is the JSON Schema of an action's inputs: one with a default, or of type T?, is optional.

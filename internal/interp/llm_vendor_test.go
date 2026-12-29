@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/ostio-cli/internal/host"
 )
 
 type chatFake struct {

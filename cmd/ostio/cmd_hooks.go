@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/hook"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/hook"
 )
 
 // cmdHooks prints the settings snippet. It writes no file: the user pastes it.

@@ -1,6 +1,6 @@
 package ostiofile
 
-import "github.com/toxice/actum/internal/errs"
+import "github.com/toxice/ostio-cli/internal/errs"
 
 // Manifest is a File resolved against disk: every .act file it reaches, found, checked and hashed.
 type Manifest struct {

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/ast"
+	"github.com/toxice/ostio-cli/internal/ast"
 )
 
 func parse(t *testing.T, src string) *ast.File {

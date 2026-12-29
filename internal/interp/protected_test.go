@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/disk"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/disk"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 const protectedSrc = `use "lib.act"

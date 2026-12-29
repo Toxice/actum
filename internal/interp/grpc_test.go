@@ -12,8 +12,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/host/grpctest"
+	"github.com/toxice/ostio-cli/internal/host"
+	"github.com/toxice/ostio-cli/internal/host/grpctest"
 )
 
 func grpcAct(addr, tail string) string {

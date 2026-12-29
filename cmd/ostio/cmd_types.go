@@ -13,11 +13,11 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/toxice/actum/internal/a2a"
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/mcpserve"
+	"github.com/toxice/ostio-cli/internal/a2a"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/host"
+	"github.com/toxice/ostio-cli/internal/mcpserve"
 )
 
 func cmdTypes(args []string, stdout, stderr io.Writer) int {

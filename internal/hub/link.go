@@ -23,11 +23,11 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/toxice/actum/internal/a2a"
-	"github.com/toxice/actum/internal/disk"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/peers"
-	"github.com/toxice/actum/internal/seal"
+	"github.com/toxice/ostio-cli/internal/a2a"
+	"github.com/toxice/ostio-cli/internal/disk"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/peers"
+	"github.com/toxice/ostio-cli/internal/seal"
 )
 
 const (

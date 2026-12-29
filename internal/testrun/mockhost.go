@@ -16,10 +16,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/perms"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/host"
+	"github.com/toxice/ostio-cli/internal/perms"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 // mock is one `mock` line with its value computed: a result, or a failure to raise.

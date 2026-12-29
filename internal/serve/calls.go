@@ -7,9 +7,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/interp"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/interp"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 // calls runs the actions that webhooks and A2A ask for. A caller that hangs up does not stop its action

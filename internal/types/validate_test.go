@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 func obj(kv ...any) *value.Object {

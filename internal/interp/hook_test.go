@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 const guardHeader = `mcp "files" { stdio = "files-server" }

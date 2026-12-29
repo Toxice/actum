@@ -25,11 +25,11 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/toxice/actum/internal/guide"
-	"github.com/toxice/actum/internal/hub"
-	"github.com/toxice/actum/internal/parser"
-	"github.com/toxice/actum/internal/seal"
-	"github.com/toxice/actum/internal/steps"
+	"github.com/toxice/ostio-cli/internal/guide"
+	"github.com/toxice/ostio-cli/internal/hub"
+	"github.com/toxice/ostio-cli/internal/parser"
+	"github.com/toxice/ostio-cli/internal/seal"
+	"github.com/toxice/ostio-cli/internal/steps"
 )
 
 var bin string

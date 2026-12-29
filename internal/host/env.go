@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // LoadDotEnv reads KEY=value lines. `#` starts a comment line, `export ` is allowed, values may be quoted.

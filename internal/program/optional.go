@@ -1,8 +1,8 @@
 package program
 
 import (
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/types"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/types"
 )
 
 // IsOptional reports an input that may be left out because its type is T?, however that is written: a type

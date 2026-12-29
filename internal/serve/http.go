@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/interp"
-	"github.com/toxice/actum/internal/mcpserve"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/interp"
+	"github.com/toxice/ostio-cli/internal/mcpserve"
 )
 
 const (

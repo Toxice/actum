@@ -1,6 +1,6 @@
 package a2a
 
-import "github.com/toxice/actum/internal/program"
+import "github.com/toxice/ostio-cli/internal/program"
 
 // BuildCard is the card of a program with an a2a block: one skill, one of the block's actions (design 5.12).
 // endpoint is the full address of the A2A endpoint.

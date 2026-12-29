@@ -3,9 +3,9 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/Toxice/actum/actions/workflows/ci.yml"><img src="https://github.com/Toxice/actum/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/Toxice/actum/releases/latest"><img src="https://img.shields.io/github/v/release/Toxice/actum" alt="Latest release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Toxice/actum" alt="License: MIT"></a>
+  <a href="https://github.com/Toxice/ostio-cli/actions/workflows/ci.yml"><img src="https://github.com/Toxice/ostio-cli/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/Toxice/ostio-cli/releases/latest"><img src="https://img.shields.io/github/v/release/Toxice/ostio-cli" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Toxice/ostio-cli" alt="License: MIT"></a>
   <a href="https://m8ven.ai/mcp/toxice-actum-zup8yd?s=readme"><img src="https://m8ven.ai/badge/mcp/toxice-actum-zup8yd?v=56346d05d55177af0977a36189c9d1b3" alt="M8ven Score"></a>
 </p>
 
@@ -45,7 +45,7 @@ brew install toxice/tap/ostio
 Or with the install script (places `ostio` in `~/.local/bin`):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Toxice/actum/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Toxice/ostio-cli/main/install.sh | sh
 ```
 
 **Windows**
@@ -60,15 +60,15 @@ scoop install ostio
 Or with PowerShell (places `ostio.exe` in `$HOME\ostio` and adds it to your user `Path`):
 
 ```powershell
-irm https://raw.githubusercontent.com/Toxice/actum/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/Toxice/ostio-cli/main/install.ps1 | iex
 ```
 
 **Direct download or from source**
 
-Standalone binaries are on the [releases page](https://github.com/Toxice/actum/releases/latest). With Go 1.27 or newer you can also build it yourself:
+Standalone binaries are on the [releases page](https://github.com/Toxice/ostio-cli/releases/latest). With Go 1.27 or newer you can also build it yourself:
 
 ```sh
-go install github.com/toxice/actum/cmd/ostio@latest
+go install github.com/toxice/ostio-cli/cmd/ostio@latest
 ```
 
 The programs are not signed, so your system may warn you the first time. macOS has not been tried on a real Mac yet.

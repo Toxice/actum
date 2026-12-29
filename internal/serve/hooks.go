@@ -10,10 +10,10 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/interp"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/interp"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 const maxBody = 10 << 20 // 10 MB, like every other read limit

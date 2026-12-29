@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/files"
+	"github.com/toxice/ostio-cli/internal/files"
 )
 
 func TestStorageStoreCRUDRedactionAndPermissions(t *testing.T) {
@@ -287,8 +287,8 @@ func TestGitHubStoreCreateRepoUploadDownloadAndDelete(t *testing.T) {
 
 func TestDetectGitHubRemote(t *testing.T) {
 	for name, remoteURL := range map[string]string{
-		"https": "https://github.com/Toxice/actum.git",
-		"ssh":   "git@github.com:Toxice/actum.git",
+		"https": "https://github.com/Toxice/ostio-cli.git",
+		"ssh":   "git@github.com:Toxice/ostio-cli.git",
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -296,7 +296,7 @@ func TestDetectGitHubRemote(t *testing.T) {
 			_ = os.MkdirAll(sub, 0o755)
 			writeFile(t, root, ".git/config", []byte("[remote \"origin\"]\n\turl = "+remoteURL+"\n"))
 			got, ok := files.DetectGitHubRemote(sub)
-			if !ok || got != "Toxice/actum" {
+			if !ok || got != "Toxice/ostio-cli" {
 				t.Errorf("DetectGitHubRemote = %q, %v", got, ok)
 			}
 		})

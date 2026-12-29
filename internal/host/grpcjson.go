@@ -5,7 +5,7 @@ import (
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 // fromJSON turns the ProtoJSON form of a message into Ostio values where the two differ (design 5.11):

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/host"
 )
 
 // No text is cut before it is scrubbed: a cut through a secret leaves a part nothing can match.

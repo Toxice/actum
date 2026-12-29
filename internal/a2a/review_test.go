@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 // A body is judged before anything is counted against its sender, so its cost must grow with its size only.

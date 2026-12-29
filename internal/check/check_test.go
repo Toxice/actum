@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/program"
-	"github.com/toxice/actum/internal/steps"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/program"
+	"github.com/toxice/ostio-cli/internal/steps"
 )
 
 func checkFile(t *testing.T, path string) []*errs.Error {

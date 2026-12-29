@@ -20,7 +20,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // Limits of the .proto files of one schema. Deep nesting costs memory out of all proportion to the file.

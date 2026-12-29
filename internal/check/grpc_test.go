@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/grpcschema"
-	"github.com/toxice/actum/internal/host/grpctest"
-	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/ostio-cli/internal/grpcschema"
+	"github.com/toxice/ostio-cli/internal/host/grpctest"
+	"github.com/toxice/ostio-cli/internal/program"
 )
 
 func TestGRPCTargetRule(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // write creates the files (name -> content) in a temp dir and returns the dir.

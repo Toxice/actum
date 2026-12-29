@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/files"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/files"
 )
 
 // Minimal valid 1x1 PNG header + body bytes for magic-byte testing.

@@ -4,9 +4,9 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/program"
-	"github.com/toxice/actum/internal/steps"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/program"
+	"github.com/toxice/ostio-cli/internal/steps"
 )
 
 // locks warns about the key locks of a that are slow or can deadlock (design 5.9). It reads the steps in the

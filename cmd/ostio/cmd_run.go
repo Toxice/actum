@@ -8,10 +8,10 @@ import (
 	"io"
 	"strings"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/interp"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/host"
+	"github.com/toxice/ostio-cli/internal/interp"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 func cmdRun(args []string, stdout, stderr io.Writer) int {

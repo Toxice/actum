@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/host"
 )
 
 // realRT runs src against the real host; the .env values are dotenv.

@@ -5,7 +5,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/toxice/actum/internal/a2a"
+	"github.com/toxice/ostio-cli/internal/a2a"
 )
 
 // MaxBody is the read limit for HTTP bodies, run output and READ; beyond it the call raises too_large.

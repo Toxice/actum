@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toxice/actum/internal/disk"
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/disk"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // StorageProfile configures one local Shared Space backend stored in ~/.ostio/hub/storage.json (0600).

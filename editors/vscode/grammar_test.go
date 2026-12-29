@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/lexer"
-	"github.com/toxice/actum/internal/steps"
+	"github.com/toxice/ostio-cli/internal/lexer"
+	"github.com/toxice/ostio-cli/internal/steps"
 )
 
 type packageManifest struct {

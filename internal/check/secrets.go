@@ -1,8 +1,8 @@
 package check
 
 import (
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // A secret is a leak wherever it is named, except in the places design 5.6 lists: auth(), basic(), header()'s

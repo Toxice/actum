@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/ostio-cli/internal/program"
 	"os"
 	"path/filepath"
 )

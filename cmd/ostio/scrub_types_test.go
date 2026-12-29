@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/host/grpctest"
+	"github.com/toxice/ostio-cli/internal/host/grpctest"
 )
 
 func TestScrubberHidesEscapedSpellings(t *testing.T) {

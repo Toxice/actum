@@ -10,7 +10,7 @@ import (
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // Target is one grpc[s]://host:port/pkg.Service/Method. Host and Addr are lower-case.

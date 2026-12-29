@@ -3,7 +3,7 @@ package grpcschema
 import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/toxice/actum/internal/types"
+	"github.com/toxice/ostio-cli/internal/types"
 )
 
 // typeBudget bounds how many fields one type spells out; messages that share messages grow exponentially.

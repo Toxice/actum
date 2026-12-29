@@ -8,11 +8,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/grpcschema"
-	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/perms"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/grpcschema"
+	"github.com/toxice/ostio-cli/internal/host"
+	"github.com/toxice/ostio-cli/internal/perms"
 )
 
 func init() { effects["GRPC"] = grpcStep }

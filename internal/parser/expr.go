@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/lexer"
-	"github.com/toxice/actum/internal/steps"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/lexer"
+	"github.com/toxice/ostio-cli/internal/steps"
 )
 
 // ParseChain parses src as one chain, the whole of a Code Mode script.

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/toxice/actum/internal/ast"
+	"github.com/toxice/ostio-cli/internal/ast"
 )
 
 func TestLLMType(t *testing.T) {

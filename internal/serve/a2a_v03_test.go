@@ -9,7 +9,7 @@ import (
 
 	"context"
 
-	"github.com/toxice/actum/internal/a2a"
+	"github.com/toxice/ostio-cli/internal/a2a"
 )
 
 func send03(parts string) string {

@@ -4,7 +4,7 @@ $ProgressPreference = 'SilentlyContinue'
 # Ensure TLS 1.2 on Windows PowerShell 5.1
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$Repo = 'Toxice/actum'
+$Repo = 'Toxice/ostio-cli'
 $InstallDir = if ($env:OSTIO_INSTALL_DIR) { $env:OSTIO_INSTALL_DIR } else { Join-Path $HOME 'ostio' }
 $Version = if ($env:OSTIO_VERSION) { $env:OSTIO_VERSION } else { 'latest' }
 $SkipPath = ($env:OSTIO_NO_PATH -eq '1')

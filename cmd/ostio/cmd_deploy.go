@@ -7,8 +7,8 @@ import (
 	"io"
 	"path/filepath"
 
-	"github.com/toxice/actum/internal/deploy"
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/deploy"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // cmdDeploy checks the program, writes a Dockerfile if there is none, prints the Railway steps, and runs

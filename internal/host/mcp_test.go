@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 type echoIn struct {

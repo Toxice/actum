@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/toxice/actum/internal/check"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/hook"
-	"github.com/toxice/actum/internal/interp"
-	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/ostio-cli/internal/check"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/hook"
+	"github.com/toxice/ostio-cli/internal/interp"
+	"github.com/toxice/ostio-cli/internal/program"
 )
 
 // cmdHook runs one hook on the event on stdin. Every way out but an answer goes through hook.FailCode, so a

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // Per-key locks (design 5.9). Variables so that tests can shorten them.

@@ -10,7 +10,7 @@ Ostio is the language inside [Ostio hub](../README.md), and this is its manual.
 
 Ostio is a small language that AI agents write and other agents call as tools. Permissions, secrets, retries and tests are part of the language, so one `.act` file replaces an MCP SDK, an HTTP client, retry code, secret loading and a scheduler. The interpreter is one program with nothing else to install.
 
-[Download for Windows, Linux or macOS](https://github.com/Toxice/actum/releases/latest), then follow [Install](#install): it takes three commands to see a program pass its tests.
+[Download for Windows, Linux or macOS](https://github.com/Toxice/ostio-cli/releases/latest), then follow [Install](#install): it takes three commands to see a program pass its tests.
 
 **Status:** v0.5.1, experimental. The v2 syntax replaces v1's and old `.act` files do not run. The `LLM` step works with Claude, OpenAI, Gemini, Ollama and any service that speaks OpenAI's chat format ([LLM vendors](#llm-vendors)). Licensed under [MIT](../LICENSE). The licences of what the binary links are in [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md).
 
@@ -95,22 +95,22 @@ It needs no key. Save it as `news.act` and run `ostio run news.act top_stories l
 **Linux**
 
 ```sh
-curl -Lo ostio https://github.com/Toxice/actum/releases/latest/download/ostio-linux && chmod +x ostio
-curl -LO https://github.com/Toxice/actum/releases/latest/download/notes.act
+curl -Lo ostio https://github.com/Toxice/ostio-cli/releases/latest/download/ostio-linux && chmod +x ostio
+curl -LO https://github.com/Toxice/ostio-cli/releases/latest/download/notes.act
 ./ostio test notes.act            # 3 passed, 0 failed (no network, no key)
 ```
 
 **Windows** (PowerShell)
 
 ```powershell
-curl.exe -LO https://github.com/Toxice/actum/releases/latest/download/ostio.exe
-curl.exe -LO https://github.com/Toxice/actum/releases/latest/download/notes.act
+curl.exe -LO https://github.com/Toxice/ostio-cli/releases/latest/download/ostio.exe
+curl.exe -LO https://github.com/Toxice/ostio-cli/releases/latest/download/notes.act
 .\ostio test notes.act            # 3 passed, 0 failed (no network, no key)
 ```
 
-**macOS** (Apple silicon): as on Linux, with `ostio-darwin-arm64` in place of `ostio-linux`. This build has never been run on a real Mac; please [report](https://github.com/Toxice/actum/issues) how it goes.
+**macOS** (Apple silicon): as on Linux, with `ostio-darwin-arm64` in place of `ostio-linux`. This build has never been run on a real Mac; please [report](https://github.com/Toxice/ostio-cli/issues) how it goes.
 
-The programs are not signed, so Windows or macOS may warn you the first time. With Go 1.27 or newer you can build it yourself: `go install github.com/toxice/actum/cmd/ostio@latest`.
+The programs are not signed, so Windows or macOS may warn you the first time. With Go 1.27 or newer you can build it yourself: `go install github.com/toxice/ostio-cli/cmd/ostio@latest`.
 
 Put `ostio` in a folder on your PATH to use it without `./`, as below.
 

@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/lexer"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/lexer"
 )
 
 type bail struct{ err *errs.Error }

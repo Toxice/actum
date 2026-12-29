@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/toxice/actum/internal/steps"
+	"github.com/toxice/ostio-cli/internal/steps"
 )
 
 const cmSrc = `server "notes" {

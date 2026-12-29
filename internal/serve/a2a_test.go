@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/a2a"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/ostio-cli/internal/a2a"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/host"
 )
 
 type llmHost struct {

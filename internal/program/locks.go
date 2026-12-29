@@ -3,7 +3,7 @@ package program
 import (
 	"strings"
 
-	"github.com/toxice/actum/internal/ast"
+	"github.com/toxice/ostio-cli/internal/ast"
 )
 
 // Key is the key argument of a KV or SAVE step as written. Dynamic: it is built at run time, so Text is only

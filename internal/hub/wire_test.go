@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/seal"
+	"github.com/toxice/ostio-cli/internal/seal"
 )
 
 // messageBody is a SendMessage as the hub with the key hubKey sends it to d.

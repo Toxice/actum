@@ -13,8 +13,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/peers"
+	"github.com/toxice/ostio-cli/internal/host"
+	"github.com/toxice/ostio-cli/internal/peers"
 )
 
 const doorKey = "Zm9yLWRhbmEtb25seS1ub3QtaW4tYW55LWZpbGU_123"

@@ -10,10 +10,10 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/toxice/actum/internal/check"
-	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/interp"
-	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/ostio-cli/internal/check"
+	"github.com/toxice/ostio-cli/internal/host"
+	"github.com/toxice/ostio-cli/internal/interp"
+	"github.com/toxice/ostio-cli/internal/program"
 )
 
 // fakeHost answers every HTTP call with {"id":"p1"}; a URL holding "boom" panics inside the host, "slow" waits

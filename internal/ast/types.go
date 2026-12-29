@@ -1,7 +1,7 @@
 // Package ast holds the syntax tree of an Ostio v2 file (design 5.3). Every node carries its Pos.
 package ast
 
-import "github.com/toxice/actum/internal/errs"
+import "github.com/toxice/ostio-cli/internal/errs"
 
 // ---- type expressions (spec 5.3) ----
 

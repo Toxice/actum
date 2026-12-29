@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/ostio-cli/internal/program"
 )
 
 // Targets lists all supported `--target` values for `ostio hooks print`.

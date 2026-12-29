@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/ostiofile"
+	"github.com/toxice/ostio-cli/internal/ostiofile"
 )
 
 // Fixture .act files; each passes `ostio check` on its own.

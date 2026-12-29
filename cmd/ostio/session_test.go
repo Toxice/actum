@@ -22,10 +22,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/bridge"
-	"github.com/toxice/actum/internal/disk"
-	"github.com/toxice/actum/internal/hub"
-	"github.com/toxice/actum/internal/seal"
+	"github.com/toxice/ostio-cli/internal/bridge"
+	"github.com/toxice/ostio-cli/internal/disk"
+	"github.com/toxice/ostio-cli/internal/hub"
+	"github.com/toxice/ostio-cli/internal/seal"
 )
 
 // The test program is also the fake agy or fake tmux: it writes down the text it was given.
@@ -450,7 +450,7 @@ func TestSendToAFriend(t *testing.T) {
 	sealed := func(path, key, body string) string {
 		t.Helper()
 		data, answerKey, err := seal.Request(hubKey, path, seal.Head{Key: key, Time: time.Now().Unix(), Version: "1.0",
-			Extensions: "https://github.com/Toxice/actum/blob/main/docs/a2a-sessions.md#sessions/v1"}, []byte(body))
+			Extensions: "https://github.com/Toxice/ostio-cli/blob/main/docs/a2a-sessions.md#sessions/v1"}, []byte(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -637,7 +637,7 @@ func TestPeopleJSONLocalAndRemote(t *testing.T) {
 		t.Helper()
 		head := seal.Head{Key: key, Time: time.Now().Unix()}
 		if path == "/sessions" {
-			head.Version, head.Extensions = "1.0", "https://github.com/Toxice/actum/blob/main/docs/a2a-sessions.md#sessions/v1"
+			head.Version, head.Extensions = "1.0", "https://github.com/Toxice/ostio-cli/blob/main/docs/a2a-sessions.md#sessions/v1"
 		}
 		data, answerKey, err := seal.Request(hubKey, path, head, []byte(body))
 		if err != nil {

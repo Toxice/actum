@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toxice/actum/internal/disk"
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/disk"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // Approval is a person's approval of one project as it was: the digest, every file's hash and permissions, and

@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/toxice/actum/internal/types"
+	"github.com/toxice/ostio-cli/internal/types"
 )
 
 // Closest returns the candidate nearest to name (edit distance 2 or less), or "". It is types.Closest, kept

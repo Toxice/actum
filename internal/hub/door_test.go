@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/a2a"
-	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/peers"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/a2a"
+	"github.com/toxice/ostio-cli/internal/host"
+	"github.com/toxice/ostio-cli/internal/peers"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 const doorProg = `server "cook" {

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/program"
 )
 
 const localBinDockerfile = "FROM alpine:3.21\n" +

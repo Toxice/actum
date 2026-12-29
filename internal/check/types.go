@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/types"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/types"
 )
 
 // The checker is gradual: any is never reported, and a value that may be null is left to the run.

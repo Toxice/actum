@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/peers"
-	"github.com/toxice/actum/internal/perms"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/peers"
+	"github.com/toxice/ostio-cli/internal/perms"
 )
 
 // grant is one permission the code of an action shows. file marks a read or write of exactly one file.

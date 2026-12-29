@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/toxice/actum/internal/files"
+	"github.com/toxice/ostio-cli/internal/files"
 )
 
 // newMark is what a frame's lines start with: a text written before it was made cannot know it.

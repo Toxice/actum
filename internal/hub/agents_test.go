@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/check"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/interp"
-	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/ostio-cli/internal/check"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/interp"
+	"github.com/toxice/ostio-cli/internal/program"
 )
 
 // notes is an agent named name that offers the actions; each is "hi" or a slow one.

@@ -20,9 +20,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/seal"
-	"github.com/toxice/actum/internal/serve"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/seal"
+	"github.com/toxice/ostio-cli/internal/serve"
 )
 
 const (

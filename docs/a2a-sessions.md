@@ -4,8 +4,8 @@ Ostio hub passes messages between the coding sessions of two people. Between the
 
 | Part | URI |
 |---|---|
-| The binding: how a request travels | `https://github.com/Toxice/actum/blob/main/docs/a2a-sessions.md#sealed/v1` |
-| The extension: what a message says about sessions | `https://github.com/Toxice/actum/blob/main/docs/a2a-sessions.md#sessions/v1` |
+| The binding: how a request travels | `https://github.com/Toxice/ostio-cli/blob/main/docs/a2a-sessions.md#sealed/v1` |
+| The extension: what a message says about sessions | `https://github.com/Toxice/ostio-cli/blob/main/docs/a2a-sessions.md#sessions/v1` |
 
 Both are in the hub's public agent card, at `/.well-known/agent-card.json`. The card names no person and no session.
 
@@ -162,9 +162,9 @@ A `SendMessage`, as it looks before it is sealed:
       "contextId": "b7af23c2094398c92290ccc374173a10",
       "role": "ROLE_USER",
       "parts": [{"text": "Which color does the sign-in button use?"}],
-      "extensions": ["https://github.com/Toxice/actum/blob/main/docs/a2a-sessions.md#sessions/v1"],
+      "extensions": ["https://github.com/Toxice/ostio-cli/blob/main/docs/a2a-sessions.md#sessions/v1"],
       "metadata": {
-        "https://github.com/Toxice/actum/blob/main/docs/a2a-sessions.md#sessions/v1": {
+        "https://github.com/Toxice/ostio-cli/blob/main/docs/a2a-sessions.md#sessions/v1": {
           "from": "landing_page",
           "to": "api_work",
           "person": false

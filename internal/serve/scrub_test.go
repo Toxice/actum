@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/ostio-cli/internal/host"
 )
 
 const nastySecret = `zz9&<>"\9qq`

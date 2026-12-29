@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/disk"
+	"github.com/toxice/ostio-cli/internal/disk"
 )
 
 // fakeHub is a control page that says yes to everything, as far as Dial can tell.

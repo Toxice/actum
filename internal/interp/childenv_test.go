@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/ostio-cli/internal/host"
 )
 
 // A child process gets no secret it was not handed: not a declared one, a webhook token, OSTIO_TOKEN or the

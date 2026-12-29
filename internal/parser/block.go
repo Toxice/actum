@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/lexer"
-	"github.com/toxice/actum/internal/types"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/lexer"
+	"github.com/toxice/ostio-cli/internal/types"
 )
 
 // Parse parses one .act file: a list of top-level blocks (design 5.2).

@@ -24,9 +24,9 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/dynamicpb"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/grpcschema"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/grpcschema"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 // GRPCRequest is one unary or server-streaming call. Meta names are lower-case. Proto is a .proto path under

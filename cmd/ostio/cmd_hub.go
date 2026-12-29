@@ -10,11 +10,11 @@ import (
 	"slices"
 	"syscall"
 
-	"github.com/toxice/actum/internal/bridge"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/hub"
-	"github.com/toxice/actum/internal/hub/clean"
-	"github.com/toxice/actum/internal/peers"
+	"github.com/toxice/ostio-cli/internal/bridge"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/hub"
+	"github.com/toxice/ostio-cli/internal/hub/clean"
+	"github.com/toxice/ostio-cli/internal/peers"
 )
 
 // cmdHub runs the hub and the user's agents until Ctrl+C.

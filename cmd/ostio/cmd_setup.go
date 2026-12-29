@@ -14,8 +14,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/toxice/actum/internal/bridge"
-	"github.com/toxice/actum/internal/disk"
+	"github.com/toxice/ostio-cli/internal/bridge"
+	"github.com/toxice/ostio-cli/internal/disk"
 )
 
 type agentSetup struct {

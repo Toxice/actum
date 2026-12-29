@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/hub"
+	"github.com/toxice/ostio-cli/internal/hub"
 )
 
 // A copy of the test program named agy is the fake Antigravity: it writes down each text it is given.

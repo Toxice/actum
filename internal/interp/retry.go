@@ -7,9 +7,9 @@ import (
 	"math/rand"
 	"time"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 // callKind says what an outgoing call is, because only some kinds are safe to repeat (design 5.4).

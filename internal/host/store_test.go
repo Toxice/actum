@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 func inc(old any, ok bool) (any, error) {

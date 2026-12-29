@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // capBuf keeps at most MaxBody bytes. Past that it stops the process and remembers that it overflowed.

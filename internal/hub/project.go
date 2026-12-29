@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/ostiofile"
-	"github.com/toxice/actum/internal/relay"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/ostiofile"
+	"github.com/toxice/ostio-cli/internal/relay"
 )
 
 // ProjectStatus is a snapshot of the currently mounted Ostiofile project (if any).

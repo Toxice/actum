@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/ostio-cli/internal/host"
+	"github.com/toxice/ostio-cli/internal/program"
 )
 
 func load(t *testing.T, path string) *program.Program {

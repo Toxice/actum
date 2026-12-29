@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/disk"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/hub"
+	"github.com/toxice/ostio-cli/internal/disk"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/hub"
 )
 
 // The test program is also the fake agy: it writes down the text it was given.

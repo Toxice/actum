@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/ostiofile"
-	"github.com/toxice/actum/internal/peers"
-	"github.com/toxice/actum/internal/relay"
-	"github.com/toxice/actum/internal/seal"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/ostiofile"
+	"github.com/toxice/ostio-cli/internal/peers"
+	"github.com/toxice/ostio-cli/internal/relay"
+	"github.com/toxice/ostio-cli/internal/seal"
 )
 
 const testEchoAct = `server "repo" {

@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/files"
-	"github.com/toxice/actum/internal/hub"
+	"github.com/toxice/ostio-cli/internal/files"
+	"github.com/toxice/ostio-cli/internal/hub"
 )
 
 func runOstioInDir(t *testing.T, dir string, env []string, args ...string) (string, string, int) {

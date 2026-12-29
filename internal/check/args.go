@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/peers"
-	"github.com/toxice/actum/internal/types"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/peers"
+	"github.com/toxice/ostio-cli/internal/types"
 )
 
 // takes is what one argument of a built-in step or option may be at run time (L6).

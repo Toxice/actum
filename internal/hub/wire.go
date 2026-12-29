@@ -11,15 +11,15 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/toxice/actum/internal/a2a"
-	"github.com/toxice/actum/internal/files"
-	"github.com/toxice/actum/internal/seal"
+	"github.com/toxice/ostio-cli/internal/a2a"
+	"github.com/toxice/ostio-cli/internal/files"
+	"github.com/toxice/ostio-cli/internal/seal"
 )
 
 // The page describes both, so a change that breaks either needs a new URI.
 const (
-	bindingURI  = "https://github.com/Toxice/actum/blob/main/docs/a2a-sessions.md#sealed/v1"
-	sessionsURI = "https://github.com/Toxice/actum/blob/main/docs/a2a-sessions.md#sessions/v1"
+	bindingURI  = "https://github.com/Toxice/ostio-cli/blob/main/docs/a2a-sessions.md#sealed/v1"
+	sessionsURI = "https://github.com/Toxice/ostio-cli/blob/main/docs/a2a-sessions.md#sessions/v1"
 	a2aVersion  = "1.0"
 	fetchMethod = "ostio/fetch"
 )

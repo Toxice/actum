@@ -8,11 +8,11 @@ import (
 	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/guide"
-	"github.com/toxice/actum/internal/interp"
-	"github.com/toxice/actum/internal/parser"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/guide"
+	"github.com/toxice/ostio-cli/internal/interp"
+	"github.com/toxice/ostio-cli/internal/parser"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 const maxResult = 1 << 20

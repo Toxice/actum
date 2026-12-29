@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/peers"
-	"github.com/toxice/actum/internal/seal"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/peers"
+	"github.com/toxice/ostio-cli/internal/seal"
 )
 
 func newSealKey(t *testing.T) *seal.Key {

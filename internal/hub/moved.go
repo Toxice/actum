@@ -14,9 +14,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/peers"
-	"github.com/toxice/actum/internal/seal"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/peers"
+	"github.com/toxice/ostio-cli/internal/seal"
 )
 
 // InviteMoved is a code for someone who is connected already. It works once, for 24 hours, and Ask refuses it.

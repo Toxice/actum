@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/toxice/actum/internal/check"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/ostio-cli/internal/check"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/program"
 )
 
 // toolInfo is what a person reviews before trusting a file: what each tool may touch and what it calls.

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/a2a"
-	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/ostio-cli/internal/a2a"
+	"github.com/toxice/ostio-cli/internal/host"
 )
 
 // askHost sends ASK over a client that reaches one local server whatever the URL says.

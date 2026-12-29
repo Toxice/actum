@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"slices"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/hub"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/hub"
 )
 
 // pullHarnessAdapter is a data-driven Adapter for pull-based coding-agent harnesses.

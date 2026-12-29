@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // The test program is also the fake agy: it writes down how it was run.

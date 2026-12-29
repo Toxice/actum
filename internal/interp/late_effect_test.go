@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/ostio-cli/internal/host"
 )
 
 // lateHost cancels the call while the value to write is still being read.

@@ -5,7 +5,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/toxice/actum/internal/ast"
+	"github.com/toxice/ostio-cli/internal/ast"
 )
 
 func TestPermsHost(t *testing.T) {

@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/a2a"
-	"github.com/toxice/actum/internal/disk"
-	"github.com/toxice/actum/internal/serve"
+	"github.com/toxice/ostio-cli/internal/a2a"
+	"github.com/toxice/ostio-cli/internal/disk"
+	"github.com/toxice/ostio-cli/internal/serve"
 )
 
 func TestTaskNotAllowed(t *testing.T) {

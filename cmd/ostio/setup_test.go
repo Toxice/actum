@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/disk"
+	"github.com/toxice/ostio-cli/internal/disk"
 )
 
 // The test program is also the fake claude and agy: it writes down how it was called.

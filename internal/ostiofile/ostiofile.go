@@ -3,7 +3,7 @@
 // secrets or peers: trust lives only in ~/.ostio/hub/.
 package ostiofile
 
-import "github.com/toxice/actum/internal/errs"
+import "github.com/toxice/ostio-cli/internal/errs"
 
 const (
 	Version        = 1        // the only schema version this build reads

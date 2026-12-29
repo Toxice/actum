@@ -124,13 +124,13 @@ jobs:
           cat > tap-repo/Formula/ostio.rb <<EOF
           class Ostio < Formula
             desc "Open-source hub that lets coding agents talk and work together"
-            homepage "https://github.com/Toxice/actum"
+            homepage "https://github.com/Toxice/ostio-cli"
             version "${VERSION}"
             license "MIT"
 
             on_macos do
               on_arm do
-                url "https://github.com/Toxice/actum/releases/download/${TAG}/ostio-darwin-arm64", using: :nounzip
+                url "https://github.com/Toxice/ostio-cli/releases/download/${TAG}/ostio-darwin-arm64", using: :nounzip
                 sha256 "${SHA_DARWIN_ARM64}"
 
                 def install
@@ -139,7 +139,7 @@ jobs:
               end
 
               on_intel do
-                url "https://github.com/Toxice/actum/releases/download/${TAG}/ostio-darwin-amd64", using: :nounzip
+                url "https://github.com/Toxice/ostio-cli/releases/download/${TAG}/ostio-darwin-amd64", using: :nounzip
                 sha256 "${SHA_DARWIN_AMD64}"
 
                 def install
@@ -150,7 +150,7 @@ jobs:
 
             on_linux do
               on_intel do
-                url "https://github.com/Toxice/actum/releases/download/${TAG}/ostio-linux", using: :nounzip
+                url "https://github.com/Toxice/ostio-cli/releases/download/${TAG}/ostio-linux", using: :nounzip
                 sha256 "${SHA_LINUX_AMD64}"
 
                 def install
@@ -159,7 +159,7 @@ jobs:
               end
 
               on_arm do
-                url "https://github.com/Toxice/actum/releases/download/${TAG}/ostio-linux-arm64", using: :nounzip
+                url "https://github.com/Toxice/ostio-cli/releases/download/${TAG}/ostio-linux-arm64", using: :nounzip
                 sha256 "${SHA_LINUX_ARM64}"
 
                 def install
@@ -209,14 +209,14 @@ jobs:
           manifest = {
               "version": version,
               "description": "Open-source hub that lets coding agents talk and work together",
-              "homepage": "https://github.com/Toxice/actum",
+              "homepage": "https://github.com/Toxice/ostio-cli",
               "license": "MIT",
-              "url": f"https://github.com/Toxice/actum/releases/download/{tag}/ostio.exe",
+              "url": f"https://github.com/Toxice/ostio-cli/releases/download/{tag}/ostio.exe",
               "hash": sha,
               "bin": "ostio.exe",
               "checkver": "github",
               "autoupdate": {
-                  "url": "https://github.com/Toxice/actum/releases/download/v$version/ostio.exe"
+                  "url": "https://github.com/Toxice/ostio-cli/releases/download/v$version/ostio.exe"
               },
               "notes": "Connect your coding agents by running: ostio setup"
           }

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/interp"
+	"github.com/toxice/ostio-cli/internal/host"
+	"github.com/toxice/ostio-cli/internal/interp"
 )
 
 const twoCallProg = `server "s" {

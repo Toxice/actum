@@ -16,9 +16,9 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/grpcschema"
-	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/grpcschema"
+	"github.com/toxice/ostio-cli/internal/host"
 )
 
 // typesGRPC fetches a service's descriptors by reflection into .ostio/grpc next to the file (or here), and

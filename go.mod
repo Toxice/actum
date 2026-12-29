@@ -1,4 +1,4 @@
-module github.com/toxice/actum
+module github.com/toxice/ostio-cli
 
 go 1.27.5
 

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/toxice/actum/internal/guide"
+	"github.com/toxice/ostio-cli/internal/guide"
 )
 
 func cmdGuide(args []string, stdout, stderr io.Writer) int {

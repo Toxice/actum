@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/ostio-cli/internal/program"
 )
 
 // A target built at run time gives no permission, so with none of that kind the step can never succeed.

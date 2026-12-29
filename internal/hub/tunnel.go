@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toxice/actum/internal/a2a"
-	"github.com/toxice/actum/internal/disk"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/hub/clean"
+	"github.com/toxice/ostio-cli/internal/a2a"
+	"github.com/toxice/ostio-cli/internal/disk"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/hub/clean"
 )
 
 // Vars so that the tests can shorten them; they are set before a hub opens.

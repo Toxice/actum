@@ -9,11 +9,11 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/steps"
-	"github.com/toxice/actum/internal/types"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/steps"
+	"github.com/toxice/ostio-cli/internal/types"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 // effects holds the steps that do something outside; each effect file adds its steps in init().

@@ -10,9 +10,9 @@ import (
 	"os"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/interp"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/interp"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 // Build makes the MCP server for rt's program. Every result and error text goes through rt.ScrubText.

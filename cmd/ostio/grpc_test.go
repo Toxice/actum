@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/toxice/actum/internal/host/grpctest"
+	"github.com/toxice/ostio-cli/internal/host/grpctest"
 )
 
 func TestTypesGRPC(t *testing.T) {

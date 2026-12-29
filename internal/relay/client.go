@@ -10,8 +10,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/seal"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/seal"
 )
 
 func (c *Client) send(ctx context.Context, relayURL, targetHubKey, route string, envelope []byte) ([]byte, *errs.Error) {

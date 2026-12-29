@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/toxice/actum/internal/check"
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/check"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 type blockSpec struct {

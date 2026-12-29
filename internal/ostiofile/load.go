@@ -13,9 +13,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/toxice/actum/internal/check"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/ostio-cli/internal/check"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/program"
 )
 
 func load(path string, opt Options) (*Manifest, []*errs.Error) {

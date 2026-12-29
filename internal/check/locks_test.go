@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/program"
+	"github.com/toxice/ostio-cli/internal/program"
 )
 
 func TestLockWarnings(t *testing.T) {

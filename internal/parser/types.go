@@ -1,8 +1,8 @@
 package parser
 
 import (
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/lexer"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/lexer"
 )
 
 const typeFix = "write a type such as str, int, list<Row>, map<int>, int?, {a: str, b: int?} or \"draft\" | \"done\""

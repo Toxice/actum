@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/testrun"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/testrun"
 )
 
 // Named cmd_testcmd.go because Go reads any *_test.go file as test-only code.

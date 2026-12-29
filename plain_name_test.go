@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/disk"
+	"github.com/toxice/ostio-cli/internal/disk"
 )
 
-// The old name is left only in the address of the repository, and where data of the old program is taken over.
+// The old name is left only in the address of a badge on another site, and where data of the old program is taken over.
 func TestNoOldName(t *testing.T) {
-	address := regexp.MustCompile(`(?i)toxice[/-]` + disk.OldName)
+	address := regexp.MustCompile(`toxice-` + disk.OldName + `-zup8yd`)
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err

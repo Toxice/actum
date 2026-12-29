@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/parser"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/parser"
 )
 
 func TestWalkReachesEverything(t *testing.T) {

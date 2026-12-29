@@ -8,11 +8,11 @@ import (
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/grpcschema"
-	"github.com/toxice/actum/internal/perms"
-	"github.com/toxice/actum/internal/types"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/grpcschema"
+	"github.com/toxice/ostio-cli/internal/perms"
+	"github.com/toxice/ostio-cli/internal/types"
 )
 
 // grpc checks what the text of a GRPC step already says, then the body against the request message of the

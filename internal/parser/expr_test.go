@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // dump prints an expression as an s-expression, so tests can compare whole trees as text.

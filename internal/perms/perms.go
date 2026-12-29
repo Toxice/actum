@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/toxice/actum/internal/ast"
+	"github.com/toxice/ostio-cli/internal/ast"
 )
 
 // Set is what one action (or script) may do. Read and Write hold absolute, cleaned folders.

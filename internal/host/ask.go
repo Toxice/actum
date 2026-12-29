@@ -17,12 +17,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toxice/actum/internal/a2a"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/peers"
-	"github.com/toxice/actum/internal/relay"
-	"github.com/toxice/actum/internal/seal"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/a2a"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/peers"
+	"github.com/toxice/ostio-cli/internal/relay"
+	"github.com/toxice/ostio-cli/internal/seal"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 func (r *Real) Ask(ctx context.Context, q AskRequest) (any, error) {

@@ -21,7 +21,7 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/toxice/actum/internal/disk"
+	"github.com/toxice/ostio-cli/internal/disk"
 )
 
 // ContentType is that of a request and of its answer.

@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/seal"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/seal"
 )
 
 type mailboxImpl struct {

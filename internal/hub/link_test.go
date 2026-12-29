@@ -14,9 +14,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/peers"
-	"github.com/toxice/actum/internal/seal"
+	"github.com/toxice/ostio-cli/internal/host"
+	"github.com/toxice/ostio-cli/internal/peers"
+	"github.com/toxice/ostio-cli/internal/seal"
 )
 
 // linkRig is a door rig that can also ask other hubs.

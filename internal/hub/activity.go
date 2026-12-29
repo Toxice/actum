@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/toxice/actum/internal/disk"
+	"github.com/toxice/ostio-cli/internal/disk"
 )
 
 const (

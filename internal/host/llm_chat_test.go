@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 type chatCall struct {

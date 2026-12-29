@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPO="Toxice/actum"
+REPO="Toxice/ostio-cli"
 INSTALL_DIR="${OSTIO_INSTALL_DIR:-$HOME/.local/bin}"
 VERSION="${OSTIO_VERSION:-latest}"
 
@@ -33,7 +33,7 @@ case "${OS}/${ARCH}" in
   *)
     printf 'Unsupported platform: %s/%s\n' "$OS" "$ARCH" >&2
     printf 'You can build from source with Go 1.27 or newer:\n' >&2
-    printf '  go install github.com/toxice/actum/cmd/ostio@latest\n' >&2
+    printf '  go install github.com/toxice/ostio-cli/cmd/ostio@latest\n' >&2
     exit 1
     ;;
 esac
@@ -76,7 +76,7 @@ if [ "$DOWNLOAD_OK" -ne 1 ]; then
   printf 'Error: could not download %s for %s/%s.\n' "$ASSET" "$OS" "$ARCH" >&2
   printf 'If a prebuilt binary is not published for your platform in this release,\n' >&2
   printf 'you can build from source with Go 1.27 or newer:\n' >&2
-  printf '  go install github.com/toxice/actum/cmd/ostio@latest\n' >&2
+  printf '  go install github.com/toxice/ostio-cli/cmd/ostio@latest\n' >&2
   exit 1
 fi
 

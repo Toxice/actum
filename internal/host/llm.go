@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // LLMRequest is one call of a model. Base "" is Anthropic's Messages API; any other Base speaks OpenAI's chat

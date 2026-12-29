@@ -1,6 +1,6 @@
 # Ostio for VS Code
 
-Syntax detection, syntax highlighting, and language configuration for [Ostio](https://github.com/Toxice/actum) (`.act`) files.
+Syntax detection, syntax highlighting, and language configuration for [Ostio](https://github.com/Toxice/ostio-cli) (`.act`) files.
 
 `.act` files show the Ostio icon when the active file icon theme has no icon of its own for them.
 

@@ -3,10 +3,10 @@ package interp
 import (
 	"slices"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/steps"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/steps"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 // refuse is why a Code Mode chain may not run at all. It is checked before anything runs, so a step that only

@@ -21,16 +21,16 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/toxice/actum/internal/check"
-	"github.com/toxice/actum/internal/disk"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/files"
-	"github.com/toxice/actum/internal/host"
-	"github.com/toxice/actum/internal/interp"
-	"github.com/toxice/actum/internal/peers"
-	"github.com/toxice/actum/internal/program"
-	"github.com/toxice/actum/internal/relay"
-	"github.com/toxice/actum/internal/seal"
+	"github.com/toxice/ostio-cli/internal/check"
+	"github.com/toxice/ostio-cli/internal/disk"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/files"
+	"github.com/toxice/ostio-cli/internal/host"
+	"github.com/toxice/ostio-cli/internal/interp"
+	"github.com/toxice/ostio-cli/internal/peers"
+	"github.com/toxice/ostio-cli/internal/program"
+	"github.com/toxice/ostio-cli/internal/relay"
+	"github.com/toxice/ostio-cli/internal/seal"
 )
 
 // Hub is what the routes share.

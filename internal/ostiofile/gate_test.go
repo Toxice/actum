@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/ostiofile"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/ostiofile"
 )
 
 // memStore is the in-memory Store the Gate tests run against.

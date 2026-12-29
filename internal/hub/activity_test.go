@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/peers"
+	"github.com/toxice/ostio-cli/internal/peers"
 )
 
 func openActivity(t *testing.T, dir string) *Activity {

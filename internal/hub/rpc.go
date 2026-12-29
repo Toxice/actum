@@ -8,12 +8,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/toxice/actum/internal/a2a"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/peers"
-	"github.com/toxice/actum/internal/relay"
-	"github.com/toxice/actum/internal/seal"
-	"github.com/toxice/actum/internal/serve"
+	"github.com/toxice/ostio-cli/internal/a2a"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/peers"
+	"github.com/toxice/ostio-cli/internal/relay"
+	"github.com/toxice/ostio-cli/internal/seal"
+	"github.com/toxice/ostio-cli/internal/serve"
 )
 
 // rpcForm is the sealed JSON request inside POST /rpc.

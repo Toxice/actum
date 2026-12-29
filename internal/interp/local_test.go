@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/ostio-cli/internal/host"
 )
 
 // TestLocalHelper is not a test: RUN starts this binary again with OSTIO_HELPER set.

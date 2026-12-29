@@ -4,8 +4,8 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/ostiofile"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/ostiofile"
 )
 
 type mountProjectForm struct {

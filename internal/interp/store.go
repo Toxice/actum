@@ -1,9 +1,9 @@
 package interp
 
 import (
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/host"
 )
 
 // holds are the key locks of one scope: an action call, or one map item. Only that scope writes them; the

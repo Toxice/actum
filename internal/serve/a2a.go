@@ -15,12 +15,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toxice/actum/internal/a2a"
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/interp"
-	"github.com/toxice/actum/internal/types"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/a2a"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/interp"
+	"github.com/toxice/ostio-cli/internal/types"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 // The JSON-RPC and A2A error codes this server and its backends answer with.

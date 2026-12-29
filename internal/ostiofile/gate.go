@@ -3,7 +3,7 @@ package ostiofile
 import (
 	"time"
 
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // Gate decides whether a Manifest may start, and records a person's approval of it.

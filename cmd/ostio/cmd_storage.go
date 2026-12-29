@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/files"
-	"github.com/toxice/actum/internal/hub"
-	"github.com/toxice/actum/internal/peers"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/files"
+	"github.com/toxice/ostio-cli/internal/hub"
+	"github.com/toxice/ostio-cli/internal/peers"
 )
 
 func cmdStorage(args []string, stdout, stderr io.Writer) int {

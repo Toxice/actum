@@ -1,6 +1,6 @@
 package ast
 
-import "github.com/toxice/actum/internal/errs"
+import "github.com/toxice/ostio-cli/internal/errs"
 
 // ---- expressions (design 5.3) ----
 

@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/types"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/types"
 )
 
 // LLMType is the shape one LLM step of a asks the model for (design 5.4): the type of the next .check(T),

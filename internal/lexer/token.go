@@ -1,7 +1,7 @@
 // Package lexer turns Ostio source into tokens (design 5.3).
 package lexer
 
-import "github.com/toxice/actum/internal/errs"
+import "github.com/toxice/ostio-cli/internal/errs"
 
 type Kind int
 

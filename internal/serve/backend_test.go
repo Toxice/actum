@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/a2a"
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/a2a"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 type fakeBackend struct{ now bool }

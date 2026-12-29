@@ -1,7 +1,7 @@
 package check
 
 import (
-	"github.com/toxice/actum/internal/ast"
+	"github.com/toxice/ostio-cli/internal/ast"
 )
 
 // allowExample is what stands in the allow line of each kind.

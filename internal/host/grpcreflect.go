@@ -17,8 +17,8 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/grpcschema"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/grpcschema"
 )
 
 // maxFiles bounds what one server can make us read.

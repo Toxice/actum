@@ -15,12 +15,12 @@ import (
 	"time"
 
 	"github.com/robfig/cron/v3"
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/disk"
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/interp"
-	"github.com/toxice/actum/internal/program"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/disk"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/interp"
+	"github.com/toxice/ostio-cli/internal/program"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 // scheduler runs the program's schedule blocks. Missed runs are not caught up; a run that is still going is skipped.

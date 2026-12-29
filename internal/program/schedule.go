@@ -9,8 +9,8 @@ import (
 	_ "time/tzdata" // zone names such as Asia/Jerusalem must work on a machine without a zoneinfo folder
 
 	"github.com/robfig/cron/v3"
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 var clockSpec = regexp.MustCompile(`^(\d{1,2}):(\d{2})\s+(\S+)$`)

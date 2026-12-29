@@ -8,7 +8,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // shellChars mean something to cmd.exe. ( and ) are among them: in a batch file's own if or for block,

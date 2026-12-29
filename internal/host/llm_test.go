@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // fakeAnthropic answers each POST with the next canned (status, body) and records the requests.

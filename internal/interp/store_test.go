@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/ostio-cli/internal/host"
 )
 
 // real is a runtime on a real file store in a temp folder; nothing here reaches outside the machine.

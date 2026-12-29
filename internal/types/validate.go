@@ -9,8 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/value"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/value"
 )
 
 // Validate checks runtime value v against t and returns it coerced: a whole float64 becomes int64 for Int,

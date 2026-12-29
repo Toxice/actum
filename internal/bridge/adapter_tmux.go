@@ -1,8 +1,8 @@
 package bridge
 
 import (
-	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/hub"
+	"github.com/toxice/ostio-cli/internal/errs"
+	"github.com/toxice/ostio-cli/internal/hub"
 )
 
 type tmuxAdapter struct{}

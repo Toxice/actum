@@ -3,8 +3,8 @@ package program
 import (
 	"strings"
 
-	"github.com/toxice/actum/internal/ast"
-	"github.com/toxice/actum/internal/types"
+	"github.com/toxice/ostio-cli/internal/ast"
+	"github.com/toxice/ostio-cli/internal/types"
 )
 
 // Signature is the one-line typed API of an action, as `ostio types` prints it and Code Mode describes it.

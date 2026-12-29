@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/host"
+	"github.com/toxice/ostio-cli/internal/host"
 )
 
 // endHost ends the caller's context while the action is in its request, then fails as the network would.

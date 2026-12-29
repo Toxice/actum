@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // device reports a part of path that Windows takes for a device in any folder, such as CON or nul.txt.

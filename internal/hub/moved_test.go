@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/toxice/actum/internal/peers"
-	"github.com/toxice/actum/internal/seal"
+	"github.com/toxice/ostio-cli/internal/peers"
+	"github.com/toxice/ostio-cli/internal/seal"
 )
 
 // move brings a's hub back at another address.

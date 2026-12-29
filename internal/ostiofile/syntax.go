@@ -3,7 +3,7 @@ package ostiofile
 import (
 	"strconv"
 
-	"github.com/toxice/actum/internal/errs"
+	"github.com/toxice/ostio-cli/internal/errs"
 )
 
 // The syntax tree: blocks of fields, before any schema rule is applied.
