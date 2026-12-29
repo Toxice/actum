@@ -2,6 +2,7 @@ package actum_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -287,7 +288,16 @@ func TestTwoComputers(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("actum people: exit %d, %q", code, out)
 		}
-		return strings.Contains(out, name)
+		var rows []struct{ Name, Agent, Status string }
+		if err := json.Unmarshal([]byte(out), &rows); err != nil {
+			t.Fatalf("actum people: %v, %q", err, out)
+		}
+		for _, r := range rows {
+			if strings.Contains(r.Name+"  "+r.Agent+"  "+r.Status, name) {
+				return true
+			}
+		}
+		return false
 	}
 
 	a.says(claude, `Shared as "api_work"`, "share", "api_work")
