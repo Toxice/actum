@@ -23,32 +23,40 @@ func withTTYLook(t *testing.T, color, dark bool) {
 	t.Cleanup(func() { look.Of = old })
 }
 
-func TestStep7PeopleStyledVsPlain(t *testing.T) {
+func TestStep7PeopleJSONEvenOnTTY(t *testing.T) {
 	rows := []peopleRow{
-		{name: "web_page", agent: "Antigravity", status: "working"},
-		{name: "alice/api", agent: "Claude Code", status: "idle"},
+		{Name: "web_page", Agent: "Antigravity", Status: "working", Folder: "/repo/web", Remote: false},
+		{Name: "alice/api", Agent: "Claude Code", Status: "idle", Remote: true},
 	}
 	var plain bytes.Buffer
 	printPeople(&plain, rows)
-	wantPlain := "web_page  Antigravity  working\nalice/api  Claude Code  idle\n"
-	if plain.String() != wantPlain {
-		t.Fatalf("plain people:\ngot  %q\nwant %q", plain.String(), wantPlain)
+	var parsed []peopleRow
+	if err := json.Unmarshal(plain.Bytes(), &parsed); err != nil || len(parsed) != 2 || parsed[0] != rows[0] || parsed[1] != rows[1] {
+		t.Fatalf("plain people JSON: %q err=%v parsed=%+v", plain.String(), err, parsed)
 	}
+	// Remote row must omit folder key.
+	var rawMaps []map[string]any
+	if err := json.Unmarshal(plain.Bytes(), &rawMaps); err != nil {
+		t.Fatal(err)
+	}
+	if _, hasFolder := rawMaps[1]["folder"]; hasFolder {
+		t.Fatalf("remote row should omit folder: %q", plain.String())
+	}
+
 	var emptyPlain bytes.Buffer
 	printPeople(&emptyPlain, nil)
-	if emptyPlain.String() != "No other session is shared yet.\n" {
-		t.Fatalf("plain empty people: %q", emptyPlain.String())
+	if emptyPlain.String() != "[]\n" {
+		t.Fatalf("plain empty people: got %q, want %q", emptyPlain.String(), "[]\n")
 	}
 
 	withTTYLook(t, true, true)
 	var tty bytes.Buffer
 	printPeople(&tty, rows)
-	if !strings.Contains(tty.String(), "\x1b[") {
-		t.Fatalf("styled people missing ANSI: %q", tty.String())
+	if strings.Contains(tty.String(), "\x1b[") {
+		t.Fatalf("JSON people should never emit ANSI on TTY: %q", tty.String())
 	}
-	stripped := ansi.Strip(tty.String())
-	if !strings.Contains(stripped, "● web_page") || !strings.Contains(stripped, "○ alice/api") {
-		t.Fatalf("styled people missing status dots:\n%s", stripped)
+	if tty.String() != plain.String() {
+		t.Fatalf("TTY people should match plain JSON:\ngot  %q\nwant %q", tty.String(), plain.String())
 	}
 }
 

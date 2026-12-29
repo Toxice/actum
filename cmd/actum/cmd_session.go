@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -193,7 +194,11 @@ func cmdUnshare(args []string, stdout, stderr io.Writer) int {
 }
 
 type peopleRow struct {
-	name, agent, status string
+	Name   string `json:"name"`
+	Agent  string `json:"agent"`
+	Status string `json:"status"`
+	Folder string `json:"folder,omitempty"`
+	Remote bool   `json:"remote"`
 }
 
 func printShareOutcome(w io.Writer, name, note string) {
@@ -220,42 +225,12 @@ func printUnshareOutcome(w io.Writer) {
 }
 
 func printPeople(w io.Writer, rows []peopleRow) {
-	if len(rows) == 0 {
-		if l, print, styled := look.Of(w); styled {
-			print(l.Dim.Render("No other session is shared yet.") + "\n")
-			return
-		}
-		fmt.Fprintln(w, "No other session is shared yet.")
-		return
+	if rows == nil {
+		rows = []peopleRow{}
 	}
-	l, print, styled := look.Of(w)
-	if !styled {
-		for _, r := range rows {
-			fmt.Fprintf(w, "%s  %s  %s\n", r.name, r.agent, r.status)
-		}
-		return
-	}
-	nameW, agentW := 0, 0
-	for _, r := range rows {
-		if len(r.name) > nameW {
-			nameW = len(r.name)
-		}
-		if len(r.agent) > agentW {
-			agentW = len(r.agent)
-		}
-	}
-	var b strings.Builder
-	for _, r := range rows {
-		st := l.Faint.Render(r.status)
-		if r.status == "working" {
-			st = l.Good.Render(r.status)
-		}
-		b.WriteString("  " + l.Dot(r.status) + " " +
-			l.Bold.Render(r.name) + strings.Repeat(" ", max(2, nameW-len(r.name)+2)) +
-			l.Dim.Render(r.agent) + strings.Repeat(" ", max(2, agentW-len(r.agent)+2)) +
-			st + "\n")
-	}
-	print(b.String())
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(rows)
 }
 
 func printSendOutcome(w io.Writer, to, state string) {
@@ -294,15 +269,15 @@ func cmdPeople(args []string, stdout, stderr io.Writer) int {
 	if e != nil {
 		return sessionFailed(e, stderr)
 	}
-	var rows []peopleRow
+	rows := make([]peopleRow, 0, len(state.Sessions))
 	for _, s := range state.Sessions {
 		if s.ID != id {
-			rows = append(rows, peopleRow{name: s.Name, agent: s.Agent, status: s.Status})
+			rows = append(rows, peopleRow{Name: s.Name, Agent: s.Agent, Status: s.Status, Folder: s.Folder, Remote: false})
 		}
 	}
 	for _, p := range state.Remote {
 		for _, s := range p.Sessions {
-			rows = append(rows, peopleRow{name: p.Name + "/" + s.Name, agent: s.Agent, status: s.Status})
+			rows = append(rows, peopleRow{Name: p.Name + "/" + s.Name, Agent: s.Agent, Status: s.Status, Remote: true})
 		}
 	}
 	printPeople(stdout, rows)

@@ -97,7 +97,7 @@ var cmdHelps = map[string]helpSpec{
 	},
 	"people": {
 		Name:    "people",
-		Summary: "list other shared sessions on this hub and connected peers",
+		Summary: "list other shared sessions on this hub and connected peers as JSON",
 		Usage:   "actum people",
 		Examples: []string{
 			"actum people",
