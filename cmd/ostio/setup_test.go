@@ -8,9 +8,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/toxice/ostio-cli/internal/bridge"
 	"github.com/toxice/ostio-cli/internal/disk"
 )
 
@@ -22,6 +25,14 @@ func init() {
 		return
 	}
 	line := name + " " + strings.Join(os.Args[1:], " ")
+	if strings.HasSuffix(line, " plugin list --json") { // asked, not changed: not in the log
+		list, _ := os.ReadFile(os.Getenv("OSTIO_FAKE_LIST"))
+		if string(list) == "hang" {
+			time.Sleep(time.Minute)
+		}
+		os.Stdout.Write(list)
+		os.Exit(0)
+	}
 	f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		os.Exit(1)
@@ -78,6 +89,8 @@ func newSetup(t *testing.T, agents ...string) setupWorld {
 	t.Setenv("PATH", filepath.Dir(w.self)+string(os.PathListSeparator)+w.fakes)
 	t.Setenv("OSTIO_FAKE_CLI", w.log)
 	t.Setenv("OSTIO_FAKE_FAIL", "")
+	t.Setenv("OSTIO_FAKE_LIST", filepath.Join(root, "list"))
+	w.lists("[]")
 	return w
 }
 
@@ -85,6 +98,13 @@ func (w setupWorld) run(input string, tty bool, args ...string) (out string, cod
 	var o bytes.Buffer
 	code = cmdSetup(args, w.self, strings.NewReader(input), tty, &o, &o)
 	return o.String(), code
+}
+
+// lists is what each fake agent says about its plugins from now on.
+func (w setupWorld) lists(s string) {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(w.home), "list"), []byte(s), 0o600); err != nil {
+		panic(err)
+	}
 }
 
 func (w setupWorld) ran() string {
@@ -307,5 +327,150 @@ func TestSetupRemovesTheOldPlugin(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Dir(old)); err == nil {
 		t.Fatal("the old plugin is still there")
+	}
+}
+
+// status is what --status says about one agent.
+func (w setupWorld) status(t *testing.T, id string) (a agentStatus) {
+	t.Helper()
+	var o, e bytes.Buffer
+	code := cmdSetup([]string{"--status", "--agent", id}, w.self, strings.NewReader(""), false, &o, &e)
+	var list []agentStatus
+	if err := json.Unmarshal(o.Bytes(), &list); code != 0 || err != nil || len(list) != 1 || list[0].ID != id || e.Len() != 0 {
+		t.Fatal(code, err, o.String(), e.String())
+	}
+	return list[0]
+}
+
+func TestSetupStatus(t *testing.T) {
+	for _, c := range []struct{ id, program, entry string }{
+		{"claude", "claude", `{"id":"ostio@ostio","scope":"user","version":"%v","enabled":%e}`},
+		{"antigravity", "agy", `{"name":"ostio","version":"%v","enabled":%e}`},
+	} {
+		t.Run(c.id, func(t *testing.T) {
+			w := newSetup(t, c.program)
+			listed := func(v, enabled string) string {
+				return `[{"id":"other@x","name":"other","version":"1.0.0","enabled":true,"scope":"user"},` +
+					strings.NewReplacer("%v", v, "%e", enabled).Replace(c.entry) + "]"
+			}
+			if out, code := w.run("", false, "--agent", c.id, "--yes"); code != 0 {
+				t.Fatal(code, out)
+			}
+			w.ran()
+			files := w.files()
+			for _, s := range []struct{ list, want string }{
+				{"[]", "off"}, {listed(version, "false"), "off"}, {"nonsense", "unknown"}, {"", "unknown"},
+				{listed(version, "true"), "on"}, {listed("0.5.1", "true"), "old"}, {listed("99.0.0", "true"), "on"},
+			} {
+				w.lists(s.list)
+				a := w.status(t, c.id)
+				if a.State != s.want || (a.Problem != "") != (s.want == "unknown") {
+					t.Errorf("%s: %+v, want %s", s.list, a, s.want)
+				}
+			}
+			a := w.status(t, c.id)
+			if a.Folder != filepath.Join(w.home, ".ostio", "plugins", c.id) || len(a.Commands) == 0 || !strings.HasPrefix(a.Commands[0], c.program+" plugin ") ||
+				!strings.HasPrefix(a.After, "Restart the ") || (a.Note != "") != (c.id == "antigravity") {
+				t.Errorf("%+v", a)
+			}
+			if got := w.ran(); got != "" || !slices.Equal(files, w.files()) {
+				t.Fatal("asking changed something:", got, w.files())
+			}
+
+			// the same version, but its files are not what we write: this program moved, say
+			w.lists(listed(version, "true"))
+			hooks := filepath.Join(w.home, ".ostio", "plugins", c.id, "hooks.json")
+			if c.id == "claude" {
+				hooks = filepath.Join(w.home, ".ostio", "plugins", "claude", "ostio", "hooks", "hooks.json")
+			}
+			if err := os.WriteFile(hooks, []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if a := w.status(t, c.id); a.State != "old" {
+				t.Errorf("%+v", a)
+			}
+		})
+	}
+}
+
+func TestSetupStatusOfOtherAgents(t *testing.T) {
+	w := newSetup(t, "codex")
+	if a := w.status(t, "codex"); a.State != "manual" || a.After == "" {
+		t.Errorf("%+v", a)
+	}
+	if a := w.status(t, "claude"); a.State != "missing" {
+		t.Errorf("%+v", a)
+	}
+	for _, args := range [][]string{{"--status", "--remove"}, {"--status", "--agent", "nope"}} {
+		if _, code := w.run("", false, args...); code != 2 {
+			t.Error(args, code)
+		}
+	}
+	if len(w.files()) != 0 {
+		t.Error(w.files())
+	}
+}
+
+func TestSetupStatusOnlyCountsTheUsersPlugin(t *testing.T) {
+	w := newSetup(t, "claude")
+	w.lists(`[{"id":"ostio@ostio","scope":"project","version":"` + version + `","enabled":true}]`)
+	if a := w.status(t, "claude"); a.State != "off" {
+		t.Errorf("%+v", a)
+	}
+}
+
+func TestSetupStatusDoesNotWait(t *testing.T) {
+	w := newSetup(t, "claude")
+	w.lists("hang")
+	old := listWait
+	listWait = 200 * time.Millisecond
+	defer func() { listWait = old }()
+	start := time.Now()
+	if a := w.status(t, "claude"); a.State != "unknown" || time.Since(start) > 5*time.Second {
+		t.Errorf("%+v after %v", a, time.Since(start))
+	}
+}
+
+// An agent keeps the plugin that it has, so an old one goes first.
+func TestSetupReplacesAnOldPlugin(t *testing.T) {
+	w := newSetup(t, "claude")
+	w.lists(`[{"id":"ostio@ostio","scope":"user","version":"0.5.1","enabled":true}]`)
+	dir := filepath.Join(w.home, ".ostio", "plugins", "claude")
+	out, code := w.run("", false, "--agent", "claude", "--yes")
+	want := "claude plugin uninstall ostio@ostio\nclaude plugin marketplace remove ostio\nclaude plugin marketplace add " + dir + "\nclaude plugin install ostio@ostio\n"
+	if got := w.ran(); code != 0 || got != want || !strings.Contains(out, "claude plugin uninstall ostio@ostio") {
+		t.Fatalf("%d ran %q\n%s", code, got, out)
+	}
+	// that the old one is gone already stops nothing
+	t.Setenv("OSTIO_FAKE_FAIL", "uninstall")
+	if out, code := w.run("", false, "--agent", "claude", "--yes"); code != 0 || w.ran() != want {
+		t.Fatal(code, out)
+	}
+}
+
+func TestThePluginsHaveOurVersion(t *testing.T) {
+	n := 0
+	for name, data := range bridge.PluginFiles("ostio") {
+		if filepath.Base(name) == "plugin.json" {
+			n++
+			var p struct{ Version string }
+			if err := json.Unmarshal(data, &p); err != nil || p.Version != version {
+				t.Error(name, p.Version, "want", version, err)
+			}
+		}
+	}
+	if n != 2 {
+		t.Error(n)
+	}
+}
+
+func TestOlder(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{{"0.5.1", "0.6.0", true}, {"0.6.0", "0.6.0", false}, {"0.10.0", "0.9.9", false}, {"0.6.0-dev", "0.6.0", false}, {"0.6.0", "0.6.1-dev", true}, {"", "0.1.0", true}, {"x", "0.1.0", true}} {
+		if older(c.a, c.b) != c.want {
+			t.Error(c)
+		}
 	}
 }

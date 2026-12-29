@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -38,6 +39,11 @@ type SetupSpec struct {
 	Remove  func(dir string) [][]string
 	Check   func() error
 	After   string
+	Note    string // what the user does once in a new session
+	// List are the arguments that make the program list its plugins; Listed reads the answer. The version is "" when
+	// ours is not there.
+	List   []string
+	Listed func(out []byte) (version string, enabled bool, err error)
 }
 
 // Adapter integrates one coding-agent harness with Ostio hub.
@@ -278,7 +284,30 @@ func (claudeAdapter) Setup() *SetupSpec {
 			return [][]string{{"plugin", "uninstall", "ostio@ostio"}, {"plugin", "marketplace", "remove", "ostio"}}
 		},
 		After: "Restart the Claude Code sessions that are open.",
+		List:  []string{"plugin", "list", "--json"},
+		Listed: func(out []byte) (string, bool, error) {
+			return listedPlugin(out, func(p plugin) bool { return p.ID == "ostio@ostio" && p.Scope == "user" })
+		},
 	}
+}
+
+// plugin is one line of what Claude Code and Antigravity list.
+type plugin struct {
+	ID, Name, Scope, Version string
+	Enabled                  bool
+}
+
+func listedPlugin(out []byte, ours func(plugin) bool) (version string, enabled bool, err error) {
+	var list []plugin
+	if err := json.Unmarshal(out, &list); err != nil {
+		return "", false, err
+	}
+	for _, p := range list {
+		if ours(p) {
+			return cmp.Or(p.Version, "0.0.0"), p.Enabled, nil
+		}
+	}
+	return "", false, nil
 }
 
 type antigravityAdapter struct{}
@@ -376,6 +405,11 @@ func (antigravityAdapter) Setup() *SetupSpec {
 			return err
 		},
 		After: "Restart the Antigravity sessions that are open, and open /plugin there once to review the hooks.",
+		Note:  "After it starts, open /plugin there once to review the hooks.",
+		List:  []string{"plugin", "list", "--json"},
+		Listed: func(out []byte) (string, bool, error) {
+			return listedPlugin(out, func(p plugin) bool { return p.Name == "ostio" })
+		},
 	}
 }
 

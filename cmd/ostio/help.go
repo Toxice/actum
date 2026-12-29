@@ -53,9 +53,10 @@ var cmdHelps = map[string]helpSpec{
 	"setup": {
 		Name:    "setup",
 		Summary: "install or remove Ostio plugins and skills for coding agents",
-		Usage:   "ostio setup [--agent <id>] [--remove] [--yes]",
+		Usage:   "ostio setup [--agent <id>] [--status | --remove] [--yes]",
 		Flags: [][2]string{
 			{"--agent <id>", "Only configure one harness (e.g. claude, antigravity, codex, gemini, opencode, cursor)"},
+			{"--status", "Say which agents are connected, as JSON; changes nothing"},
 			{"--remove", "Remove installed Ostio plugins and skills"},
 			{"--yes", "Apply changes without interactive confirmation"},
 		},

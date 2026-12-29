@@ -185,6 +185,7 @@ ostio hub [f.act ...] [--port N]         run the hub and your agents (see Hub)
 ostio connect <link> --as <name>         ask a friend's hub to let you in (needs a running hub)
 ostio open [--url https://...]           let a friend reach your running hub, until Ctrl+C (needs cloudflared, or your own address)
 ostio setup [--remove] [--yes]           the plugins that let agent sessions talk
+ostio setup --status                     which agents have them, as JSON; changes nothing
 ostio share <name> | unshare             in a session: share it or stop sharing
 ostio people | talks                     in a session: list shared peers or this session's talks as JSON
 ostio send <name> [text] | read          in a session: write to another one, read what came

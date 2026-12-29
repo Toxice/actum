@@ -23,7 +23,10 @@ type agentSetup struct {
 	dir               string     // of its plugin, under ~/.ostio/plugins
 	install, remove   [][]string // the program's arguments
 	check             func() error
-	after             string
+	after, note       string
+	list              []string // its arguments to list the plugins
+	listed            func(out []byte) (version string, enabled bool, err error)
+	replace           bool   // it has our plugin already, and would keep that one
 	path              string // of the program
 	oldDir            string // of the plugin of the old name, when it is there
 }
@@ -34,18 +37,19 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 	agentFilter := fs.String("agent", "", "only set up or remove one harness (e.g. claude, antigravity, codex, gemini, opencode, cursor)")
 	remove := fs.Bool("remove", false, "remove the plugins")
 	yes := fs.Bool("yes", false, "do not ask")
+	status := fs.Bool("status", false, "say which agents are connected, as JSON")
 	pos, code := parseArgs(fs, args, stdout, stderr)
 	if code >= 0 {
 		return code
 	}
-	if len(pos) != 0 {
-		return usageErr(stderr, "usage: ostio setup [--agent <id>] [--remove] [--yes]")
+	if len(pos) != 0 || *status && *remove {
+		return usageErr(stderr, "usage: ostio setup [--agent <id>] [--status | --remove] [--yes]")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return sessionFailed(asErr(err), stderr)
 	}
-	if !*remove { // the skills call ostio by name, so the name must lead here
+	if !*remove && !*status { // the skills call ostio by name, so the name must lead here
 		if problem := onPath(self); problem != "" {
 			fmt.Fprintf(stderr, "No changes made: %s.\nPut %s first on PATH, or replace the old ostio binary, then run setup again.\n", problem, filepath.Dir(self))
 			return 1
@@ -80,11 +84,17 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 			remove:  removeCmds,
 			check:   spec.Check,
 			after:   spec.After,
+			note:    spec.Note,
+			list:    spec.List,
+			listed:  spec.Listed,
 			oldDir:  oldPlugin(home, spec.Dir),
 		})
 	}
 	if *agentFilter != "" && len(candidates) == 0 {
 		return usageErr(stderr, "unknown --agent "+*agentFilter+"; choose one of: "+strings.Join(validIDs, ", "))
+	}
+	if *status {
+		return setupStatus(candidates, self, stdout, stderr)
 	}
 
 	var agents []agentSetup
@@ -99,6 +109,10 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 				code = 1
 				continue
 			}
+		}
+		if !*remove && a.list != nil {
+			has, _, _ := a.installed() // what cannot be asked counts as not installed
+			a.replace = has != ""
 		}
 		agents = append(agents, a)
 	}
@@ -195,8 +209,12 @@ next:
 			}
 		}
 		failed := false
-		for _, c := range a.commands(*remove) {
+		for i, c := range a.commands(*remove) {
 			cmd := exec.Command(a.path, c...)
+			if a.replace && i < len(a.remove) {
+				_ = cmd.Run() // a part of it may be gone already
+				continue
+			}
 			cmd.Stdout, cmd.Stderr = stdout, stderr
 			if err := cmd.Run(); err != nil {
 				fmt.Fprintf(stderr, "failed: %s (%v)\n", commandLine(a.program, c), err)
@@ -229,6 +247,9 @@ next:
 func (a agentSetup) commands(remove bool) [][]string {
 	if remove {
 		return a.remove
+	}
+	if a.replace {
+		return slices.Concat(a.remove, a.install)
 	}
 	return a.install
 }
