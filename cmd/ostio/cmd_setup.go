@@ -4,9 +4,11 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -33,12 +35,12 @@ type agentSetup struct {
 
 // cmdSetup is given this program's path and whether stdin is a terminal.
 func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
-	agentFilter := fs.String("agent", "", "only set up or remove one harness (e.g. claude, antigravity, codex, gemini, opencode, cursor)")
-	remove := fs.Bool("remove", false, "remove the plugins")
-	yes := fs.Bool("yes", false, "do not ask")
-	status := fs.Bool("status", false, "say which agents are connected, as JSON")
-	pos, code := parseArgs(fs, args, stdout, stderr)
+	flags := flag.NewFlagSet("setup", flag.ContinueOnError)
+	agentFilter := flags.String("agent", "", "only set up or remove one harness (e.g. claude, antigravity, codex, gemini, opencode, cursor)")
+	remove := flags.Bool("remove", false, "remove the plugins")
+	yes := flags.Bool("yes", false, "do not ask")
+	status := flags.Bool("status", false, "say which agents are connected, as JSON")
+	pos, code := parseArgs(flags, args, stdout, stderr)
 	if code >= 0 {
 		return code
 	}
@@ -191,6 +193,17 @@ next:
 				code = 1
 			}
 		}
+		if a.replace {
+			err := os.MkdirAll(root, 0o700)
+			if err == nil {
+				err = disk.Replace(a.unfinished(), nil, 0o600)
+			}
+			if err != nil {
+				fmt.Fprintf(stderr, "%s cannot be written: %v\n", a.unfinished(), err)
+				code = 1
+				continue
+			}
+		}
 		if !*remove {
 			for _, name := range names {
 				path := filepath.Join(root, filepath.FromSlash(name))
@@ -233,6 +246,10 @@ next:
 				code = 1
 			}
 		}
+		if err := os.Remove(a.unfinished()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			fmt.Fprintf(stderr, "%s cannot be removed: %v\n", a.unfinished(), err)
+			code = 1
+		}
 		next = append(next, a.after)
 	}
 	if len(next) > 0 {
@@ -243,6 +260,10 @@ next:
 	}
 	return code
 }
+
+// unfinished is a file that is there from the start of an update to its good end. Without it an update that breaks off
+// would look like an agent that the user never connected, or like one that is up to date.
+func (a agentSetup) unfinished() string { return a.dir + ".unfinished" }
 
 func (a agentSetup) commands(remove bool) [][]string {
 	if remove {

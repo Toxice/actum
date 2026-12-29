@@ -474,3 +474,56 @@ func TestOlder(t *testing.T) {
 		}
 	}
 }
+
+// An update that breaks off must not look finished, nor as if the user had never connected the agent.
+func TestSetupRemembersAnUnfinishedUpdate(t *testing.T) {
+	entry := func(v string) string {
+		return `[{"id":"ostio@ostio","scope":"user","version":"` + v + `","enabled":true}]`
+	}
+	for _, c := range []struct{ fail, then string }{
+		{"marketplace add", "[]"},  // the old one is gone, the new one is not there
+		{"plugin", entry(version)}, // nothing worked: the agent has the plugin that it had
+		{"plugin install", "[]"},
+	} {
+		w := newSetup(t, "claude")
+		w.lists(entry(version))
+		t.Setenv("OSTIO_FAKE_FAIL", c.fail)
+		if out, code := w.run("", false, "--agent", "claude", "--yes"); code != 1 {
+			t.Fatal(c.fail, code, out)
+		}
+		w.lists(c.then)
+		if a := w.status(t, "claude"); a.State != "old" {
+			t.Errorf("%s: %+v", c.fail, a)
+		}
+		t.Setenv("OSTIO_FAKE_FAIL", "")
+		if out, code := w.run("", false, "--agent", "claude", "--yes"); code != 0 {
+			t.Fatal(c.fail, code, out)
+		}
+		w.lists(entry(version))
+		if a := w.status(t, "claude"); a.State != "on" {
+			t.Errorf("%s, then well: %+v", c.fail, a)
+		}
+	}
+
+	// the first connection is another thing: nobody allowed a retry
+	w := newSetup(t, "claude")
+	t.Setenv("OSTIO_FAKE_FAIL", "plugin install")
+	w.run("", false, "--agent", "claude", "--yes")
+	if a := w.status(t, "claude"); a.State != "off" {
+		t.Errorf("%+v", a)
+	}
+
+	// and a user who disconnects after a broken update stays disconnected
+	w = newSetup(t, "claude")
+	w.lists(entry("0.5.1"))
+	t.Setenv("OSTIO_FAKE_FAIL", "marketplace add")
+	w.run("", false, "--agent", "claude", "--yes")
+	t.Setenv("OSTIO_FAKE_FAIL", "")
+	w.lists("[]")
+	if out, code := w.run("", false, "--agent", "claude", "--remove", "--yes"); code != 0 || len(w.files()) != 0 {
+		t.Fatal(code, out, w.files())
+	}
+	if a := w.status(t, "claude"); a.State != "off" {
+		t.Errorf("%+v", a)
+	}
+}

@@ -69,9 +69,12 @@ func (a agentSetup) status(self string) agentStatus {
 	}
 	a.path = path
 	has, enabled, err := a.installed()
+	_, unbroken := os.Stat(a.unfinished())
 	switch {
 	case err != nil:
 		s.State, s.Problem = "unknown", err.Error()
+	case unbroken == nil: // the file is there: an update broke off
+		s.State = "old"
 	case has == "" || !enabled:
 		s.State = "off"
 	case older(has, version) || !older(version, has) && !a.filesAreOurs(self):
