@@ -25,15 +25,17 @@ import (
 const (
 	maxText = 16 << 10
 	// Windows ends a command line at 32767 characters, and agy gets the text as an argument
-	maxPushText = 28000 // a message for a session that is pushed to
-	maxPushLine = 30000 // the frame of one push stays under it
-	maxWaiting  = 200
-	beforePause = 20
-	talkLife    = 7 * 24 * time.Hour // of a message, and of a session that is away
-	refusedLife = 24 * time.Hour
-	waitGrace   = 30 * time.Second
-	workLife    = 30 * time.Minute
-	maxTries    = 3 // of one message: pushes that fail, or wakes that no read follows
+	maxPushText  = 28000 // a message for a session that is pushed to
+	maxPushLine  = 30000 // the frame of one push stays under it
+	maxWaiting   = 200
+	beforePause  = 20
+	talkLife     = 7 * 24 * time.Hour // of a message, and of a session that is away
+	refusedLife  = 24 * time.Hour
+	waitGrace    = 30 * time.Second
+	workLife     = 30 * time.Minute
+	maxTries     = 3 // of one message: pushes that fail, or wakes that no read follows
+	leaseTTL     = 5 * time.Second
+	pushLeaseTTL = 60 * time.Second
 )
 
 // knownAgents maps canonical session-ID prefixes to their trusted display names.
@@ -92,14 +94,23 @@ type Message struct {
 
 // Talk is the conversation of two sessions. State: asked, open, refused, paused.
 type Talk struct {
-	ID       string    `json:"id"`
-	A        string    `json:"a"` // names of the two sessions; A wrote first
-	B        string    `json:"b"`
-	State    string    `json:"state"`
-	EachTime bool      `json:"each_time"`
-	Stopped  bool      `json:"stopped"` // paused by the user, not by the count
-	Hour     int       `json:"hour"`    // messages in the last hour
-	Messages []Message `json:"messages"`
+	ID            string    `json:"id"`
+	A             string    `json:"a"` // names of the two sessions; A wrote first
+	B             string    `json:"b"`
+	State         string    `json:"state"`
+	EachTime      bool      `json:"each_time"`
+	Stopped       bool      `json:"stopped"`                   // paused by the user, not by the count
+	AfterTurnOnly bool      `json:"after_turn_only,omitempty"` // when true, mid-task step hooks skip this talk
+	Hour          int       `json:"hour"`                      // messages in the last hour
+	Messages      []Message `json:"messages"`
+}
+
+// ClaimResult is what a single-taker Claim hands to one hook or push at a time.
+type ClaimResult struct {
+	Session  string            `json:"session,omitempty"`
+	Messages []Message         `json:"messages"`
+	Agents   map[string]string `json:"agents,omitempty"`
+	Left     bool              `json:"left,omitempty"`
 }
 
 // Receipt says what became of a sent message. State: held, waiting, away, choose_transport, or cancelled.
@@ -112,16 +123,17 @@ type Receipt struct {
 
 // talk and letter are a Talk and a Message with what only the store needs.
 type talk struct {
-	ID       string    `json:"id"`
-	A        string    `json:"a"`
-	B        string    `json:"b"`
-	State    string    `json:"state"`
-	EachTime bool      `json:"each_time"`
-	Allowed  bool      `json:"allowed"`
-	Stopped  bool      `json:"stopped"` // the user paused it: what waits is not handed out. The automatic pause is not this
-	Count    int       `json:"count"`   // since the last Go on or message of the user
-	Changed  time.Time `json:"changed"`
-	Messages []letter  `json:"messages"`
+	ID            string    `json:"id"`
+	A             string    `json:"a"`
+	B             string    `json:"b"`
+	State         string    `json:"state"`
+	EachTime      bool      `json:"each_time"`
+	Allowed       bool      `json:"allowed"`
+	Stopped       bool      `json:"stopped"`                   // the user paused it: what waits is not handed out. The automatic pause is not this
+	AfterTurnOnly bool      `json:"after_turn_only,omitempty"` // when true, mid-task step hooks skip this talk
+	Count         int       `json:"count"`                     // since the last Go on or message of the user
+	Changed       time.Time `json:"changed"`
+	Messages      []letter  `json:"messages"`
 }
 
 type letter struct {
@@ -162,6 +174,7 @@ type Talks struct {
 	waits         map[string]chan struct{}   // by session id: the one wait that is attached
 	pushing, down map[string]bool            // by session id: a push runs; the last one failed
 	failed, woke  map[string]tries           // by session id: of its oldest message that was pushed, its newest that woke it
+	leases        map[string]time.Time       // by sessionID\x00msgID: active single-taker delivery lease expiry. Memory only
 	remote        map[string][]RemoteSession // by person: theirs that we may reach. Not saved
 	heard         map[string]time.Time       // by person: when their hub was last in touch; zero after it did not answer
 	autoExpose    func(person string, s Session) bool
@@ -194,7 +207,8 @@ func OpenTalks(dir string, now func() time.Time, push func(context.Context, Push
 	}
 	t := &Talks{path: filepath.Join(dir, "talks.json"), now: now, push: push,
 		waits: map[string]chan struct{}{}, pushing: map[string]bool{}, down: map[string]bool{},
-		failed: map[string]tries{}, woke: map[string]tries{}, remote: map[string][]RemoteSession{}, heard: map[string]time.Time{}}
+		failed: map[string]tries{}, woke: map[string]tries{}, leases: map[string]time.Time{},
+		remote: map[string][]RemoteSession{}, heard: map[string]time.Time{}}
 	t.ctx, t.stop = context.WithCancel(context.Background())
 	data, err := os.ReadFile(t.path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -302,6 +316,34 @@ func (t *Talks) change(f func(s *talkState, now time.Time) *errs.Error) *errs.Er
 	return nil
 }
 
+func leaseKey(sessionID, msgID string) string { return sessionID + "\x00" + msgID }
+
+func (t *Talks) pruneLeases(now time.Time) {
+	for k, exp := range t.leases {
+		if !exp.After(now) {
+			delete(t.leases, k)
+		}
+	}
+}
+
+func (t *Talks) isLeased(sessionID, msgID string, now time.Time) bool {
+	exp, ok := t.leases[leaseKey(sessionID, msgID)]
+	return ok && exp.After(now)
+}
+
+func (t *Talks) agentsMap(s talkState) map[string]string {
+	agents := map[string]string{}
+	for _, x := range s.sessions {
+		agents[x.Name] = x.Agent
+	}
+	for person, theirs := range t.remote {
+		for _, x := range theirs {
+			agents[person+"/"+x.Name] = x.Agent
+		}
+	}
+	return agents
+}
+
 // kick wakes every wait to look again and starts the pushes that are due. The mutex is held.
 func (t *Talks) kick() {
 	for _, c := range t.waits {
@@ -311,11 +353,17 @@ func (t *Talks) kick() {
 		return
 	}
 	now := t.now()
+	t.pruneLeases(now)
 	for _, s := range t.s.sessions {
-		if s.Push != nil && !t.pushing[s.ID] && !t.down[s.ID] && t.failed[s.ID].n < maxTries && t.status(s, now) != "working" && len(t.s.waiting(s.Name, t.autoExpose)) > 0 {
-			t.pushing[s.ID] = true
-			t.pushes.Add(1)
-			go t.pushTo(s.ID)
+		if s.Push != nil && !t.pushing[s.ID] && !t.down[s.ID] && t.failed[s.ID].n < maxTries && t.status(s, now) != "working" {
+			unleased := t.s.waitingFiltered(s.Name, t.autoExpose, func(_ talk, m letter) bool {
+				return t.isLeased(s.ID, m.ID, now)
+			})
+			if len(unleased) > 0 {
+				t.pushing[s.ID] = true
+				t.pushes.Add(1)
+				go t.pushTo(s.ID)
+			}
 		}
 	}
 }
@@ -331,38 +379,44 @@ func wake(c chan struct{}) {
 func (t *Talks) pushTo(id string) {
 	defer t.pushes.Done()
 	t.mu.Lock()
+	now := t.now()
+	t.pruneLeases(now)
 	i := t.s.session(id)
 	var list []Message
 	var s Session
-	agents := map[string]string{}
+	var agents map[string]string
 	if i >= 0 {
 		s = t.s.sessions[i]
-		list = t.s.waiting(s.Name, t.autoExpose)
-		for _, x := range t.s.sessions {
-			agents[x.Name] = x.Agent
-		}
-		for person, theirs := range t.remote {
-			for _, x := range theirs {
-				agents[person+"/"+x.Name] = x.Agent
-			}
-		}
+		list = t.s.waitingFiltered(s.Name, t.autoExpose, func(_ talk, m letter) bool {
+			return t.isLeased(id, m.ID, now)
+		})
+		agents = t.agentsMap(t.s)
 	}
 	if len(list) == 0 || s.Push == nil {
 		delete(t.pushing, id) // under the same lock, or a message sent in between is not seen
 		t.mu.Unlock()
 		return
 	}
-	t.mu.Unlock()
 	mark, n := newMark(), 1
 	limit := s.Push.maxLine()
 	for n < len(list) && (limit <= 0 || lineLength(Frame(s.Name, list[:n+1], agents, mark)) < limit) {
 		n++
 	}
 	list = list[:n]
+	leasedIDs := make([]string, len(list))
+	exp := now.Add(pushLeaseTTL)
+	for idx, m := range list {
+		leasedIDs[idx] = m.ID
+		t.leases[leaseKey(id, m.ID)] = exp
+	}
+	t.mu.Unlock()
 	err := t.push(t.ctx, *s.Push, Frame(s.Name, list, agents, mark))
 	// the change below kicks again, so the flags are settled inside it
 	e := t.change(func(st *talkState, now time.Time) *errs.Error {
 		delete(t.pushing, id)
+		for _, mid := range leasedIDs {
+			delete(t.leases, leaseKey(id, mid))
+		}
 		i := st.session(id)
 		if i < 0 || err != nil && t.ctx.Err() != nil { // a push that arrived is recorded
 			return nil
@@ -385,17 +439,16 @@ func (t *Talks) pushTo(id string) {
 			x.Status = "idle"
 		}
 		x.Seen = now
-		var ids []string
-		for _, m := range list {
-			ids = append(ids, m.ID)
-		}
-		st.read(x.Name, ids)
+		st.read(x.Name, leasedIDs)
 		return nil
 	})
 	if e != nil { // not saved: without this mark the same text would be pushed again and again
 		t.mu.Lock()
 		t.down[id] = true
 		delete(t.pushing, id)
+		for _, mid := range leasedIDs {
+			delete(t.leases, leaseKey(id, mid))
+		}
 		t.mu.Unlock()
 	}
 }
@@ -423,6 +476,10 @@ func (s *talkState) talk(id string) (*talk, *errs.Error) {
 // waiting is what name has to get, oldest first. What a person sent is not given out while the session is not ticked
 // for them (or auto-exposed via an active Actumfile project).
 func (s *talkState) waiting(name string, auto func(person string, x Session) bool) (list []Message) {
+	return s.waitingFiltered(name, auto, nil)
+}
+
+func (s *talkState) waitingFiltered(name string, auto func(person string, x Session) bool, skip func(k talk, m letter) bool) (list []Message) {
 	var sess Session
 	var found bool
 	if i := s.named(name); i >= 0 {
@@ -436,6 +493,9 @@ func (s *talkState) waiting(name string, auto func(person string, x Session) boo
 				}
 			}
 			if m.State == "waiting" && slices.Contains(m.Left, name) && (!k.Stopped || m.From == "") {
+				if skip != nil && skip(k, m) {
+					continue
+				}
 				list = append(list, m.Message)
 			}
 		}
@@ -986,6 +1046,64 @@ func (t *Talks) Take(id string) []Message {
 	return s.waiting(s.sessions[i].Name, t.autoExpose)
 }
 
+// Claim reserves waiting messages for one taker at a time under a short in-memory lease so concurrent hooks or pushes
+// do not deliver the same message twice. Held, paused, and (when midTask is true) AfterTurnOnly talks are excluded.
+// If maxBytes > 0, Claim returns as many messages as fit within maxBytes (at least one) and leaves the rest unleased.
+func (t *Talks) Claim(id string, maxBytes int, midTask bool) ClaimResult {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	t.pruneLeases(now)
+	s := t.current(now)
+	i := s.session(id)
+	if i < 0 {
+		return ClaimResult{}
+	}
+	sess := s.sessions[i]
+	eligible := s.waitingFiltered(sess.Name, t.autoExpose, func(k talk, m letter) bool {
+		if midTask && k.AfterTurnOnly {
+			return true
+		}
+		return t.isLeased(id, m.ID, now)
+	})
+	if len(eligible) == 0 {
+		return ClaimResult{Session: sess.Name}
+	}
+	agents := t.agentsMap(s)
+	n := len(eligible)
+	if maxBytes > 0 {
+		n = 1
+		mark := "00000000"
+		for n < len(eligible) && len(Frame(sess.Name, eligible[:n+1], agents, mark)) <= maxBytes {
+			n++
+		}
+	}
+	chosen := eligible[:n]
+	exp := now.Add(leaseTTL)
+	for _, m := range chosen {
+		t.leases[leaseKey(id, m.ID)] = exp
+	}
+	return ClaimResult{
+		Session:  sess.Name,
+		Messages: chosen,
+		Agents:   agents,
+		Left:     n < len(eligible),
+	}
+}
+
+// SetAfterTurnOnly switches a conversation between mid-task delivery (false, default) and after-turn-only (true).
+func (t *Talks) SetAfterTurnOnly(talkID string, only bool) *errs.Error {
+	return t.change(func(s *talkState, now time.Time) *errs.Error {
+		k, e := s.talk(talkID)
+		if e != nil {
+			return e
+		}
+		k.AfterTurnOnly = only
+		k.Changed = now
+		return nil
+	})
+}
+
 // Ack marks messages as read by the session. Ids that do not wait for it are ignored.
 func (t *Talks) Ack(id string, messages []string) *errs.Error {
 	return t.change(func(s *talkState, _ time.Time) *errs.Error {
@@ -994,6 +1112,9 @@ func (t *Talks) Ack(id string, messages []string) *errs.Error {
 			return notShared()
 		}
 		s.read(s.sessions[i].Name, messages)
+		for _, mid := range messages {
+			delete(t.leases, leaseKey(id, mid))
+		}
 		delete(t.woke, id) // it reads: what is left may wake it again
 		return nil
 	})
@@ -1134,7 +1255,7 @@ func (t *Talks) Snapshot() ([]Session, []Talk) {
 	talks := []Talk{}
 	for _, k := range s.talks {
 		hour, _ := lastHour(k.Messages, now)
-		out := Talk{ID: k.ID, A: k.A, B: k.B, State: k.State, EachTime: k.EachTime, Stopped: k.Stopped, Hour: hour, Messages: []Message{}}
+		out := Talk{ID: k.ID, A: k.A, B: k.B, State: k.State, EachTime: k.EachTime, Stopped: k.Stopped, AfterTurnOnly: k.AfterTurnOnly, Hour: hour, Messages: []Message{}}
 		for _, m := range k.Messages {
 			out.Messages = append(out.Messages, m.Message)
 		}

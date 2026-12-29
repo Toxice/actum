@@ -291,9 +291,21 @@ func (c *Client) Ack(id string, messages []string) *errs.Error {
 	return c.call("POST", sessionPath(id)+"/ack", ackForm{messages}, nil)
 }
 
+// Claim reserves waiting messages for one taker at a time under a short in-memory lease.
+func (c *Client) Claim(ctx context.Context, id string, maxBytes int, midTask bool) (ClaimResult, *errs.Error) {
+	var got ClaimResult
+	e := c.callContext(ctx, "POST", sessionPath(id)+"/claim", claimForm{MaxBytes: maxBytes, MidTask: midTask}, &got)
+	return got, e
+}
+
 // Answer is the user's word on a conversation, as Talks.Answer takes it.
 func (c *Client) Answer(talk, how string, seen []string) *errs.Error {
 	return c.call("POST", "/api/talks/"+url.PathEscape(talk)+"/"+url.PathEscape(how), answerForm{seen}, nil)
+}
+
+// SetAfterTurnOnly switches a conversation between mid-task delivery (false) and after-turn-only (true).
+func (c *Client) SetAfterTurnOnly(talk string, only bool) *errs.Error {
+	return c.call("POST", "/api/talks/"+url.PathEscape(talk)+"/delivery", deliveryForm{AfterTurnOnly: only}, nil)
 }
 
 // Write is the user's own message to both sessions of a conversation.

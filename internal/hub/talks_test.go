@@ -776,3 +776,195 @@ func TestYesReleasesOnlyTheIDsGiven(t *testing.T) {
 		t.Fatalf("%+v", m)
 	}
 }
+
+func TestClaimSingleTakerAndLeaseExpiry(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	talkID := tt.open(a, "b", b)
+
+	r := tt.send(a, "b", "one")
+	first := tt.Claim(b, 0, true)
+	if first.Session != "b" || len(first.Messages) != 1 || first.Messages[0].ID != r.Message || first.Agents["a"] != "Claude Code" || first.Left {
+		t.Fatalf("first claim: %+v", first)
+	}
+	// A second concurrent taker gets nothing while the lease is active.
+	if second := tt.Claim(b, 0, true); len(second.Messages) != 0 {
+		t.Fatalf("second claim should be empty while leased: %+v", second)
+	}
+	// Advancing clock past leaseTTL releases unacked messages back to waiting.
+	tt.clock.pass(leaseTTL + time.Second)
+	third := tt.Claim(b, 0, true)
+	if len(third.Messages) != 1 || third.Messages[0].ID != r.Message {
+		t.Fatalf("claim after lease expiry: %+v", third)
+	}
+	if e := tt.Ack(b, []string{r.Message}); e != nil {
+		t.Fatal(e)
+	}
+	tt.clock.pass(leaseTTL + time.Second)
+	if afterAck := tt.Claim(b, 0, true); len(afterAck.Messages) != 0 {
+		t.Fatalf("claim after ack should be empty: %+v", afterAck)
+	}
+
+	// A user Write message goes to both A and B; leasing for A must not block B.
+	if e := tt.Write(talkID, "both read"); e != nil {
+		t.Fatal(e)
+	}
+	gotA := tt.Claim(a, 0, true)
+	gotB := tt.Claim(b, 0, true)
+	if len(gotA.Messages) != 1 || len(gotB.Messages) != 1 || gotA.Messages[0].Text != "both read" || gotB.Messages[0].Text != "both read" {
+		t.Fatalf("user write claims: A=%+v B=%+v", gotA, gotB)
+	}
+}
+
+func TestClaimNeverReturnsHeldOrPaused(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b, c := tt.claude("a"), tt.claude("b"), tt.claude("c")
+
+	// Held (unapproved) message in a -> b
+	tt.send(a, "b", "unapproved")
+	if got := tt.Claim(b, 0, true); len(got.Messages) != 0 {
+		t.Fatalf("held message leaked: %+v", got)
+	}
+
+	// Open talk c -> b, send waiting message, then pause it
+	talkCB := tt.open(c, "b", b)
+	tt.send(c, "b", "paused msg")
+	tt.answer(talkCB, "pause")
+	if got := tt.Claim(b, 0, true); len(got.Messages) != 0 {
+		t.Fatalf("paused talk message leaked: %+v", got)
+	}
+}
+
+func TestClaimRespectsAfterTurnOnly(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	talkID := tt.open(a, "b", b)
+
+	if e := tt.SetAfterTurnOnly(talkID, true); e != nil {
+		t.Fatal(e)
+	}
+	_, talks := tt.Snapshot()
+	if !talks[0].AfterTurnOnly {
+		t.Fatalf("expected AfterTurnOnly=true in snapshot: %+v", talks[0])
+	}
+	// Reload from disk to verify persistence.
+	reloaded, err := OpenTalks(tt.dir, tt.clock.now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(reloaded.Close)
+	_, rTalks := reloaded.Snapshot()
+	if !rTalks[0].AfterTurnOnly {
+		t.Fatalf("expected AfterTurnOnly persisted across reload: %+v", rTalks[0])
+	}
+
+	r := tt.send(a, "b", "wait for turn")
+	// Mid-task hook gets nothing
+	if mid := tt.Claim(b, 0, true); len(mid.Messages) != 0 {
+		t.Fatalf("mid-task claim returned AfterTurnOnly message: %+v", mid)
+	}
+	// Turn-end delivery (midTask=false) and Take still receive it
+	if got := tt.Take(b); len(got) != 1 || got[0].ID != r.Message {
+		t.Fatalf("Take should still see AfterTurnOnly message: %+v", got)
+	}
+	if end := tt.Claim(b, 0, false); len(end.Messages) != 1 || end.Messages[0].ID != r.Message {
+		t.Fatalf("turn-end claim should see AfterTurnOnly message: %+v", end)
+	}
+	// Switching back to mid-task re-enables mid-task Claim after lease expiry
+	tt.clock.pass(leaseTTL + time.Second)
+	if e := tt.SetAfterTurnOnly(talkID, false); e != nil {
+		t.Fatal(e)
+	}
+	if mid := tt.Claim(b, 0, true); len(mid.Messages) != 1 || mid.Messages[0].ID != r.Message {
+		t.Fatalf("mid-task claim after toggling back: %+v", mid)
+	}
+}
+
+func TestClaimRespectsMaxBytes(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	tt.open(a, "b", b)
+
+	tt.send(a, "b", "m1 "+strings.Repeat("x", 400))
+	tt.send(a, "b", "m2 "+strings.Repeat("y", 400))
+	tt.send(a, "b", "m3 "+strings.Repeat("z", 400))
+
+	// Limit allows 1 message + frame, not 2
+	first := tt.Claim(b, 900, true)
+	if len(first.Messages) != 1 || !strings.HasPrefix(first.Messages[0].Text, "m1 ") || !first.Left {
+		t.Fatalf("first claim: %+v", first)
+	}
+	// Unleased remainder can be claimed right away in the next step without waiting for lease expiry
+	second := tt.Claim(b, 900, true)
+	if len(second.Messages) != 1 || !strings.HasPrefix(second.Messages[0].Text, "m2 ") || !second.Left {
+		t.Fatalf("second claim: %+v", second)
+	}
+	third := tt.Claim(b, 900, true)
+	if len(third.Messages) != 1 || !strings.HasPrefix(third.Messages[0].Text, "m3 ") || third.Left {
+		t.Fatalf("third claim: %+v", third)
+	}
+}
+
+func TestPushAndClaimDoNotDoubleDeliver(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	pushed := make(chan string, 4)
+	tt := newTalks(t, func(_ context.Context, _ Push, text string) error {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		pushed <- text
+		return nil
+	})
+	a := tt.claude("a")
+	ag := "antigravity:ag-1"
+	if e := tt.Share(Session{ID: ag, Agent: "Antigravity", Name: "ag", Push: &Push{Driver: "antigravity", Address: "127.0.0.1:1", Token: "t", Conversation: "ag-1"}}); e != nil {
+		t.Fatal(e)
+	}
+	tt.Mark(ag, "working", false)
+	r := tt.send(a, "ag", "hello first")
+	tt.answer(r.Talk, "allow")
+
+	// Case 1: Claim holds a lease while working -> switching to idle must NOT push the leased message.
+	claimed := tt.Claim(ag, 0, true)
+	if len(claimed.Messages) != 1 || claimed.Messages[0].ID != r.Message {
+		t.Fatalf("expected claim to get message: %+v", claimed)
+	}
+	tt.Mark(ag, "idle", false)
+	select {
+	case <-started:
+		t.Fatal("push started for a message already leased by Claim")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if e := tt.Ack(ag, []string{r.Message}); e != nil {
+		t.Fatal(e)
+	}
+
+	// Case 2: Idle push starts first -> concurrent Claim must NOT get the message being pushed.
+	tt.send(a, "ag", "hello second")
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected push to start for idle antigravity session")
+	}
+	if duringPush := tt.Claim(ag, 0, true); len(duringPush.Messages) != 0 {
+		close(release)
+		t.Fatalf("Claim returned message already being pushed: %+v", duringPush)
+	}
+	close(release)
+	select {
+	case txt := <-pushed:
+		if !strings.Contains(txt, "hello second") {
+			t.Fatalf("unexpected pushed text: %s", txt)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("push did not finish")
+	}
+}

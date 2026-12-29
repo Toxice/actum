@@ -42,6 +42,15 @@ type ackForm struct {
 	Messages []string `json:"messages"`
 }
 
+type claimForm struct {
+	MaxBytes int  `json:"max_bytes,omitempty"`
+	MidTask  bool `json:"mid_task,omitempty"`
+}
+
+type deliveryForm struct {
+	AfterTurnOnly bool `json:"after_turn_only"`
+}
+
 type tickForm struct {
 	Sessions []string `json:"sessions"`
 }
@@ -91,6 +100,13 @@ func (h *Hub) talkRoutes(keyed func(string, http.HandlerFunc)) {
 			respond(w, done, h.talks.Ack(r.PathValue("id"), f.Messages))
 		}
 	})
+	keyed("POST /api/sessions/{id}/claim", func(w http.ResponseWriter, r *http.Request) {
+		var f claimForm
+		if r.ContentLength != 0 && !body(w, r, &f) {
+			return
+		}
+		respond(w, h.talks.Claim(r.PathValue("id"), f.MaxBytes, f.MidTask), nil)
+	})
 	keyed("GET /api/sessions/{id}/wait", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), waitSlice)
 		defer cancel()
@@ -119,6 +135,12 @@ func (h *Hub) talkRoutes(keyed func(string, http.HandlerFunc)) {
 				return
 			}
 			e = h.talks.Write(id, f.Text)
+		} else if op == "delivery" {
+			var f deliveryForm
+			if !body(w, r, &f) {
+				return
+			}
+			e = h.talks.SetAfterTurnOnly(id, f.AfterTurnOnly)
 		} else {
 			var f answerForm // only allow and each need it
 			if r.ContentLength != 0 && !body(w, r, &f) {

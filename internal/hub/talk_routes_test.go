@@ -16,9 +16,9 @@ import (
 
 var talkRoutes = [][2]string{
 	{"POST", "/api/sessions"}, {"DELETE", "/api/sessions/claude:a"}, {"POST", "/api/sessions/claude:a/mark"},
-	{"POST", "/api/sessions/claude:a/send"}, {"POST", "/api/sessions/claude:a/ack"}, {"GET", "/api/sessions/claude:a/wait"},
+	{"POST", "/api/sessions/claude:a/send"}, {"POST", "/api/sessions/claude:a/ack"}, {"POST", "/api/sessions/claude:a/claim"}, {"GET", "/api/sessions/claude:a/wait"},
 	{"GET", "/api/sessions/claude:a/messages"}, {"POST", "/api/talks/x/allow"}, {"POST", "/api/talks/x/each"},
-	{"POST", "/api/talks/x/refuse"}, {"POST", "/api/talks/x/pause"}, {"POST", "/api/talks/x/go_on"}, {"POST", "/api/talks/x/write"},
+	{"POST", "/api/talks/x/refuse"}, {"POST", "/api/talks/x/pause"}, {"POST", "/api/talks/x/go_on"}, {"POST", "/api/talks/x/write"}, {"POST", "/api/talks/x/delivery"},
 }
 
 func TestTalkRoutesNeedALogin(t *testing.T) {
@@ -343,6 +343,53 @@ func TestHubWithoutAgents(t *testing.T) {
 	// a named folder without an agent is still a mistake
 	empty := t.TempDir()
 	if e := Run(context.Background(), Options{Files: []string{empty}, Port: freePort(t), Out: io.Discard}); e == nil || e.Code != "not_found" || !strings.Contains(e.Message, empty) {
+		t.Fatal(e)
+	}
+}
+
+func TestClaimAndDeliveryOverClient(t *testing.T) {
+	t.Parallel()
+	_, c, _ := servedRig(t)
+	const a, b = "claude:a", "claude:b"
+	for _, s := range []Session{{ID: a, Agent: "Claude Code", Name: "one"}, {ID: b, Agent: "Claude Code", Name: "two"}} {
+		if e := c.Share(s); e != nil {
+			t.Fatal(e)
+		}
+		if e := c.Mark(s.ID, "idle", false); e != nil {
+			t.Fatal(e)
+		}
+	}
+	r, e := c.SendMessage(a, "two", "first")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e := c.Answer(r.Talk, "allow", []string{r.Message}); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.Ack(b, []string{r.Message}); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.SetAfterTurnOnly(r.Talk, true); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := c.SendMessage(a, "two", "second"); e != nil {
+		t.Fatal(e)
+	}
+	if got, e := c.Claim(context.Background(), b, 0, true); e != nil || len(got.Messages) != 0 {
+		t.Fatalf("expected empty mid-task claim when AfterTurnOnly=true: %+v %v", got, e)
+	}
+	if e := c.SetAfterTurnOnly(r.Talk, false); e != nil {
+		t.Fatal(e)
+	}
+	got, e := c.Claim(context.Background(), b, 0, true)
+	if e != nil || got.Session != "two" || len(got.Messages) != 1 || got.Messages[0].Text != "second" {
+		t.Fatalf("expected mid-task claim after toggle: %+v %v", got, e)
+	}
+	// Second concurrent claim gets nothing
+	if again, e := c.Claim(context.Background(), b, 0, true); e != nil || len(again.Messages) != 0 {
+		t.Fatalf("expected second claim empty while leased: %+v %v", again, e)
+	}
+	if e := c.Ack(b, []string{got.Messages[0].ID}); e != nil {
 		t.Fatal(e)
 	}
 }

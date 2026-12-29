@@ -346,8 +346,8 @@ func TestNoCommandAllows(t *testing.T) {
 		ast.Inspect(tree, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.SelectorExpr:
-				if x.Sel.Name == "Answer" {
-					t.Error(fset.Position(x.Pos()), "uses Answer")
+				if x.Sel.Name == "Answer" || x.Sel.Name == "SetAfterTurnOnly" {
+					t.Error(fset.Position(x.Pos()), "uses", x.Sel.Name)
 				}
 			case *ast.CallExpr:
 				// an io.Writer's Write has one argument, the client's has two
