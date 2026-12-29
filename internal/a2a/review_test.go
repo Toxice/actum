@@ -140,6 +140,34 @@ func TestPollingGoesOn(t *testing.T) {
 	}
 }
 
+// endsAt cancels the context right as the answer with that status is there.
+type endsAt struct {
+	status int
+	cancel context.CancelFunc
+}
+
+func (d endsAt) Do(req *http.Request) (*http.Response, error) {
+	resp, err := noRedirect.Do(req)
+	if err == nil && resp.StatusCode == d.status {
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		resp.Body = io.NopCloser(strings.NewReader(string(b)))
+		d.cancel()
+	}
+	return resp, err
+}
+
+// Not parallel: it changes the pauses.
+func TestPollingEndsWithTheContext(t *testing.T) {
+	shortPauses(t, time.Millisecond, time.Millisecond)
+	url, _, _ := flaky(t, "", "503")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if _, err := Ask(ctx, endsAt{503, cancel}, Request{URL: url, Text: "hi", Allow: allow}); !errors.Is(err, context.Canceled) {
+		t.Error(err)
+	}
+}
+
 // Not parallel: it changes the pauses.
 func TestPollingWaitsAsAsked(t *testing.T) {
 	shortPauses(t, time.Millisecond, 1100*time.Millisecond)

@@ -264,7 +264,10 @@ func Ask(ctx context.Context, do Doer, r Request) (any, error) {
 			if raw, err = s.getTask(ctx, t.ID); err == nil {
 				break
 			}
-			if ctx.Err() != nil || !last.passing || failed == pollFails {
+			if ctx.Err() != nil { // whatever the last answer was
+				return nil, ctx.Err()
+			}
+			if !last.passing || failed == pollFails {
 				return nil, err
 			}
 			wait = min(wait*2, maxPoll)
