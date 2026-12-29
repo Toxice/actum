@@ -172,6 +172,7 @@ var helpGroups = []keyGroup{
 			{"Enter", "Message both"},
 			{"Esc", "Keep draft & close"},
 			{"p", "Pause / resume"},
+			{"t", "Mid-task / after turn"},
 			{"y / a / n", "Allow / ask / refuse"},
 			{"i", "Invite peer"},
 			{"Ctrl+A/E/U/W", "Edit composer"},

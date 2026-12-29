@@ -56,6 +56,9 @@ func (f *fake) Update(name string, c hub.Change) *errs.Error {
 func (f *fake) Answer(talk, how string, seen []string) *errs.Error {
 	return f.call("answer", talk, how, strings.Join(seen, ","))
 }
+func (f *fake) SetAfterTurnOnly(talk string, only bool) *errs.Error {
+	return f.call("delivery", talk, fmt.Sprintf("%v", only))
+}
 func (f *fake) Write(talk, text string) *errs.Error { return f.call("write", talk, text) }
 func (f *fake) Login() (string, *errs.Error)        { return "http://127.0.0.1:7717/#login=abc", nil }
 func (f *fake) ChoosePendingSend(_ context.Context, id string, choice hub.SendChoice) (hub.Receipt, *errs.Error) {

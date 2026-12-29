@@ -48,6 +48,7 @@ type client interface {
 	Shut() *errs.Error
 	Login() (string, *errs.Error)
 	Answer(talk, how string, seen []string) *errs.Error
+	SetAfterTurnOnly(talk string, only bool) *errs.Error
 	Write(talk, text string) *errs.Error
 	ChoosePendingSend(ctx context.Context, id string, choice hub.SendChoice) (hub.Receipt, *errs.Error)
 }

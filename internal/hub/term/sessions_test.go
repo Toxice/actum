@@ -628,3 +628,30 @@ func TestNewAddressShows(t *testing.T) {
 		}
 	}
 }
+
+func TestToggleAfterTurnOnly(t *testing.T) {
+	m, f := screen(t, mockup(), 100, 30)
+	if strings.Contains(shows(m), "after turn") {
+		t.Fatal("default mid-task conversation should not show after turn")
+	}
+	send(t, m, "t")
+	called(t, f, "delivery t1 true")
+	has(t, m, "Only after its turn.")
+
+	// Once hub state reflects AfterTurnOnly=true, the conversation header shows "after turn"
+	s := mockup()
+	s.Talks[1].AfterTurnOnly = true
+	f.state = s
+	load(m, f)
+	fits(t, m)
+	has(t, m, "after turn · 12 of 60 messages this hour")
+
+	// Pressing t again switches back to mid-task
+	send(t, m, "t")
+	called(t, f, "delivery t1 true", "delivery t1 false")
+	has(t, m, "Mid-task delivery.")
+
+	// Help drawer mentions the toggle
+	send(t, m, "?")
+	has(t, m, "Mid-task / after turn")
+}

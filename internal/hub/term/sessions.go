@@ -288,6 +288,17 @@ func (m *model) sessionKey(k string) (cmd tea.Cmd, done bool) {
 		}
 		c, id := m.c, talk.ID
 		return m.answerWith(running, ran, func() *errs.Error { return c.Answer(id, how, nil) }), true
+	case "t":
+		if talk == nil || talk.State == "refused" || m.answered {
+			return nil, true
+		}
+		next := !talk.AfterTurnOnly
+		running, ran := "Setting after turn...", "Only after its turn."
+		if !next {
+			running, ran = "Setting mid-task...", "Mid-task delivery."
+		}
+		c, id := m.c, talk.ID
+		return m.answerWith(running, ran, func() *errs.Error { return c.SetAfterTurnOnly(id, next) }), true
 	default:
 		return nil, false
 	}
@@ -840,6 +851,9 @@ func (m *model) conversation(r sessionRow, room int) []string {
 		tail = strconv.Itoa(k.Hour) + " of 60 messages this hour"
 		if m.w < wide {
 			tail = strconv.Itoa(k.Hour) + " of 60 this hour"
+		}
+		if k.AfterTurnOnly {
+			tail = "after turn · " + tail
 		}
 	}
 	out := []string{"  " + l.Rule(max(0, m.w-4), title, tail)}
