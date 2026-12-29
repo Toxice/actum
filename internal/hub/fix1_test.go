@@ -5,7 +5,6 @@ package hub
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -306,60 +305,6 @@ func TestPushRefusesABatchFile(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), ".exe") {
 		t.Fatal(err)
 	}
-}
-
-func TestNoLinkIsShown(t *testing.T) {
-	was := openBrowser
-	defer func() { openBrowser = was }()
-	var opened string
-	openBrowser = func(link string) error { opened = link; return errors.New("no browser") }
-	dir := t.TempDir()
-	t.Setenv("ACTUM_HUB_DIR", dir)
-	port := freePort(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	read, write := io.Pipe()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		if e := Run(ctx, Options{Port: port, Open: true, NoLink: true, Out: write}); e != nil {
-			t.Error(e)
-		}
-		write.Close()
-	}()
-	said := make(chan string)
-	var all strings.Builder
-	go func() {
-		buf := make([]byte, 4096)
-		for {
-			n, err := read.Read(buf)
-			all.Write(buf[:n])
-			if strings.Contains(string(buf[:n]), "Couldn't open a browser") || err != nil {
-				said <- all.String()
-				break
-			}
-		}
-		io.Copy(io.Discard, read)
-	}()
-	check := func(out string) {
-		t.Helper()
-		if strings.Contains(out, "#login=") || !strings.Contains(out, "http://127.0.0.1:") || !strings.Contains(opened, "#login=") ||
-			!strings.Contains(out, "The sign-in link is not shown inside an agent's session. Open Actum from a terminal of your own: actum hub\n") {
-			t.Error(out, "opened:", opened)
-		}
-	}
-	check(<-said)
-	opened = ""
-	var second strings.Builder
-	if e := Run(ctx, Options{Port: port, Open: true, NoLink: true, Out: &second}); e != nil {
-		t.Fatal(e)
-	}
-	if !strings.Contains(second.String(), "Actum hub is already running.") {
-		t.Error(second.String())
-	}
-	check(second.String())
-	cancel()
-	<-done
 }
 
 // The user said yes on a screen to the session that had the name, not to the one that takes it.

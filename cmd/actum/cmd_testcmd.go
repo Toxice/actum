@@ -7,7 +7,6 @@ import (
 	"io"
 
 	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/hub/look"
 	"github.com/toxice/actum/internal/testrun"
 )
 
@@ -44,24 +43,6 @@ func cmdTest(args []string, stdout, stderr io.Writer) int {
 		}
 		b, _ := json.Marshal(out)
 		fmt.Fprintln(stdout, string(b))
-	} else if l, print, ok := look.Of(stdout); ok {
-		for _, r := range rep.Results {
-			if r.OK {
-				print(l.Good.Bold(true).Render("PASS") + " " + r.Name + "\n")
-				continue
-			}
-			fix := ""
-			if r.Err.Fix != "" {
-				fix = " " + l.Dim.Render("(fix: "+r.Err.Fix+")")
-			}
-			print(l.Bad.Bold(true).Render("FAIL") + " " + l.Bold.Render(r.Name) + ": " + r.Err.Code + ": " + r.Err.Message + fix + "\n")
-		}
-		summary := fmt.Sprintf("%d passed, %d failed", rep.Passed, rep.Failed)
-		if rep.Failed > 0 {
-			print(l.Bad.Bold(true).Render(summary) + "\n")
-		} else {
-			print(l.Good.Bold(true).Render(summary) + "\n")
-		}
 	} else {
 		for _, r := range rep.Results {
 			if r.OK {

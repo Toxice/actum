@@ -292,7 +292,7 @@ func checkAddress(address string) (string, *errs.Error) {
 // ourHubKey and ourAddress are parts of the code that both people see.
 func (b *Book) Ask(f joinForm, ourHubKey, ourAddress string) (id, wait string, err *errs.Error) {
 	code, saidName, address, keyHash, backInvite := f.Invite, f.Name, f.Address, f.KeyHash, f.BackInvite
-	// the name is shown on the page and in the terminal: no control or direction characters
+	// the name is shown in the app and in the terminal: no control or direction characters
 	if !utf8.ValidString(saidName) || utf8.RuneCountInString(saidName) > 100 ||
 		strings.ContainsFunc(saidName, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) }) {
 		return "", "", errs.New("validation_error", "the name is not usable", "send plain text of at most 100 characters")
@@ -754,7 +754,7 @@ func (b *Book) ConnectionsFor(project string) []Connection {
 	return out
 }
 
-// Snapshot is what the page shows: copies, without the waiting codes' hashes, and each name's calls of the last hour.
+// Snapshot is what the app shows: copies, without the waiting codes' hashes, and each name's calls of the last hour.
 func (b *Book) Snapshot() (conns []Connection, requests []Request, used map[string]int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

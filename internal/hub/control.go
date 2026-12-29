@@ -1,11 +1,10 @@
 package hub
 
-// The control routes: the user's own page and commands (design 5.2, 5.3). An agent's own program can reach
+// The control routes: the user's own app and commands (design 5.2, 5.3). An agent's own program can reach
 // them too, so being on this computer is not enough: every call of /api brings a key, and never in a cookie.
 
 import (
 	"context"
-	"embed"
 	"encoding/json"
 	"errors"
 	"io"
@@ -20,7 +19,6 @@ import (
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/files"
-	"github.com/toxice/actum/internal/hub/desk"
 	"github.com/toxice/actum/internal/peers"
 )
 
@@ -29,20 +27,11 @@ const (
 	offersBody  = 1 << 20
 	offersMost  = 500
 	descMost    = 500 // characters of another hub's description
-	pageFresh   = 10 * time.Second
+	stateFresh  = 10 * time.Second
 	eventsShown = 50
 )
 
-//go:embed page
-var page embed.FS
-
-// by name, as the types of this computer's registry can be wrong, and nosniff holds the browser to them
-var pageTypes = map[string]string{
-	".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-	".webmanifest": "application/manifest+json", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon",
-}
-
-// State is what GET /api/state answers: what the page shows, and nothing secret.
+// State is what GET /api/state answers: what the app shows, and nothing secret.
 type State struct {
 	Door         string                 `json:"door"`
 	Checked      bool                   `json:"door_checked"` // closed, or our check reached us at the public address
@@ -53,7 +42,6 @@ type State struct {
 	Reach        []Reachable            `json:"reach"`
 	Events       []Event                `json:"events"`   // newest first
 	Problems     []Problem              `json:"problems"` // files of the hub that cannot be read
-	Icon         bool                   `json:"icon"`     // is the Start-menu (or applications) icon there
 	Sessions     []Session              `json:"sessions"`
 	Talks        []Talk                 `json:"talks"` // each with its last talkShown messages, and all that are held
 	Remote       []RemotePerson         `json:"remote"`
@@ -188,71 +176,34 @@ type confirmForm struct {
 	Back     bool     `json:"back"`
 }
 
-type deskForm struct {
-	Desktop bool `json:"desktop"`
-	AtLogin bool `json:"at_login"`
-}
-
-type tradeForm struct {
-	Code   string `json:"code"`
-	Device string `json:"device"`
-}
-
 func (h *Hub) origin() string { return "http://127.0.0.1:" + strconv.Itoa(h.port) }
 
-func (h *Hub) loginLink() string { return h.origin() + "/#login=" + h.logins.Link() }
-
-// pageOpen says whether someone asked for the state a moment ago: the page, the terminal screen or a command.
-func (h *Hub) pageOpen() bool {
+// watchedNow says whether someone asked for the state a moment ago: the app or a command.
+func (h *Hub) watchedNow() bool {
 	h.seenMu.Lock()
 	defer h.seenMu.Unlock()
-	return !h.seen.IsZero() && h.now().Sub(h.seen) < pageFresh
+	return !h.seen.IsZero() && h.now().Sub(h.seen) < stateFresh
 }
 
-// control is the handler of the control page's listener.
+// control is the handler of the control listener.
 func (h *Hub) control() http.Handler {
 	mux := http.NewServeMux()
-	// keyed is a route behind a login or the control key. Each route has its own check, so no spelling of a
+	// keyed is a route behind the control key. Each route has its own check, so no spelling of a
 	// path can reach one without it.
 	keyed := func(pattern string, f http.HandlerFunc) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-			control := h.hasControlKey(r)
-			if !control && !h.logins.Valid(r.Header.Get("X-Actum-Login")) {
-				refuse(w, http.StatusUnauthorized, "unauthorized", "not signed in", "open the page with a new link: run actum hub")
+			if !h.hasControlKey(r) {
+				refuse(w, http.StatusUnauthorized, "unauthorized", "no valid hub key", "use the actum command or the Actum app")
 				return
 			}
 			changes := r.Method != http.MethodGet && r.Method != http.MethodHead
-			if !h.originOK(w, r, changes && !control) || changes && h.refuseStopping(w) {
+			if !noOrigin(w, r) || changes && h.refuseStopping(w) {
 				return
 			}
 			f(w, r)
 		})
 	}
 
-	mux.HandleFunc("POST /api/login/trade", func(w http.ResponseWriter, r *http.Request) {
-		if !h.originOK(w, r, true) || h.refuseStopping(w) {
-			return
-		}
-		var f tradeForm
-		if !body(w, r, &f) {
-			return
-		}
-		login, e := h.logins.Trade(f.Code, f.Device)
-		respond(w, map[string]string{"login": login}, e)
-	})
-	keyed("POST /api/login", func(w http.ResponseWriter, r *http.Request) {
-		if !h.hasControlKey(r) {
-			refuse(w, http.StatusUnauthorized, "unauthorized", "a page cannot make a login link", "run actum hub")
-			return
-		}
-		respond(w, map[string]string{"link": h.loginLink()}, nil)
-	})
-	keyed("GET /api/logins", func(w http.ResponseWriter, _ *http.Request) {
-		respond(w, map[string]any{"logins": h.logins.List()}, nil)
-	})
-	keyed("DELETE /api/logins/{id}", func(w http.ResponseWriter, r *http.Request) {
-		respond(w, done, h.logins.End(r.PathValue("id")))
-	})
 	keyed("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		h.seenMu.Lock()
 		h.seen = h.now()
@@ -342,22 +293,11 @@ func (h *Hub) control() http.Handler {
 		offers, e := h.remoteOffers(r.Context(), r.PathValue("name"))
 		respond(w, map[string]any{"actions": offers}, e)
 	})
-	keyed("POST /api/desk", func(w http.ResponseWriter, r *http.Request) {
-		var f deskForm
-		if !body(w, r, &f) {
-			return
-		}
-		var e *errs.Error
-		if _, err := desk.Install(desk.Options{Exe: h.exe, Desktop: f.Desktop, AtLogin: f.AtLogin}); err != nil {
-			e = asError(err)
-		}
-		respond(w, done, e)
-	})
 	h.talkRoutes(keyed)
 	h.projectRoutes(keyed)
 	h.fileRoutes(keyed)
 	keyed("/api/", func(w http.ResponseWriter, _ *http.Request) { nothingHere(w) })
-	mux.HandleFunc("/", h.pageFile)
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { nothingHere(w) })
 
 	host := "127.0.0.1:" + strconv.Itoa(h.port)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -369,15 +309,7 @@ func (h *Hub) control() http.Handler {
 		header.Set("Actum-Hub", "1") // so that a second hub can tell what has its port
 		// one origin, and no name of someone else's that points here
 		if r.Host != host {
-			if r.Host == "localhost:"+strconv.Itoa(h.port) && r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/") {
-				to := h.origin() + r.URL.EscapedPath()
-				if r.URL.RawQuery != "" {
-					to += "?" + r.URL.RawQuery
-				}
-				http.Redirect(w, r, to, http.StatusTemporaryRedirect)
-				return
-			}
-			refuse(w, http.StatusForbidden, "forbidden_host", "this page answers only as "+host, "open "+h.origin())
+			refuse(w, http.StatusForbidden, "forbidden_host", "the hub answers only as "+host, "use "+h.origin())
 			return
 		}
 		// the mux would redirect a path that is not clean; an escaped slash is part of a name and stays
@@ -403,13 +335,12 @@ func (h *Hub) hasControlKey(r *http.Request) bool {
 	return key != "" && same(key, h.key)
 }
 
-// originOK refuses a page of another origin; with must, also a request that does not say where it is from.
-func (h *Hub) originOK(w http.ResponseWriter, r *http.Request, must bool) bool {
-	got := r.Header.Values("Origin")
-	if len(got) == 0 && !must || len(got) == 1 && got[0] == h.origin() {
+// noOrigin refuses every web page: nothing that a browser shows is ours.
+func noOrigin(w http.ResponseWriter, r *http.Request) bool {
+	if len(r.Header.Values("Origin")) == 0 {
 		return true
 	}
-	refuse(w, http.StatusForbidden, "forbidden_origin", "this request is not from the hub's own page", "use the page at "+h.origin())
+	refuse(w, http.StatusForbidden, "forbidden_origin", "a web page cannot use the hub", "use the actum command or the Actum app")
 	return false
 }
 
@@ -419,7 +350,7 @@ func nothingHere(w http.ResponseWriter) {
 
 var done = struct{}{}
 
-// respond answers v, or e with the status that fits its code. 401 stays for our own key: the page signs out on it.
+// respond answers v, or e with the status that fits its code. 401 stays for our own key.
 func respond(w http.ResponseWriter, v any, e *errs.Error) {
 	if e == nil {
 		answer(w, http.StatusOK, v)
@@ -457,35 +388,10 @@ func body(w http.ResponseWriter, r *http.Request, v any) bool {
 	return false
 }
 
-// pageFile serves the files of page/. They hold no data, so they need no login.
-func (h *Hub) pageFile(w http.ResponseWriter, r *http.Request) {
-	if !h.originOK(w, r, false) {
-		return
-	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		refuse(w, http.StatusMethodNotAllowed, "bad_request", "the page is only read", "use GET")
-		return
-	}
-	name := strings.TrimPrefix(r.URL.Path, "/")
-	if name == "" {
-		name = "index.html"
-	}
-	data, err := page.ReadFile("page/" + name)
-	if err != nil {
-		nothingHere(w)
-		return
-	}
-	if t := pageTypes[path.Ext(name)]; t != "" {
-		w.Header().Set("Content-Type", t)
-	}
-	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = w.Write(data) // the caller has gone
-}
-
 // state is what can be read: a damaged file is a problem in it, and the rest still shows.
 func (h *Hub) state() State {
 	s := State{Agents: []AgentState{}, Connections: []Connected{}, Requests: []Waiting{}, Pending: []PendingLink{},
-		Reach: []Reachable{}, Events: h.activity.Last(eventsShown), Problems: []Problem{}, Icon: desk.Installed()}
+		Reach: []Reachable{}, Events: h.activity.Last(eventsShown), Problems: []Problem{}}
 	s.Door, s.Checked = h.doorState()
 	s.Sessions, s.Talks = h.talks.Snapshot()
 	s.Remote = h.talks.People()
@@ -587,7 +493,7 @@ func (h *Hub) invite(f inviteForm) (Invitation, *errs.Error) {
 		}
 		i := slices.IndexFunc(conns, func(c Connection) bool { return c.Name == f.Name })
 		if conns[i].SessionHash == "" || h.changed(f.Name) { // a link for a changed address would not help them
-			return Invitation{}, errs.New("duplicate_name", "the connection to "+strconv.Quote(f.Name)+" has to be made again", "remove "+f.Name+" on the page first (o opens it), then invite again")
+			return Invitation{}, errs.New("duplicate_name", "the connection to "+strconv.Quote(f.Name)+" has to be made again", "remove "+f.Name+" first, then invite again")
 		}
 		code, e := h.book.InviteMoved(f.Name)
 		if e != nil {

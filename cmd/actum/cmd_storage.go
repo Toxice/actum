@@ -12,7 +12,6 @@ import (
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/files"
 	"github.com/toxice/actum/internal/hub"
-	"github.com/toxice/actum/internal/hub/look"
 	"github.com/toxice/actum/internal/peers"
 )
 
@@ -74,18 +73,7 @@ func cmdStorageList(args []string, stdout, stderr io.Writer) int {
 }
 
 func printStorageList(w io.Writer, ov hub.StorageOverview) {
-	l, print, styled := look.Of(w)
 	if len(ov.Profiles) == 0 {
-		if styled {
-			print(l.Dim.Render("No Shared Space storage profiles configured yet.") + "\n")
-			if ov.HasGHCLI {
-				print("  " + l.Good.Render("✓ ") + "GitHub CLI (`gh`) token detected.\n")
-			}
-			if ov.SuggestedRepo != "" {
-				print("  " + l.Dim.Render("Current git repo: ") + l.Bold.Render(ov.SuggestedRepo) + "\n")
-			}
-			return
-		}
 		fmt.Fprintln(w, "No Shared Space storage profiles configured yet.")
 		if ov.HasGHCLI {
 			fmt.Fprintln(w, "GitHub CLI (gh) token detected.")
@@ -109,11 +97,7 @@ func printStorageList(w io.Writer, ov hub.StorageOverview) {
 		if p.Default {
 			def = " (default)"
 		}
-		if styled {
-			print("  " + l.Bold.Render(p.Name) + "  " + l.Accent.Render(p.Kind) + "  " + target + "  " + l.Dim.Render(extra+def) + "\n")
-		} else {
-			fmt.Fprintf(w, "%s  %s  %s  %s%s\n", p.Name, p.Kind, target, extra, def)
-		}
+		fmt.Fprintf(w, "%s  %s  %s  %s%s\n", p.Name, p.Kind, target, extra, def)
 	}
 }
 
@@ -230,11 +214,7 @@ func execStorageAdd(req hub.StorageAddRequest, stdout, stderr io.Writer) int {
 	if saved.Kind == "s3" {
 		target = saved.Endpoint + "/" + saved.Bucket
 	}
-	if l, print, styled := look.Of(stdout); styled {
-		print(l.Good.Render("✓ ") + "Saved storage profile " + l.Bold.Render(saved.Name) + " " + l.Dim.Render("("+saved.Kind+": "+target+")") + "\n")
-	} else {
-		fmt.Fprintf(stdout, "Saved storage profile %s (%s: %s)\n", saved.Name, saved.Kind, target)
-	}
+	fmt.Fprintf(stdout, "Saved storage profile %s (%s: %s)\n", saved.Name, saved.Kind, target)
 	return 0
 }
 
@@ -310,11 +290,7 @@ func cmdStorageRemove(args []string, stdout, stderr io.Writer) int {
 			return failErr(e, stderr)
 		}
 	}
-	if l, print, styled := look.Of(stdout); styled {
-		print(l.Good.Render("✓ ") + "Removed storage profile " + l.Bold.Render(name) + ".\n")
-	} else {
-		fmt.Fprintf(stdout, "Removed storage profile %s.\n", name)
-	}
+	fmt.Fprintf(stdout, "Removed storage profile %s.\n", name)
 	return 0
 }
 

@@ -95,7 +95,7 @@ func typesGRPC(url, auth string, refresh bool, pos []string, asJSON bool, stdout
 	}
 	for _, ln := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
 		if ln != "" {
-			printTypeLine(stdout, ln)
+			fmt.Fprintln(stdout, ln)
 		}
 	}
 	return 0

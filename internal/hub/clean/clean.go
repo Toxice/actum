@@ -1,4 +1,5 @@
-package look
+// Package clean makes a text of someone else safe to print in a terminal.
+package clean
 
 import (
 	"regexp"
@@ -6,7 +7,7 @@ import (
 	"unicode"
 )
 
-const rtlNotice = "(contains right-to-left text; open the web UI to read it)"
+const rtlNotice = "(contains right-to-left text; open Actum to read it)"
 
 // escapes is every whole escape sequence: CSI, OSC and the other strings, then what is left of ESC with its byte.
 var escapes = regexp.MustCompile(`(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]` +
@@ -16,9 +17,9 @@ var escapes = regexp.MustCompile(`(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]` +
 
 var breaks = regexp.MustCompile(`[\t\n\v\f\r\x{85}\x{2028}\x{2029}]+`)
 
-// Clean makes a text of someone else safe to draw: no escape sequence, control or invisible character, and one
+// Text makes a text of someone else safe to draw: no escape sequence, control or invisible character, and one
 // line. Text containing right-to-left scripts is replaced as a whole because terminals misorder bidi runs.
-func Clean(s string) string {
+func Text(s string) string {
 	s = escapes.ReplaceAllString(strings.ToValidUTF8(s, ""), "")
 	in := []rune(breaks.ReplaceAllString(s, " "))
 	out := make([]rune, 0, len(in))

@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-
-	"github.com/toxice/actum/internal/hub/look"
 )
 
 type helpSpec struct {
@@ -20,20 +18,13 @@ var cmdHelps = map[string]helpSpec{
 	"hub": {
 		Name:    "hub",
 		Summary: "run the local Actum hub for sessions, peers, and .act agents",
-		Usage:   "actum hub [file.act | folder ...] [--port N] [--no-browser] [--terminal]\n  actum hub --install [--desktop] [--at-login] [files] | --uninstall",
+		Usage:   "actum hub [file.act | folder ...] [--port N]",
 		Flags: [][2]string{
-			{"--port <N>", "Control page port (default 7717); agents' door uses the next port"},
-			{"--no-browser", "Do not open the control page in a browser"},
-			{"--terminal", "Show the hub in this terminal instead of the browser"},
-			{"--install", "Create an application launcher icon for these .act files or folders"},
-			{"--desktop", "With --install: also create a desktop icon"},
-			{"--at-login", "With --install: start the hub when you log in"},
-			{"--uninstall", "Remove launcher icons created by --install"},
+			{"--port <N>", "Control port (default 7717); agents' door uses the next port"},
 		},
 		Examples: []string{
-			"actum hub --terminal",
-			"actum hub agents/ --no-browser",
-			"actum hub --install --at-login agents/",
+			"actum hub",
+			"actum hub agents/",
 		},
 	},
 	"open": {
@@ -247,11 +238,10 @@ var cmdHelps = map[string]helpSpec{
 	"up": {
 		Name:    "up",
 		Summary: "mount an Actumfile project, its .act tools, and blind E2E relay until Ctrl+C",
-		Usage:   "actum up [-f Actumfile] [--port N] [--no-browser]",
+		Usage:   "actum up [-f Actumfile] [--port N]",
 		Flags: [][2]string{
 			{"-f <path>", "Path to the Actumfile (default: Actumfile)"},
 			{"--port <N>", "Control port if starting an in-process hub (default 7717)"},
-			{"--no-browser", "Do not open the hub control page in a browser"},
 			{"--allow-insecure-local-relay", "Allow http:// loopback relay URLs for local development"},
 		},
 		Examples: []string{
@@ -346,7 +336,6 @@ func printCmdHelp(w io.Writer, name string) {
 		printUsage(w)
 		return
 	}
-	l, print, styled := look.Of(w)
 	flagWidth := 0
 	for _, f := range spec.Flags {
 		if len(f[0]) > flagWidth {
@@ -354,42 +343,19 @@ func printCmdHelp(w io.Writer, name string) {
 		}
 	}
 	padW := max(18, flagWidth+2)
-	if !styled {
-		var b strings.Builder
-		fmt.Fprintf(&b, "actum %s - %s\n\nUsage:\n  %s\n", spec.Name, spec.Summary, spec.Usage)
-		if len(spec.Flags) > 0 {
-			b.WriteString("\nFlags:\n")
-			for _, f := range spec.Flags {
-				fmt.Fprintf(&b, "  %-*s%s\n", padW, f[0], f[1])
-			}
-		}
-		if len(spec.Examples) > 0 {
-			b.WriteString("\nExamples:\n")
-			for _, ex := range spec.Examples {
-				fmt.Fprintf(&b, "  %s\n", ex)
-			}
-		}
-		fmt.Fprint(w, b.String())
-		return
-	}
 	var b strings.Builder
-	b.WriteString(l.Mark() + " " + l.Bold.Render(spec.Name) + " " + l.Dim.Render("— "+spec.Summary) + "\n\n")
-	b.WriteString(l.Accent.Bold(true).Render("Usage:") + "\n")
-	for _, u := range strings.Split(spec.Usage, "\n") {
-		b.WriteString("  " + l.Bold.Render(strings.TrimLeft(u, " ")) + "\n")
-	}
+	fmt.Fprintf(&b, "actum %s - %s\n\nUsage:\n  %s\n", spec.Name, spec.Summary, spec.Usage)
 	if len(spec.Flags) > 0 {
-		b.WriteString("\n" + l.Accent.Bold(true).Render("Flags:") + "\n")
+		b.WriteString("\nFlags:\n")
 		for _, f := range spec.Flags {
-			pad := strings.Repeat(" ", max(1, padW-len(f[0])))
-			b.WriteString("  " + l.Bold.Render(f[0]) + pad + l.Dim.Render(f[1]) + "\n")
+			fmt.Fprintf(&b, "  %-*s%s\n", padW, f[0], f[1])
 		}
 	}
 	if len(spec.Examples) > 0 {
-		b.WriteString("\n" + l.Accent.Bold(true).Render("Examples:") + "\n")
+		b.WriteString("\nExamples:\n")
 		for _, ex := range spec.Examples {
-			b.WriteString("  " + l.Dim.Render(ex) + "\n")
+			fmt.Fprintf(&b, "  %s\n", ex)
 		}
 	}
-	print(b.String())
+	fmt.Fprint(w, b.String())
 }

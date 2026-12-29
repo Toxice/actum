@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,10 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/x/ansi"
 	"github.com/toxice/actum/internal/bridge"
 	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/hub/look"
 )
 
 var bin string
@@ -618,19 +615,9 @@ func TestSubcommandHelpAllCommands(t *testing.T) {
 			t.Fatalf("subprocess %v: exit %d out=%q err=%q", args, code, out, errOut)
 		}
 	}
-	// Styled TTY per-command help includes Dialogue mark and ANSI escapes.
-	old := look.Of
-	look.Of = func(w io.Writer) (look.Look, func(string), bool) {
-		return look.New(true, true), func(s string) { io.WriteString(w, s) }, true
-	}
-	t.Cleanup(func() { look.Of = old })
-	var o, e bytes.Buffer
-	if code := realMain([]string{"share", "--help"}, &o, &e); code != 0 || e.Len() != 0 || !strings.Contains(o.String(), "\x1b[") || !strings.Contains(ansi.Strip(o.String()), "❯❮ Actum share — ") {
-		t.Fatalf("styled share --help: code=%d err=%q out=%q", code, e.String(), o.String())
-	}
 }
 
-func TestCLIStyledTTYCraft(t *testing.T) {
+func TestCLIPlainOutput(t *testing.T) {
 	f := write(t, "test \"ok_case\" { expect true }\n")
 
 	// Plain piped output has zero ANSI escapes.
@@ -643,34 +630,18 @@ func TestCLIStyledTTYCraft(t *testing.T) {
 		t.Fatalf("plain test: %d %q", code, o.String())
 	}
 
-	// Styled TTY output uses look.Of colors and markers.
-	old := look.Of
-	look.Of = func(w io.Writer) (look.Look, func(string), bool) {
-		return look.New(true, true), func(s string) { io.WriteString(w, s) }, true
-	}
-	t.Cleanup(func() { look.Of = old })
-
-	o.Reset()
-	if code := cmdCheck([]string{f}, &o, &e); code != 0 || !strings.Contains(o.String(), "\x1b[") || ansi.Strip(o.String()) != "✓ ok\n" {
-		t.Fatalf("styled check: %d %q", code, o.String())
-	}
-	o.Reset()
-	if code := cmdTest([]string{f}, &o, &e); code != 0 || !strings.Contains(o.String(), "\x1b[") || !strings.Contains(ansi.Strip(o.String()), "PASS ok_case\n1 passed, 0 failed\n") {
-		t.Fatalf("styled test: %d %q", code, o.String())
-	}
-	// JSON mode stays pure valid JSON even on a TTY.
+	// JSON mode stays pure valid JSON.
 	o.Reset()
 	if code := cmdCheck([]string{"--json", f}, &o, &e); code != 0 || strings.Contains(o.String(), "\x1b[") {
-		t.Fatalf("json check on tty: %d %q", code, o.String())
+		t.Fatalf("json check: %d %q", code, o.String())
 	}
-	// Styled error/warning formatting preserves text and adds color.
+	// Errors and warnings are plain lines.
 	e.Reset()
 	printErrs(&e, []*errs.Error{
 		{Code: "bad_syntax", Message: "boom", Where: "a.act:1:1", Fix: "fix it"},
 		{Code: "unused", Message: "note", Warning: true},
 	}, nil, false)
-	if !strings.Contains(e.String(), "\x1b[") || !strings.Contains(ansi.Strip(e.String()), "a.act:1:1 error bad_syntax: boom (fix: fix it)") ||
-		!strings.Contains(ansi.Strip(e.String()), "warning unused: note") {
-		t.Fatalf("styled printErrs: %q", e.String())
+	if e.String() != "a.act:1:1 error bad_syntax: boom (fix: fix it)\nwarning unused: note\n" {
+		t.Fatalf("printErrs: %q", e.String())
 	}
 }

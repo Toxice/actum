@@ -23,7 +23,7 @@ import (
 	"github.com/toxice/actum/internal/serve"
 )
 
-// Agent is what the page shows of one file. Status: running, stopped, broken.
+// Agent is what the app shows of one file. Status: running, stopped, broken.
 type Agent struct {
 	Name, File, Status string
 	Problems           []*errs.Error

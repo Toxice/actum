@@ -20,7 +20,6 @@ import (
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/host"
 	"github.com/toxice/actum/internal/hub"
-	"github.com/toxice/actum/internal/hub/look"
 	"github.com/toxice/actum/internal/peers"
 )
 
@@ -163,11 +162,7 @@ func cmdShare(args []string, stdout, stderr io.Writer) int {
 	}
 	printShareOutcome(stdout, s.Name, shareNote)
 	if strings.HasPrefix(s.ID, "claude:") && claudeHookBypass(os.Getenv) {
-		if l, print, styled := look.Of(stderr); styled {
-			print(l.Waits.Bold(true).Render("warning:") + " Claude Code appears to be running in a hook-bypass mode (--bare or -p); Actum status and auto-wake hooks will not fire automatically.\n")
-		} else {
-			fmt.Fprintln(stderr, "warning: Claude Code appears to be running in a hook-bypass mode (--bare or -p); Actum status and auto-wake hooks will not fire automatically.")
-		}
+		fmt.Fprintln(stderr, "warning: Claude Code appears to be running in a hook-bypass mode (--bare or -p); Actum status and auto-wake hooks will not fire automatically.")
 	}
 	return 0
 }
@@ -212,14 +207,6 @@ type talkRow struct {
 }
 
 func printShareOutcome(w io.Writer, name, note string) {
-	if l, print, styled := look.Of(w); styled {
-		print(l.Good.Render("✓ ") + "Shared as " + l.Bold.Render(fmt.Sprintf("%q", name)) + ". " +
-			l.Dim.Render("Your user sees it in Actum. Nobody can write to it until your user allows the conversation.") + "\n")
-		if note != "" {
-			print("  " + l.Dim.Render(note) + "\n")
-		}
-		return
-	}
 	fmt.Fprintf(w, "Shared as %q. Your user sees it in Actum. Nobody can write to it until your user allows the conversation.\n", name)
 	if note != "" {
 		fmt.Fprintln(w, note)
@@ -227,10 +214,6 @@ func printShareOutcome(w io.Writer, name, note string) {
 }
 
 func printUnshareOutcome(w io.Writer) {
-	if l, print, styled := look.Of(w); styled {
-		print(l.Good.Render("✓ ") + "Session unshared.\n")
-		return
-	}
 	fmt.Fprintln(w, "Session unshared.")
 }
 
@@ -244,29 +227,15 @@ func printPeople(w io.Writer, rows []peopleRow) {
 }
 
 func printSendOutcome(w io.Writer, to, state string) {
-	l, print, styled := look.Of(w)
-	if !styled {
-		switch state {
-		case "choose_transport":
-			fmt.Fprintln(w, "Pending. Choose how to send this file (Actum native or GitHub repo) in Actum.")
-		case "held":
-			fmt.Fprintln(w, "Sent. Waiting for your user to allow this conversation in Actum.")
-		case "away":
-			fmt.Fprintf(w, "Sent. %s is away and has not read it yet.\n", to)
-		default:
-			fmt.Fprintf(w, "Sent to %s.\n", to)
-		}
-		return
-	}
 	switch state {
 	case "choose_transport":
-		print(l.Waits.Bold(true).Render("◆ ") + "Pending. " + l.Dim.Render("Choose how to send this file (Actum native or GitHub repo) in Actum.") + "\n")
+		fmt.Fprintln(w, "Pending. Choose how to send this file (Actum native or GitHub repo) in Actum.")
 	case "held":
-		print(l.Waits.Bold(true).Render("◆ ") + "Sent. " + l.Dim.Render("Waiting for your user to allow this conversation in Actum.") + "\n")
+		fmt.Fprintln(w, "Sent. Waiting for your user to allow this conversation in Actum.")
 	case "away":
-		print(l.Dim.Render("○ ") + "Sent. " + l.Dim.Render(to+" is away and has not read it yet.") + "\n")
+		fmt.Fprintf(w, "Sent. %s is away and has not read it yet.\n", to)
 	default:
-		print(l.Good.Render("✓ ") + "Sent to " + l.Bold.Render(to) + ".\n")
+		fmt.Fprintf(w, "Sent to %s.\n", to)
 	}
 }
 

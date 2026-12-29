@@ -280,7 +280,7 @@ func TestOldConnectionNeedsANewOne(t *testing.T) {
 	t.Parallel()
 	a, b := linkRig(t, "Alice"), linkRig(t, "Bob")
 	peersPut(t, b.dir, "alice", "http://127.0.0.1:1")
-	if e := b.hub.Connect(a.linkFor("bob"), "alice", false); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "ask them to remove you and send a new link; forget alice on the page first") {
+	if e := b.hub.Connect(a.linkFor("bob"), "alice", false); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "ask them to remove you and send a new link; forget alice first") {
 		t.Error(e)
 	}
 }
@@ -374,7 +374,7 @@ func TestReconnectAnOldConnection(t *testing.T) {
 		t.Fatal(e)
 	}
 	peersPut(t, b.dir, "alice", a.front.URL)
-	if _, e := a.hub.invite(inviteForm{Name: "bob"}); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "remove bob on the page first (o opens it), then invite again") {
+	if _, e := a.hub.invite(inviteForm{Name: "bob"}); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "remove bob first, then invite again") {
 		t.Error("a link that cannot work:", e)
 	}
 	reconnect(t, a, b)

@@ -141,7 +141,7 @@ func TestOpenAndShut(t *testing.T) {
 }
 
 func TestOpenEndsWithTheHub(t *testing.T) {
-	dir, _ := hubDir(t)
+	dir := hubDir(t)
 	log := fakeCloudflared(t, "")
 	t.Chdir(t.TempDir())
 	r := start(t, dir, Options{})
@@ -315,11 +315,11 @@ func TestOpenNeedsToReachItself(t *testing.T) {
 	}
 }
 
-func TestOpenNeedsALogin(t *testing.T) {
+func TestOpenNeedsTheKey(t *testing.T) {
 	t.Parallel()
 	c := newControlRig(t)
-	c.want(401, "POST", "/api/open", `{"url":"https://hub.invalid"}`, "X-Actum-Login", "")
-	c.want(401, "DELETE", "/api/open", "", "X-Actum-Login", "")
+	c.want(401, "POST", "/api/open", `{"url":"https://hub.invalid"}`, "X-Actum-Hub", "")
+	c.want(401, "DELETE", "/api/open", "", "X-Actum-Hub", "")
 	c.want(403, "POST", "/api/open", `{"url":"https://hub.invalid"}`, "Origin", "https://evil.example")
 	if c.state().Door != c.hub.address {
 		t.Fatal(c.state().Door)

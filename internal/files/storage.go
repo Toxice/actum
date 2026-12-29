@@ -36,7 +36,7 @@ type StorageProfile struct {
 	SecretKey string `json:"secret_key,omitempty"`
 }
 
-// Redacted returns a copy safe for display in CLI, TUI, and browser UI (all tokens/keys cleared).
+// Redacted returns a copy safe for display (all tokens/keys cleared).
 func (p StorageProfile) Redacted() StorageProfile {
 	p.Token = ""
 	p.AccessKey = ""

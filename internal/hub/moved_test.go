@@ -152,7 +152,7 @@ func TestMovedLinkForged(t *testing.T) {
 		}
 	}
 	// the code went through the hub in between, so it is used now
-	if e := b.hub.Connect(link, "alice", false); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "changed address") || !strings.Contains(e.Fix, "forget them on the page first (o opens it), then connect again") {
+	if e := b.hub.Connect(link, "alice", false); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "changed address") || !strings.Contains(e.Fix, "forget them first, then connect again") {
 		t.Fatal(e)
 	}
 }

@@ -96,10 +96,10 @@ func (h *Hub) newAddress(link string, old peers.Reach) *errs.Error {
 	}
 	if old.HubKey == "" {
 		return errs.New("duplicate_name", "the connection to "+strconv.Quote(old.Name)+" is from an older version of Actum",
-			"ask them to remove you and send a new link; forget "+old.Name+" on the page first (o opens it), then use that link")
+			"ask them to remove you and send a new link; forget "+old.Name+" first, then use that link")
 	}
 	if hubKey != old.HubKey { // nothing is asked there, as only the hub with the old key can be theirs
-		return errs.New("a2a_error", "this link is not from the hub of "+old.Name, "nothing was sent. If it is someone new, choose another name. If "+old.Name+" set up Actum anew, forget "+old.Name+" on the page first (o opens it), then use the link again")
+		return errs.New("a2a_error", "this link is not from the hub of "+old.Name, "nothing was sent. If it is someone new, choose another name. If "+old.Name+" set up Actum anew, forget "+old.Name+" first, then use the link again")
 	}
 	nonce := token()
 	body, err := json.Marshal(movedForm{code, nonce})
@@ -121,7 +121,7 @@ func (h *Hub) newAddress(link string, old peers.Reach) *errs.Error {
 		return notTheirHub(status)
 	case status == http.StatusForbidden:
 		return errs.New("duplicate_name", "you are connected as "+strconv.Quote(old.Name)+" already",
-			"ask them for a new link for a changed address, or choose another name for someone new; for the same name, forget them on the page first (o opens it), then connect again")
+			"ask them for a new link for a changed address, or choose another name for someone new; for the same name, forget them first, then connect again")
 	case status == http.StatusTooManyRequests:
 		return errs.New("too_many_requests", "the other hub takes no requests right now", "wait a minute and try again")
 	case status != http.StatusOK:

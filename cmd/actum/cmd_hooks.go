@@ -9,7 +9,6 @@ import (
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/hook"
-	"github.com/toxice/actum/internal/hub/look"
 )
 
 // cmdHooks prints the settings snippet. It writes no file: the user pastes it.
@@ -42,10 +41,6 @@ func cmdHooks(args []string, stdout, stderr io.Writer) int {
 		return usageErr(stderr, err.Error())
 	}
 	stdout.Write(snippet)
-	if l, print, styled := look.Of(stderr); styled {
-		print(l.Dim.Render(note) + "\n")
-	} else {
-		fmt.Fprintln(stderr, note)
-	}
+	fmt.Fprintln(stderr, note)
 	return 0
 }

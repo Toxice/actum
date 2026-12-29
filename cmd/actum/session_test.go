@@ -90,8 +90,9 @@ func session(t *testing.T, dir string, env []string, stdin string, args ...strin
 // testHub runs a hub in this process, on a folder of its own.
 func testHub(t *testing.T) *hub.Client {
 	t.Helper()
-	t.Setenv("ACTUM_HUB_DIR", t.TempDir())
-	c, stop, e := hostHub(context.Background(), hub.Options{Port: freePorts(t)})
+	dir := t.TempDir()
+	t.Setenv("ACTUM_HUB_DIR", dir)
+	c, stop, e := dialOrStartHub(context.Background(), dir, freePorts(t))
 	if e != nil || stop == nil {
 		t.Fatal(e)
 	}
@@ -399,21 +400,19 @@ func TestReadHandsOutWhatAToolCanShow(t *testing.T) {
 	}
 }
 
-// An agent that gets a sign-in link gets every approval with it.
-func TestHubInASessionGivesNoLink(t *testing.T) {
+// An agent that gets the control key gets every approval with it.
+func TestHubInASessionGivesNoKey(t *testing.T) {
 	testHub(t)
+	raw, err := os.ReadFile(filepath.Join(os.Getenv("ACTUM_HUB_DIR"), "control.json"))
+	var control struct{ Key string }
+	if err != nil || json.Unmarshal(raw, &control) != nil || control.Key == "" {
+		t.Fatal(string(raw), err)
+	}
 	for _, env := range [][]string{sessionEnv("c-1", ""), sessionEnv("", "ab-1")} {
-		out, errOut, code := session(t, t.TempDir(), env, "", "hub", "--no-browser")
-		if code != 0 || strings.Contains(out+errOut, "#login=") || !strings.Contains(out, "Actum hub is already running.\nHub: http://127.0.0.1:") ||
-			!strings.Contains(out, "The sign-in link is not shown inside an agent's session.") {
+		out, errOut, code := session(t, t.TempDir(), env, "", "hub")
+		if code != 0 || strings.Contains(out+errOut, control.Key) || !strings.Contains(out, "Actum hub is already running.\nHub: http://127.0.0.1:") {
 			t.Error(code, out, errOut)
 		}
-		if _, errOut, code := session(t, t.TempDir(), env, "", "hub", "--terminal"); code != 1 || !strings.Contains(errOut, "agent_session") {
-			t.Error(code, errOut)
-		}
-	}
-	if out, _, code := session(t, t.TempDir(), sessionEnv("", ""), "", "hub", "--no-browser"); code != 0 || !strings.Contains(out, "#login=") {
-		t.Error("the user's own terminal:", code, out)
 	}
 }
 

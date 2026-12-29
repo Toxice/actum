@@ -35,7 +35,7 @@ const (
 	linkAnswer = 16 << 10
 )
 
-// How often a waiting request is asked about, with a page open and without; vars so that a test can shorten them.
+// How often a waiting request is asked about, with the app open and without; vars so that a test can shorten them.
 var (
 	watchedPause = 3 * time.Second
 	idlePause    = time.Minute

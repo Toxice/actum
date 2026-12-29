@@ -12,7 +12,7 @@ import (
 
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/hub"
-	"github.com/toxice/actum/internal/hub/look"
+	"github.com/toxice/actum/internal/hub/clean"
 	"github.com/toxice/actum/internal/peers"
 )
 
@@ -56,18 +56,11 @@ func pairAsInviter(ctx context.Context, c *hub.Client, role, asName string, stdi
 	if e != nil {
 		return failErr(e, stderr)
 	}
-	l, print, styled := look.Of(stdout)
 	target := "your teammate"
 	if asName != "" {
 		target = asName
 	}
-	if styled {
-		print("Send this one-time code to " + l.Bold.Render(target) + l.Dim.Render(" (expires in 15 minutes):") + "\n")
-		print("  " + l.Bold.Render(inv.Code) + "\n")
-		print(l.Dim.Render("Waiting for "+target+" to run `actum pair`...") + "\n")
-	} else {
-		fmt.Fprintf(stdout, "Send this one-time code to %s (expires in 15 minutes):\n  %s\nWaiting for %s to run `actum pair`...\n", target, inv.Code, target)
-	}
+	fmt.Fprintf(stdout, "Send this one-time code to %s (expires in 15 minutes):\n  %s\nWaiting for %s to run `actum pair`...\n", target, inv.Code, target)
 
 	// Poll until joiner submits sealed /pair/propose.
 	var view hub.PairView
@@ -91,7 +84,7 @@ func pairAsInviter(ctx context.Context, c *hub.Client, role, asName string, stdi
 		}
 	}
 
-	peerLabel := look.Clean(view.SaidName)
+	peerLabel := clean.Text(view.SaidName)
 	if peerLabel == "" {
 		peerLabel = "teammate"
 	}
@@ -110,12 +103,7 @@ func pairAsInviter(ctx context.Context, c *hub.Client, role, asName string, stdi
 
 	summary := fmt.Sprintf("%s wants to pair for %s as %q (actions: %s; sessions: %s).",
 		localName, view.Project, view.Role, listOrNone(view.Allowed), listOrNone(view.Sessions))
-	if styled {
-		print("\n" + summary + "\n")
-		print("Check code: " + l.Waits.Bold(true).Render(view.Check) + "\n")
-	} else {
-		fmt.Fprintf(stdout, "\n%s\nCheck code: %s\n", summary, view.Check)
-	}
+	fmt.Fprintf(stdout, "\n%s\nCheck code: %s\n", summary, view.Check)
 
 	confirm := promptYesNoReader(reader, stdout, "Compare this code out of band. Confirm? [y/N]: ")
 	res, ce := c.PairConfirmInviter(inv.ID, localName, confirm)
@@ -128,11 +116,7 @@ func pairAsInviter(ctx context.Context, c *hub.Client, role, asName string, stdi
 	}
 
 	if res.State == "waiting_other" {
-		if styled {
-			print(l.Dim.Render("Waiting for "+localName+" to confirm...") + "\n")
-		} else {
-			fmt.Fprintf(stdout, "Waiting for %s to confirm...\n", localName)
-		}
+		fmt.Fprintf(stdout, "Waiting for %s to confirm...\n", localName)
 		for res.State == "waiting_other" {
 			select {
 			case <-ctx.Done():
@@ -152,11 +136,7 @@ func pairAsInviter(ctx context.Context, c *hub.Client, role, asName string, stdi
 		fmt.Fprintln(stdout, "Pairing was not completed ("+res.State+"). Nothing was saved.")
 		return 1
 	}
-	if styled {
-		print(l.Good.Render("✓ ") + "Paired with " + l.Bold.Render(localName) + " for " + l.Bold.Render(res.Project) + "!\n")
-	} else {
-		fmt.Fprintf(stdout, "Paired with %s for %s.\n", localName, res.Project)
-	}
+	fmt.Fprintf(stdout, "Paired with %s for %s.\n", localName, res.Project)
 	return 0
 }
 
@@ -165,12 +145,7 @@ func pairAsJoiner(ctx context.Context, c *hub.Client, rawCode, asName, role stri
 	if e != nil {
 		return failErr(e, stderr)
 	}
-	l, print, styled := look.Of(stdout)
-	if styled {
-		print("Check code: " + l.Waits.Bold(true).Render(view.Check) + "\n")
-	} else {
-		fmt.Fprintf(stdout, "Check code: %s\n", view.Check)
-	}
+	fmt.Fprintf(stdout, "Check code: %s\n", view.Check)
 
 	reader := bufio.NewReader(stdin)
 	confirm := promptYesNoReader(reader, stdout, fmt.Sprintf("Compare this code with %s out of band. Do they match? [y/N]: ", asName))
@@ -184,11 +159,7 @@ func pairAsJoiner(ctx context.Context, c *hub.Client, rawCode, asName, role stri
 	}
 
 	if res.State == "waiting_other" {
-		if styled {
-			print(l.Dim.Render("Waiting for "+asName+" to confirm...") + "\n")
-		} else {
-			fmt.Fprintf(stdout, "Waiting for %s to confirm...\n", asName)
-		}
+		fmt.Fprintf(stdout, "Waiting for %s to confirm...\n", asName)
 		for res.State == "waiting_other" {
 			select {
 			case <-ctx.Done():
@@ -208,11 +179,7 @@ func pairAsJoiner(ctx context.Context, c *hub.Client, rawCode, asName, role stri
 		fmt.Fprintln(stdout, "Pairing was not completed ("+res.State+"). Nothing was saved.")
 		return 1
 	}
-	if styled {
-		print(l.Good.Render("✓ ") + "Paired with " + l.Bold.Render(asName) + " for " + l.Bold.Render(res.Project) + "!\n")
-	} else {
-		fmt.Fprintf(stdout, "Paired with %s for %s.\n", asName, res.Project)
-	}
+	fmt.Fprintf(stdout, "Paired with %s for %s.\n", asName, res.Project)
 	return 0
 }
 
@@ -240,20 +207,12 @@ func cmdUnpair(args []string, stdout, stderr io.Writer) int {
 	if e := c.UnpairProject(pos[0]); e != nil {
 		return failErr(e, stderr)
 	}
-	if l, print, styled := look.Of(stdout); styled {
-		print(l.Good.Render("✓ ") + "Unpaired " + l.Bold.Render(pos[0]) + " from the active project.\n")
-	} else {
-		fmt.Fprintf(stdout, "Unpaired %s from the active project.\n", pos[0])
-	}
+	fmt.Fprintf(stdout, "Unpaired %s from the active project.\n", pos[0])
 	return 0
 }
 
 func promptYesNoReader(r *bufio.Reader, stdout io.Writer, prompt string) bool {
-	if l, print, styled := look.Of(stdout); styled {
-		print(l.Waits.Bold(true).Render(prompt))
-	} else {
-		fmt.Fprint(stdout, prompt)
-	}
+	fmt.Fprint(stdout, prompt)
 	line, _ := r.ReadString('\n')
 	ans := strings.ToLower(strings.TrimSpace(line))
 	return ans == "y" || ans == "yes"

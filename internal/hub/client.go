@@ -1,6 +1,6 @@
 package hub
 
-// The control routes for Go: the commands now, a terminal screen later.
+// The control routes for Go: what the commands use.
 
 import (
 	"bytes"
@@ -86,7 +86,6 @@ func (c *Client) callContext(ctx context.Context, method, path string, in, out a
 		return asError(err)
 	}
 	req.Header.Set("X-Actum-Hub", c.key)
-	req.Header.Set("Origin", c.base) // only /api/login/trade needs it
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -111,30 +110,6 @@ func (c *Client) callContext(ctx context.Context, method, path string, in, out a
 		return got.Error
 	}
 	return errs.New("internal_error", "the hub's answer cannot be read (status "+strconv.Itoa(resp.StatusCode)+")", "check that the hub and this command are the same version")
-}
-
-// Login is a new link to the page.
-func (c *Client) Login() (string, *errs.Error) {
-	var got struct{ Link string }
-	e := c.call("POST", "/api/login", nil, &got)
-	return got.Link, e
-}
-
-// Trade gives a login for a link's code.
-func (c *Client) Trade(code, device string) (string, *errs.Error) {
-	var got struct{ Login string }
-	e := c.call("POST", "/api/login/trade", tradeForm{code, device}, &got)
-	return got.Login, e
-}
-
-func (c *Client) Logins() ([]Login, *errs.Error) {
-	var got struct{ Logins []Login }
-	e := c.call("GET", "/api/logins", nil, &got)
-	return got.Logins, e
-}
-
-func (c *Client) EndLogin(id string) *errs.Error {
-	return c.call("DELETE", "/api/logins/"+url.PathEscape(id), nil, nil)
 }
 
 func (c *Client) State() (State, *errs.Error) {

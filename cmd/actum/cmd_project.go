@@ -15,7 +15,6 @@ import (
 	"github.com/toxice/actum/internal/actumfile"
 	"github.com/toxice/actum/internal/errs"
 	"github.com/toxice/actum/internal/hub"
-	"github.com/toxice/actum/internal/hub/look"
 	"github.com/toxice/actum/internal/peers"
 	"github.com/toxice/actum/internal/relay"
 )
@@ -30,14 +29,13 @@ func cmdUp(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("up", flag.ContinueOnError)
 	file := fs.String("f", "Actumfile", "path to the Actumfile")
 	port := fs.Int("port", 0, "hub control port if starting an in-process hub (default 7717)")
-	noBrowser := fs.Bool("no-browser", true, "do not open a browser window")
 	allowLocal := fs.Bool("allow-insecure-local-relay", false, "allow http:// loopback relay URLs for local dev/testing")
 	pos, code := parseArgs(fs, args, stdout, stderr)
 	if code >= 0 {
 		return code
 	}
 	if len(pos) != 0 {
-		return usageErr(stderr, "usage: actum up [-f Actumfile] [--port N] [--no-browser]")
+		return usageErr(stderr, "usage: actum up [-f Actumfile] [--port N]")
 	}
 	if inAgent() {
 		return failErr(errs.New("agent_session", "actum up cannot run inside a coding-agent session", "run actum up from a terminal of your own"), stderr)
@@ -56,7 +54,7 @@ func cmdUp(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), openSignals...)
 	defer stop()
 
-	c, stopHub, e := dialOrStartHub(ctx, dir, *port, !*noBrowser)
+	c, stopHub, e := dialOrStartHub(ctx, dir, *port)
 	if e != nil {
 		return failErr(e, stderr)
 	}
@@ -90,11 +88,7 @@ func cmdUp(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	printUpBanner(stdout, st, ov.Peers)
 
 	<-ctx.Done()
-	if l, print, styled := look.Of(stdout); styled {
-		print(l.Dim.Render("Stopping "+st.Name+"...") + "\n")
-	} else {
-		fmt.Fprintln(stdout, "Stopping "+st.Name+"...")
-	}
+	fmt.Fprintln(stdout, "Stopping "+st.Name+"...")
 	return 0
 }
 
@@ -166,11 +160,7 @@ func ensureApproved(filePath, hubDir string, opt actumfile.Options, explicit boo
 	}
 	if v.State == actumfile.Unchanged {
 		if explicit {
-			if l, print, styled := look.Of(stdout); styled {
-				print(l.Good.Render("✓ ") + l.Bold.Render(m.File.Project.Name) + l.Dim.Render(" is already approved (no changes).") + "\n")
-			} else {
-				fmt.Fprintln(stdout, m.File.Project.Name+" is already approved (no changes).")
-			}
+			fmt.Fprintln(stdout, m.File.Project.Name+" is already approved (no changes).")
 		}
 		return m, true, 0
 	}
@@ -192,11 +182,7 @@ func ensureApproved(filePath, hubDir string, opt actumfile.Options, explicit boo
 		prompt = "Approve these changes? [y/N]: "
 	}
 	if !promptYesNo(stdin, stdout, prompt) {
-		if l, print, styled := look.Of(stdout); styled {
-			print(l.Dim.Render("Cancelled. Nothing was approved.") + "\n")
-		} else {
-			fmt.Fprintln(stdout, "Cancelled. Nothing was approved.")
-		}
+		fmt.Fprintln(stdout, "Cancelled. Nothing was approved.")
 		return nil, false, 1
 	}
 
@@ -217,21 +203,13 @@ func ensureApproved(filePath, hubDir string, opt actumfile.Options, explicit boo
 		}
 	}
 	if explicit {
-		if l, print, styled := look.Of(stdout); styled {
-			print(l.Good.Render("✓ ") + "Approved " + l.Bold.Render(again.File.Project.Name) + "\n")
-		} else {
-			fmt.Fprintln(stdout, "Approved "+again.File.Project.Name+".")
-		}
+		fmt.Fprintln(stdout, "Approved "+again.File.Project.Name+".")
 	}
 	return again, true, 0
 }
 
 func promptYesNo(stdin io.Reader, stdout io.Writer, prompt string) bool {
-	if l, print, styled := look.Of(stdout); styled {
-		print(l.Waits.Bold(true).Render(prompt))
-	} else {
-		fmt.Fprint(stdout, prompt)
-	}
+	fmt.Fprint(stdout, prompt)
 	if stdin == nil {
 		return false
 	}
@@ -240,7 +218,7 @@ func promptYesNo(stdin io.Reader, stdout io.Writer, prompt string) bool {
 	return ans == "y" || ans == "yes"
 }
 
-func dialOrStartHub(ctx context.Context, dir string, port int, openBrowser bool) (*hub.Client, func() *errs.Error, *errs.Error) {
+func dialOrStartHub(ctx context.Context, dir string, port int) (*hub.Client, func() *errs.Error, *errs.Error) {
 	c, e := hub.Dial(dir)
 	if e == nil {
 		return c, nil, nil
@@ -253,11 +231,8 @@ func dialOrStartHub(ctx context.Context, dir string, port int, openBrowser bool)
 	ran := make(chan *errs.Error, 1)
 	go func() {
 		ran <- hub.Run(hubCtx, hub.Options{
-			Port:    port,
-			Open:    openBrowser,
-			Out:     io.Discard,
-			NoLink:  true,
-			Version: version,
+			Port: port,
+			Out:  io.Discard,
 		})
 	}()
 	stop := func() *errs.Error {
@@ -290,7 +265,6 @@ func dialOrStartHub(ctx context.Context, dir string, port int, openBrowser bool)
 }
 
 func printManifestSummary(w io.Writer, m *actumfile.Manifest) {
-	l, print, styled := look.Of(w)
 	transport := "direct (" + m.File.Transport.URL + ")"
 	if m.File.Transport.Mode == actumfile.ModeRelay {
 		transport = "blind E2E relay (" + m.File.Transport.Relay + ")"
@@ -311,29 +285,15 @@ func printManifestSummary(w io.Writer, m *actumfile.Manifest) {
 	for _, r := range m.File.Roles {
 		roleParts = append(roleParts, fmt.Sprintf("%s (%d actions, %d sessions, %d/hr)", r.Name, len(r.Allow), len(r.Sessions), r.PerHour))
 	}
-	if !styled {
-		fmt.Fprintf(w, "Project:   %s (%s)\n", m.File.Project.Name, m.Root)
-		fmt.Fprintf(w, "Transport: %s\n", transport)
-		fmt.Fprintf(w, "Tools:     %s\n", toolsLine)
-		fmt.Fprintf(w, "Roles:     %s\n", strings.Join(roleParts, ", "))
-		return
-	}
-	var b strings.Builder
-	b.WriteString(l.Mark() + " " + l.Bold.Render(m.File.Project.Name) + " " + l.Dim.Render("("+m.Root+")") + "\n")
-	b.WriteString("  " + l.Dim.Render("Transport: ") + transport + "\n")
-	b.WriteString("  " + l.Dim.Render("Tools:     ") + toolsLine + "\n")
-	b.WriteString("  " + l.Dim.Render("Roles:     ") + strings.Join(roleParts, ", ") + "\n")
-	print(b.String())
+	fmt.Fprintf(w, "Project:   %s (%s)\n", m.File.Project.Name, m.Root)
+	fmt.Fprintf(w, "Transport: %s\n", transport)
+	fmt.Fprintf(w, "Tools:     %s\n", toolsLine)
+	fmt.Fprintf(w, "Roles:     %s\n", strings.Join(roleParts, ", "))
 }
 
 func printManifestDiff(w io.Writer, m *actumfile.Manifest, d actumfile.Diff, book *hub.Book) {
-	l, print, styled := look.Of(w)
 	var b strings.Builder
-	if styled {
-		b.WriteString(l.Waits.Bold(true).Render("Actumfile or .act files changed since last approval") + " " + l.Dim.Render("("+m.File.Project.Name+")") + "\n")
-	} else {
-		fmt.Fprintf(&b, "Actumfile or .act files changed since last approval (%s):\n", m.File.Project.Name)
-	}
+	fmt.Fprintf(&b, "Actumfile or .act files changed since last approval (%s):\n", m.File.Project.Name)
 	if len(d.Perms) > 0 {
 		b.WriteString("  Permission changes:\n")
 		for _, c := range d.Perms {
@@ -367,11 +327,7 @@ func printManifestDiff(w io.Writer, m *actumfile.Manifest, d actumfile.Diff, boo
 			fmt.Fprintf(&b, "  Affected teammates:  %s\n", strings.Join(affected, ", "))
 		}
 	}
-	if styled {
-		print(b.String())
-	} else {
-		fmt.Fprint(w, b.String())
-	}
+	fmt.Fprint(w, b.String())
 }
 
 func printUpBanner(w io.Writer, st hub.ProjectStatus, peersList []hub.ProjectPeer) {
@@ -391,28 +347,16 @@ func printUpBanner(w io.Writer, st hub.ProjectStatus, peersList []hub.ProjectPee
 	if len(peerParts) > 0 {
 		peerNote = " Paired: " + strings.Join(peerParts, ", ") + "."
 	}
-	if l, print, styled := look.Of(w); styled {
-		print(l.Good.Render("✓ ") + l.Bold.Render(st.Name) + " up. " + l.Dim.Render(relayNote+peerNote+" Ctrl+C to stop.") + "\n")
-		return
-	}
+
 	fmt.Fprintf(w, "%s up. %s%s Ctrl+C to stop.\n", st.Name, relayNote, peerNote)
 }
 
 func printProjectOverview(w io.Writer, ov hub.ProjectOverview) {
-	l, print, styled := look.Of(w)
 	var b strings.Builder
 	if !ov.Active {
-		if styled {
-			b.WriteString(l.Mark() + " " + l.Dim.Render("No active Actumfile project.") + "\n")
-		} else {
-			b.WriteString("No active Actumfile project.\n")
-		}
+		b.WriteString("No active Actumfile project.\n")
 	} else {
-		if styled {
-			b.WriteString(l.Mark() + " " + l.Bold.Render(ov.Name) + " " + l.Dim.Render("("+ov.Root+")") + "\n")
-		} else {
-			fmt.Fprintf(&b, "Project:  %s (%s)\n", ov.Name, ov.Root)
-		}
+		fmt.Fprintf(&b, "Project:  %s (%s)\n", ov.Name, ov.Root)
 		if ov.Mode == actumfile.ModeRelay {
 			line := fmt.Sprintf("%s (%s)", ov.RelayState, ov.RelayURL)
 			if ov.RelayError != "" && ov.RelayState != relay.StateConnected {
@@ -458,9 +402,5 @@ func printProjectOverview(w io.Writer, ov hub.ProjectOverview) {
 			fmt.Fprintf(&b, "  %-16s %-12s %-8s %s\n", s.Name, s.Agent, s.Status, folder)
 		}
 	}
-	if styled {
-		print(b.String())
-	} else {
-		fmt.Fprint(w, b.String())
-	}
+	fmt.Fprint(w, b.String())
 }

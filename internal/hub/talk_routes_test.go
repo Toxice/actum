@@ -21,13 +21,13 @@ var talkRoutes = [][2]string{
 	{"POST", "/api/talks/x/refuse"}, {"POST", "/api/talks/x/pause"}, {"POST", "/api/talks/x/go_on"}, {"POST", "/api/talks/x/write"}, {"POST", "/api/talks/x/delivery"},
 }
 
-func TestTalkRoutesNeedALogin(t *testing.T) {
+func TestTalkRoutesNeedTheKey(t *testing.T) {
 	t.Parallel()
 	c := newControlRig(t)
 	key := c.connected("dana", 0, "echo")
 	for _, r := range talkRoutes {
-		c.want(401, r[0], r[1], "{}", "X-Actum-Login", "")
-		c.want(401, r[0], r[1], "{}", "X-Actum-Login", "wrong")
+		c.want(401, r[0], r[1], "{}", "X-Actum-Hub", "")
+		c.want(401, r[0], r[1], "{}", "X-Actum-Hub", "wrong")
 		if got := c.do(r[0], r[1], key, "{}"); got.status != 404 {
 			t.Error("the agents' door:", r, got.status, got.body)
 		}
@@ -302,7 +302,7 @@ func TestWaitLetsGo(t *testing.T) {
 }
 
 func TestWaitEndsWithTheHub(t *testing.T) {
-	dir, _ := hubDir(t)
+	dir := hubDir(t)
 	t.Chdir(t.TempDir())
 	r := start(t, dir, Options{})
 	c := r.client()
@@ -332,7 +332,7 @@ func TestWaitEndsWithTheHub(t *testing.T) {
 }
 
 func TestHubWithoutAgents(t *testing.T) {
-	dir, _ := hubDir(t)
+	dir := hubDir(t)
 	t.Chdir(t.TempDir())
 	r := start(t, dir, Options{})
 	s, e := r.client().State()

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/hub/look"
 	"github.com/toxice/actum/internal/relay"
 )
 
@@ -103,11 +102,7 @@ func cmdRelay(args []string, stdout, stderr io.Writer) int {
 		close(failed)
 	}()
 
-	if l, print, styled := look.Of(stdout); styled {
-		print(l.Good.Render("✓ ") + l.Bold.Render("Actum relay") + " listening on " + l.Bold.Render(ln.Addr().String()) + " " + l.Dim.Render("("+pub+"). Ctrl+C to stop.") + "\n")
-	} else {
-		fmt.Fprintf(stdout, "Actum relay listening on %s (%s). Ctrl+C to stop.\n", ln.Addr().String(), pub)
-	}
+	fmt.Fprintf(stdout, "Actum relay listening on %s (%s). Ctrl+C to stop.\n", ln.Addr().String(), pub)
 
 	select {
 	case <-ctx.Done():

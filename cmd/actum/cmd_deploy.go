@@ -9,7 +9,6 @@ import (
 
 	"github.com/toxice/actum/internal/deploy"
 	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/hub/look"
 )
 
 // cmdDeploy checks the program, writes a Dockerfile if there is none, prints the Railway steps, and runs
@@ -44,19 +43,8 @@ func cmdDeploy(args []string, stdout, stderr io.Writer) int {
 		wrote = append([]string{"Dockerfile"}, ignored...)
 	}
 	upOut := stdout
-	l, print, styled := look.Of(stdout)
 	if *asJSON {
 		upOut = stderr // stdout carries the JSON record only
-	} else if styled {
-		if wroteDocker {
-			print(l.Good.Render("✓ ") + "wrote " + l.Bold.Render("Dockerfile") + "\n")
-		} else {
-			print(l.Faint.Render("· ") + l.Dim.Render("kept the existing Dockerfile") + "\n")
-		}
-		for _, name := range ignored {
-			print(l.Good.Render("✓ ") + "wrote " + l.Bold.Render(name) + "\n")
-		}
-		print(l.Dim.Render(deploy.Instructions(p)))
 	} else {
 		if wroteDocker {
 			fmt.Fprintln(stdout, "wrote Dockerfile")
@@ -83,11 +71,7 @@ func cmdDeploy(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if !found {
-		if styled {
-			print(l.Dim.Render("install the Railway CLI, then run: ") + l.Bold.Render("railway up") + "\n")
-		} else {
-			fmt.Fprintln(stdout, "install the Railway CLI, then run: railway up")
-		}
+		fmt.Fprintln(stdout, "install the Railway CLI, then run: railway up")
 	}
 	return 0
 }

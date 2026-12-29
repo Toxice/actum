@@ -16,7 +16,6 @@ import (
 
 	"github.com/toxice/actum/internal/bridge"
 	"github.com/toxice/actum/internal/disk"
-	"github.com/toxice/actum/internal/hub/look"
 )
 
 type agentSetup struct {
@@ -45,15 +44,9 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 	if err != nil {
 		return sessionFailed(asErr(err), stderr)
 	}
-	el, eprint, estyled := look.Of(stderr)
 	if !*remove { // the skills call actum by name, so the name must lead here
 		if problem := onPath(self); problem != "" {
-			if estyled {
-				eprint(el.Bad.Bold(true).Render("✗ No changes made: ") + problem + ".\n" +
-					el.Dim.Render("Put "+filepath.Dir(self)+" first on PATH, or replace the old actum binary, then run setup again.") + "\n")
-			} else {
-				fmt.Fprintf(stderr, "No changes made: %s.\nPut %s first on PATH, or replace the old actum binary, then run setup again.\n", problem, filepath.Dir(self))
-			}
+			fmt.Fprintf(stderr, "No changes made: %s.\nPut %s first on PATH, or replace the old actum binary, then run setup again.\n", problem, filepath.Dir(self))
 			return 1
 		}
 	}
@@ -100,11 +93,7 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 		}
 		if a.check != nil {
 			if err := a.check(); err != nil {
-				if estyled {
-					eprint(el.Dim.Render("· ") + el.Bold.Render(a.name) + el.Dim.Render(" is skipped: "+err.Error()+".") + "\n")
-				} else {
-					fmt.Fprintf(stderr, "%s is skipped: %v.\n", a.name, err)
-				}
+				fmt.Fprintf(stderr, "%s is skipped: %v.\n", a.name, err)
 				code = 1
 				continue
 			}
@@ -116,13 +105,8 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 		return max(code, 0)
 	}
 
-	l, print, styled := look.Of(stdout)
 	section := func(title string) {
-		if styled {
-			print(l.Dim.Render(title) + "\n")
-		} else {
-			fmt.Fprintln(stdout, title)
-		}
+		fmt.Fprintln(stdout, title)
 	}
 	files := bridge.PluginFiles(self)
 	names := slices.Sorted(maps.Keys(files))
@@ -195,11 +179,7 @@ next:
 			cmd := exec.Command(a.path, c...)
 			cmd.Stdout, cmd.Stderr = stdout, stderr
 			if err := cmd.Run(); err != nil {
-				if estyled {
-					eprint(el.Bad.Bold(true).Render("✗ failed: ") + commandLine(a.program, c) + " " + el.Dim.Render("("+err.Error()+")") + "\n")
-				} else {
-					fmt.Fprintf(stderr, "failed: %s (%v)\n", commandLine(a.program, c), err)
-				}
+				fmt.Fprintf(stderr, "failed: %s (%v)\n", commandLine(a.program, c), err)
 				code, failed = 1, true
 				if !*remove { // the next command needs this one; a removal tries them all
 					break
@@ -218,11 +198,7 @@ next:
 		next = append(next, a.after)
 	}
 	if len(next) > 0 {
-		if styled {
-			print(l.Good.Bold(true).Render("✓ Done.") + " " + l.Dim.Render("What you do next:") + "\n")
-		} else {
-			fmt.Fprintln(stdout, "Done. What you do next:")
-		}
+		fmt.Fprintln(stdout, "Done. What you do next:")
 		for _, line := range next {
 			fmt.Fprintln(stdout, "  "+line)
 		}

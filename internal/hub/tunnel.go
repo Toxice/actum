@@ -19,7 +19,7 @@ import (
 	"github.com/toxice/actum/internal/a2a"
 	"github.com/toxice/actum/internal/disk"
 	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/hub/look"
+	"github.com/toxice/actum/internal/hub/clean"
 )
 
 // Vars so that the tests can shorten them; they are set before a hub opens.
@@ -297,7 +297,7 @@ func (h *Hub) tunnel(ctx context.Context) (address string, ended <-chan struct{}
 	}
 	why := "cloudflared gave no address"
 	if out.lastErr != "" {
-		why += ": " + plain(look.Clean(out.lastErr), 200)
+		why += ": " + plain(clean.Text(out.lastErr), 200)
 	}
 	return fail(why)
 }

@@ -245,7 +245,7 @@ func TestOpenClosesOnEveryWayOut(t *testing.T) {
 	f = &openFake{door: "https://hub.invalid", states: 1, broken: -1}
 	out, errOut = lockedBuffer{}, lockedBuffer{}
 	got := keepOpen(context.Background(), f, "", &out, &errOut)
-	if got != 1 || f.did() != "opened shut" || !strings.Contains(errOut.String(), "may still be open") || !strings.Contains(errOut.String(), "actum hub --terminal") {
+	if got != 1 || f.did() != "opened shut" || !strings.Contains(errOut.String(), "may still be open") || !strings.Contains(errOut.String(), "stop the hub to be sure") {
 		t.Fatal(got, f.did(), errOut.String())
 	}
 

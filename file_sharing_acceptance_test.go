@@ -59,7 +59,7 @@ func TestFileSharingLocalSameLaptopEndToEnd(t *testing.T) {
 	port := freePortPair(t)
 	baseEnv := []string{"ACTUM_HUB_DIR=" + hubDir}
 
-	_, _, hubW := startCmdLines(t, baseEnv, workDir, "hub", "--no-browser", "--port", fmt.Sprintf("%d", port))
+	_, _, hubW := startCmdLines(t, baseEnv, workDir, "hub", "--port", fmt.Sprintf("%d", port))
 	hubW.waitMatch(t, regexp.MustCompile(`Hub: http://127\.0\.0\.1:`), 10*time.Second)
 
 	c := dialHubWait(t, hubDir, 10*time.Second)

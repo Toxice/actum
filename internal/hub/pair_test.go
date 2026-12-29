@@ -388,7 +388,6 @@ func TestProjectAndPairingControlAPIRoundTrip(t *testing.T) {
 	_, relayTS := startTestRelay(t)
 	h := newTestHub(t)
 	h.key = token()
-	h.logins, _ = OpenLogins(h.dir, h.now)
 
 	// Start control HTTP test server.
 	ctlTS := httptest.NewServer(h.control())

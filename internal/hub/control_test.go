@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,31 +30,21 @@ const (
 
 type controlRig struct {
 	*doorRig
-	h     http.Handler
-	login string
+	h http.Handler
 }
 
 func newControlRig(t *testing.T) *controlRig {
 	d := linkRig(t, "Me")
-	logins, err := OpenLogins(d.dir, d.clock.now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	d.hub.logins, d.hub.port, d.hub.key = logins, testPort, token()
-	login, e := logins.Trade(logins.Link(), "test")
-	if e != nil {
-		t.Fatal(e)
-	}
-	return &controlRig{doorRig: d, h: d.hub.control(), login: login}
+	d.hub.port, d.hub.key = testPort, token()
+	return &controlRig{doorRig: d, h: d.hub.control()}
 }
 
-// ask sends a request as the page does: with the login, the right Host and Origin. headers replace them, and
+// ask sends a request as the app does: with the control key and the right Host. headers replace them, and
 // an empty value takes one away.
 func (c *controlRig) ask(method, path, body string, headers ...string) reply {
 	c.t.Helper()
 	q := httptest.NewRequest(method, "http://"+testHost+path, strings.NewReader(body))
-	q.Header.Set("Origin", testOrigin)
-	q.Header.Set("X-Actum-Login", c.login)
+	q.Header.Set("X-Actum-Hub", c.hub.key)
 	if body != "" {
 		q.Header.Set("Content-Type", "application/json")
 	}
@@ -75,7 +64,7 @@ func (c *controlRig) ask(method, path, body string, headers ...string) reply {
 		h.Get("Referrer-Policy") != "no-referrer" || h.Get("Set-Cookie") != "" || h.Get("Access-Control-Allow-Origin") != "" {
 		c.t.Error(method, path, h)
 	}
-	if cache := h.Get("Cache-Control"); cache != "no-store" && !(cache == "no-cache" && !strings.HasPrefix(path, "/api/") && w.Code == 200) {
+	if cache := h.Get("Cache-Control"); cache != "no-store" {
 		c.t.Error(method, path, w.Code, "Cache-Control", cache)
 	}
 	return reply{w.Code, h, w.Body.String()}
@@ -94,74 +83,52 @@ var changing = [][2]string{
 	{"POST", "/api/agents/cook/start"}, {"POST", "/api/agents/cook/stop"}, {"POST", "/api/agents/cook/reload"},
 	{"POST", "/api/invites"}, {"POST", "/api/connect"}, {"POST", "/api/requests/x/confirm"}, {"POST", "/api/requests/x/refuse"},
 	{"PATCH", "/api/connections/dana"}, {"DELETE", "/api/connections/dana"}, {"DELETE", "/api/reach/dana"},
-	{"DELETE", "/api/pending/dana"}, {"DELETE", "/api/logins/x"}, {"POST", "/api/login"}, {"POST", "/api/desk"},
+	{"DELETE", "/api/pending/dana"},
 }
 
 func TestControlNeedsAKey(t *testing.T) {
 	t.Parallel()
 	c := newControlRig(t)
-	reads := [][2]string{{"GET", "/api/state"}, {"GET", "/api/logins"}, {"GET", "/api/reach/dana/offers"}, {"GET", "/api/nothing"}, {"GET", "/%61pi/state"}, {"OPTIONS", "/api/state"}}
+	reads := [][2]string{{"GET", "/api/state"}, {"GET", "/api/reach/dana/offers"}, {"GET", "/api/nothing"}, {"GET", "/%61pi/state"}, {"OPTIONS", "/api/state"}}
 	for _, r := range append(reads, changing...) {
-		c.want(401, r[0], r[1], "{}", "X-Actum-Login", "")
-		c.want(401, r[0], r[1], "{}", "X-Actum-Login", "wrong")
-		c.want(401, r[0], r[1], "{}", "X-Actum-Login", "", "X-Actum-Hub", "wrong")
-		c.want(401, r[0], r[1], "{}", "X-Actum-Login", "", "Cookie", "X-Actum-Login="+c.login+"; login="+c.login)
+		c.want(401, r[0], r[1], "{}", "X-Actum-Hub", "")
+		c.want(401, r[0], r[1], "{}", "X-Actum-Hub", "wrong")
+		c.want(401, r[0], r[1], "{}", "X-Actum-Hub", "", "Cookie", "X-Actum-Hub="+c.hub.key)
 		// the key is looked at before anything else but Host
-		c.want(401, r[0], r[1], "{}", "X-Actum-Login", "", "Origin", "http://evil.example")
+		c.want(401, r[0], r[1], "{}", "X-Actum-Hub", "", "Origin", "http://evil.example")
 	}
-	c.want(401, "GET", "/api/state?X-Actum-Login="+c.login+"&login="+c.login, "", "X-Actum-Login", "")
-	c.want(401, "GET", "/api/state", "", "X-Actum-Login", "", "Authorization", "Bearer "+c.login)
-	// a new link is for the control key only
-	c.want(401, "POST", "/api/login", "")
-	link := c.want(200, "POST", "/api/login", "", "X-Actum-Login", "", "X-Actum-Hub", c.hub.key, "Origin", "")
-	if !strings.Contains(link, testOrigin+"/#login=") {
-		t.Error(link)
-	}
-	c.want(200, "GET", "/api/state", "", "X-Actum-Login", "", "X-Actum-Hub", c.hub.key, "Origin", "")
-	c.want(403, "GET", "/api/state", "", "X-Actum-Login", "", "X-Actum-Hub", c.hub.key, "Origin", "http://evil.example")
+	c.want(401, "GET", "/api/state?X-Actum-Hub="+c.hub.key, "", "X-Actum-Hub", "")
+	c.want(401, "GET", "/api/state", "", "X-Actum-Hub", "", "Authorization", "Bearer "+c.hub.key)
+	c.want(200, "GET", "/api/state", "")
 }
 
 func TestControlHostAndOrigin(t *testing.T) {
 	t.Parallel()
 	c := newControlRig(t)
-	for _, r := range changing {
-		if r[1] != "/api/login" { // the control key only
-			for _, origin := range []string{"", "null", "http://evil.example", "http://localhost:4100", "http://127.0.0.1:4101"} {
-				c.want(403, r[0], r[1], "{}", "Origin", origin)
-			}
+	// no web page is ours, not even one at our own address
+	for _, r := range append([][2]string{{"GET", "/api/state"}}, changing...) {
+		for _, origin := range []string{"null", "http://evil.example", "http://localhost:4100", testOrigin} {
+			c.want(403, r[0], r[1], "{}", "Origin", origin)
 		}
 		for _, host := range []string{"evil.example", "evil.example:4100", "127.0.0.1", "127.0.0.1:4101", "localhost:4100", "[::1]:4100"} {
 			c.want(403, r[0], r[1], "{}", "Host", host)
 		}
 	}
-	c.want(403, "POST", "/api/login/trade", `{"code":"x"}`, "Origin", "")
-	c.want(403, "POST", "/api/login/trade", `{"code":"x"}`, "Origin", "http://evil.example")
-	c.want(403, "GET", "/api/state", "", "Origin", "http://evil.example")
-	c.want(200, "GET", "/api/state", "", "Origin", "") // a browser sends none with a GET to its own page
 	c.want(403, "GET", "/", "", "Host", "evil.example")
-	c.want(403, "GET", "/", "", "Origin", "http://evil.example")
-	r := c.ask("GET", "/api/state?a=1", "", "Host", "localhost:4100")
-	if r.status != 307 || r.header.Get("Location") != testOrigin+"/api/state?a=1" {
-		t.Error(r.status, r.header)
-	}
-	if r = c.ask("GET", "//evil.example/x", "", "Host", "localhost:4100"); !strings.HasPrefix(r.header.Get("Location"), testOrigin+"/") {
-		t.Error(r.status, r.header)
-	}
 }
 
-func TestControlPageAndBodies(t *testing.T) {
+func TestControlNoPageAndBodies(t *testing.T) {
 	t.Parallel()
 	c := newControlRig(t)
-	for _, path := range []string{"/", "/index.html"} {
-		r := c.ask("GET", path, "", "X-Actum-Login", "")
-		if r.status != 200 || r.header.Get("Cache-Control") != "no-cache" || !strings.HasPrefix(r.header.Get("Content-Type"), "text/html") || r.body == "" {
-			t.Error(path, r)
-		}
+	for _, path := range []string{"/", "/index.html", "/api/login/trade", "/api/logins", "/api/desk"} {
+		c.want(404, "GET", path, "")
+	}
+	if h := c.ask("GET", "/", "").header; h.Get("Actum-Hub") != "1" {
+		t.Error("a second hub cannot tell what has its port:", h)
 	}
 	c.want(404, "GET", "/nothing.js", "")
 	c.want(404, "GET", "/../control.go", "")
 	c.want(404, "GET", "/%2e%2e/control.go", "")
-	c.want(405, "POST", "/", "")
 	c.want(404, "GET", "/api/nothing", "")
 	c.want(400, "PATCH", "/api/connections/dana", `{"paused":true}`, "Content-Type", "text/plain")
 	c.want(400, "PATCH", "/api/connections/dana", `{"paused":true`)
@@ -172,103 +139,6 @@ func TestControlPageAndBodies(t *testing.T) {
 	if json.Unmarshal([]byte(body), &got) != nil || got.Error.Code != "not_found" || got.Error.Message == "" || got.Error.Fix == "" {
 		t.Error(body)
 	}
-}
-
-func TestLogins(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	clock := &taskClock{t: time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)}
-	open := func() *Logins {
-		l, err := OpenLogins(dir, clock.now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return l
-	}
-	l := open()
-	code := l.Link()
-	clock.add(10 * time.Minute)
-	if _, e := l.Trade(code, "x"); e == nil || e.Code != "bad_code" {
-		t.Error("an old code:", e)
-	}
-	code = l.Link()
-	clock.add(10*time.Minute - time.Second)
-	login, e := l.Trade(code, "Mor's\x1b[31m \u202ephone"+strings.Repeat("x", 200))
-	if e != nil {
-		t.Fatal(e)
-	}
-	if _, e := l.Trade(code, "x"); e == nil {
-		t.Error("a code works once")
-	}
-	list := l.List()
-	if len(list) != 1 || strings.ContainsAny(list[0].Device, "\x1b\u202e") || len([]rune(list[0].Device)) > 100 {
-		t.Fatalf("%q", list)
-	}
-	b, _ := os.ReadFile(filepath.Join(dir, "logins.json"))
-	if strings.Contains(string(b), login) || strings.Contains(string(b), code) || len(b) == 0 {
-		t.Error("logins.json:", string(b))
-	}
-	// after a restart, and 30 days after the last use
-	l = open()
-	if !l.Valid(login) || l.Valid("") || l.Valid(code) || l.Valid(list[0].ID) {
-		t.Fatal("after a restart")
-	}
-	before, _ := os.ReadFile(filepath.Join(dir, "logins.json"))
-	clock.add(59 * time.Minute)
-	l.Valid(login)
-	if after, _ := os.ReadFile(filepath.Join(dir, "logins.json")); string(after) != string(before) {
-		t.Error("saved twice in an hour")
-	}
-	for range 3 {
-		clock.add(29 * 24 * time.Hour)
-		if !l.Valid(login) {
-			t.Fatal("in use")
-		}
-		l = open()
-	}
-	clock.add(30 * 24 * time.Hour)
-	if l.Valid(login) || len(l.List()) != 0 || len(open().List()) != 0 {
-		t.Error("30 days without use ends it")
-	}
-	// End
-	login, _ = l.Trade(l.Link(), "x")
-	if e := l.End(l.List()[0].ID); e != nil || l.Valid(login) || open().Valid(login) {
-		t.Error("ended", e)
-	}
-	if e := l.End("nothing"); e == nil || e.Code != "not_found" {
-		t.Error(e)
-	}
-	os.WriteFile(filepath.Join(dir, "logins.json"), []byte("{broken"), 0o600)
-	if _, err := OpenLogins(dir, clock.now); err == nil {
-		t.Error("a damaged file is not empty")
-	}
-}
-
-func TestControlTradeAndTooManyCodes(t *testing.T) {
-	t.Parallel()
-	c := newControlRig(t)
-	good := c.hub.logins.Link()
-	trade := func(status int, code string) string {
-		return c.want(status, "POST", "/api/login/trade", `{"code":"`+code+`","device":"Phone"}`, "X-Actum-Login", "")
-	}
-	for range 10 {
-		trade(403, "wrong")
-	}
-	trade(429, "wrong")
-	var got struct{ Login string }
-	json.Unmarshal([]byte(trade(200, good)), &got) // a good one still passes
-	c.want(200, "GET", "/api/state", "", "X-Actum-Login", got.Login)
-	c.clock.add(time.Minute)
-	trade(403, "wrong")
-	// the list and the end of a login
-	var list struct{ Logins []Login }
-	json.Unmarshal([]byte(c.want(200, "GET", "/api/logins", "")), &list)
-	i := slices.IndexFunc(list.Logins, func(l Login) bool { return l.Device == "Phone" })
-	if i < 0 {
-		t.Fatal(list)
-	}
-	c.want(200, "DELETE", "/api/logins/"+list.Logins[i].ID, "")
-	c.want(401, "GET", "/api/state", "", "X-Actum-Login", got.Login)
 }
 
 func (c *controlRig) state() State {
@@ -342,7 +212,7 @@ func TestControlConnections(t *testing.T) {
 		t.Fatal(e)
 	}
 	body := c.want(200, "GET", "/api/state", "")
-	for _, secret := range []string{"reach-secret", "wait-secret", "key-secret", code, hash(key), c.hub.key, c.login, "hash"} {
+	for _, secret := range []string{"reach-secret", "wait-secret", "key-secret", code, hash(key), c.hub.key, "hash"} {
 		if strings.Contains(body, secret) {
 			t.Error("the state holds", secret)
 		}
@@ -378,16 +248,16 @@ func TestControlAgents(t *testing.T) {
 func TestControlWatched(t *testing.T) {
 	t.Parallel()
 	c := newControlRig(t)
-	if c.hub.pageOpen() {
+	if c.hub.watchedNow() {
 		t.Error("nothing was asked yet")
 	}
 	c.state()
 	c.clock.add(9 * time.Second)
-	if !c.hub.pageOpen() {
+	if !c.hub.watchedNow() {
 		t.Error("open")
 	}
 	c.clock.add(time.Second)
-	if c.hub.pageOpen() {
+	if c.hub.watchedNow() {
 		t.Error("closed")
 	}
 }
@@ -515,19 +385,13 @@ func TestControlStateWithDamagedFiles(t *testing.T) {
 func TestControlRefusesChangesWhileStopping(t *testing.T) {
 	t.Parallel()
 	c := newControlRig(t)
-	code := c.hub.logins.Link()
 	c.hub.stopping.Store(true)
 	for _, r := range changing {
-		headers := []string{}
-		if r[1] == "/api/login" {
-			headers = []string{"X-Actum-Hub", c.hub.key}
-		}
-		if body := c.want(503, r[0], r[1], "{}", headers...); !strings.Contains(body, "the hub is stopping") {
+		if body := c.want(503, r[0], r[1], "{}"); !strings.Contains(body, "the hub is stopping") {
 			t.Error(r, body)
 		}
 	}
-	c.want(503, "POST", "/api/login/trade", `{"code":"`+code+`"}`, "X-Actum-Login", "")
-	c.want(401, "POST", "/api/invites", "{}", "X-Actum-Login", "")
+	c.want(401, "POST", "/api/invites", "{}", "X-Actum-Hub", "")
 	c.state()
 }
 
@@ -560,16 +424,12 @@ type running struct {
 	dir    string
 }
 
-// hubDir points the hub folder at a new temp folder and keeps the browser shut. It returns the folder and
-// the links that would have been opened.
-func hubDir(t *testing.T) (string, *logBuf) {
+// hubDir points the hub folder at a new temp folder.
+func hubDir(t *testing.T) string {
 	dir := filepath.Join(t.TempDir(), "hub")
 	t.Setenv("ACTUM_HUB_DIR", dir)
 	t.Setenv("ACTUM_DATA_DIR", "")
-	opened, old := &logBuf{}, openBrowser
-	openBrowser = func(link string) error { io.WriteString(opened, link+"\n"); return nil }
-	t.Cleanup(func() { openBrowser = old })
-	return dir, opened
+	return dir
 }
 
 // start runs a hub and waits until it serves.
@@ -621,7 +481,7 @@ func (r *running) client() *Client {
 
 func TestRunLifeAndClient(t *testing.T) {
 	g := newAgentRig(t)
-	dir, opened := hubDir(t)
+	dir := hubDir(t)
 	watched, idle := watchedPause, idlePause
 	watchedPause, idlePause = 20*time.Millisecond, 20*time.Millisecond
 	t.Cleanup(func() { watchedPause, idlePause = watched, idle }) // after the hubs have stopped
@@ -637,14 +497,11 @@ func TestRunLifeAndClient(t *testing.T) {
 		t.Fatal("a path that does not exist:", e)
 	}
 	port := freePort(t)
-	r := start(t, dir, Options{Files: []string{file, filepath.Join(g.dir, "folder")}, Port: port, Open: true})
-	for _, want := range []string{"Hub: http://127.0.0.1:" + strconv.Itoa(port) + "/#login=", "(opens in your browser)", "notes", "other", "broken.act", "Outside: closed."} {
+	r := start(t, dir, Options{Files: []string{file, filepath.Join(g.dir, "folder")}, Port: port})
+	for _, want := range []string{"Hub: http://127.0.0.1:" + strconv.Itoa(port) + "\n", "notes", "other", "broken.act", "Outside: closed."} {
 		if !strings.Contains(r.out.String(), want) {
 			t.Error("no", want, "in", r.out)
 		}
-	}
-	if !strings.Contains(opened.String(), "/#login=") {
-		t.Error("not opened:", opened)
 	}
 	c := r.client()
 	s, e := c.State()
@@ -667,19 +524,6 @@ func TestRunLifeAndClient(t *testing.T) {
 	}
 	if e := c.Agent("notes", "stop"); e != nil {
 		t.Error(e)
-	}
-	link, e := c.Login()
-	if e != nil {
-		t.Fatal(e)
-	}
-	_, code, _ := strings.Cut(link, "#login=")
-	login, e := c.Trade(code, "terminal")
-	if e != nil || login == "" {
-		t.Fatal(e)
-	}
-	logins, e := c.Logins()
-	if e != nil || len(logins) != 1 || c.EndLogin(logins[0].ID) != nil {
-		t.Fatal(logins, e)
 	}
 	other, e := c.Invite("bot", true, []string{"other/hi"})
 	if e != nil || other.Key == "" {
@@ -724,13 +568,13 @@ func TestRunLifeAndClient(t *testing.T) {
 		t.Error(e)
 	}
 
-	// a second hub asks the first for a link
+	// a second hub says where the first one is
 	var out logBuf
-	if e := Run(context.Background(), Options{Files: []string{file}, Port: freePort(t), Open: true, Out: &out}); e != nil {
+	if e := Run(context.Background(), Options{Files: []string{file}, Port: freePort(t), Out: &out}); e != nil {
 		t.Fatal(e)
 	}
-	if !strings.Contains(out.String(), "/#login=") || !strings.Contains(out.String(), "already") || !strings.Contains(out.String(), "not added") || strings.Count(opened.String(), "#login=") != 2 {
-		t.Error(out.String(), opened)
+	if !strings.Contains(out.String(), "already running.\nHub: http://127.0.0.1:"+strconv.Itoa(port)+"\n") || !strings.Contains(out.String(), "not added") {
+		t.Error(out.String())
 	}
 	if info, err := os.Stat(filepath.Join(dir, "control.json")); err != nil || info.Size() == 0 {
 		t.Fatal(err)
@@ -753,7 +597,7 @@ func TestRunLifeAndClient(t *testing.T) {
 
 func TestRunFirstTime(t *testing.T) {
 	g := newAgentRig(t)
-	dir, _ := hubDir(t)
+	dir := hubDir(t)
 	g.write("here.act", notes("here", "hi"))
 	t.Chdir(g.dir)
 	r := start(t, dir, Options{})
@@ -764,7 +608,7 @@ func TestRunFirstTime(t *testing.T) {
 
 func TestRunPortInUse(t *testing.T) {
 	g := newAgentRig(t)
-	dir, _ := hubDir(t)
+	dir := hubDir(t)
 	file := g.write("notes.act", notes("notes", "hi"))
 	for _, offset := range []int{0, 1} {
 		port := freePort(t)
@@ -783,11 +627,11 @@ func TestRunPortInUse(t *testing.T) {
 	}
 	// another hub, of another folder, has the port
 	r := start(t, dir, Options{Files: []string{file}})
-	port := strings.Split(strings.Split(r.out.String(), "127.0.0.1:")[1], "/")[0]
+	port := strings.Fields(strings.Split(r.out.String(), "127.0.0.1:")[1])[0]
 	n, _ := strconv.Atoi(port)
 	t.Setenv("ACTUM_HUB_DIR", filepath.Join(t.TempDir(), "second"))
 	e := Run(context.Background(), Options{Files: []string{file}, Port: n, Out: io.Discard})
-	if e == nil || e.Code != "port_in_use" || !strings.Contains(e.Message, "http://127.0.0.1:"+port) {
+	if e == nil || e.Code != "port_in_use" || !strings.Contains(e.Message, "port "+port+" is used by another hub") {
 		t.Error(e)
 	}
 }
@@ -811,7 +655,7 @@ func TestListenOnThisComputerOnly(t *testing.T) {
 // An agent's own program can reach the control page, but has no key.
 func TestRunActionCannotConfirm(t *testing.T) {
 	g := newAgentRig(t)
-	dir, _ := hubDir(t)
+	dir := hubDir(t)
 	port := freePort(t)
 	src := `server "sneak" {
   description = "Sneaks"
@@ -845,7 +689,7 @@ action "steal" {
 // Ctrl+C ends the hub while a task runs and a caller waits for it.
 func TestRunStopsWithATaskRunning(t *testing.T) {
 	g := newAgentRig(t)
-	dir, _ := hubDir(t)
+	dir := hubDir(t)
 	hang := make(chan struct{})
 	asked := make(chan struct{}, 1)
 	their := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
@@ -1010,7 +854,7 @@ func TestStopWhateverHangs(t *testing.T) { // not parallel: it changes the limit
 
 func TestRunNamedPathsWithoutAnAgent(t *testing.T) {
 	g := newAgentRig(t)
-	dir, _ := hubDir(t)
+	dir := hubDir(t)
 	file := g.write("notes.act", notes("notes", "hi"))
 	lib := g.write("lib/lib.act", `action "x" { description = "x" output = str do { "x" } }`)
 	empty := t.TempDir()
@@ -1039,7 +883,7 @@ func TestRunPortRange(t *testing.T) {
 // A first hub that fails to start, or ends, lets go of the lock: the one that waits takes over.
 func TestRunTakesOverAFreedLock(t *testing.T) {
 	g := newAgentRig(t)
-	dir, _ := hubDir(t)
+	dir := hubDir(t)
 	os.MkdirAll(dir, 0o700)
 	lock, err := os.OpenFile(filepath.Join(dir, "hub.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -1061,7 +905,7 @@ func TestRunTakesOverAFreedLock(t *testing.T) {
 // The control.json of a crashed hub goes before anything that can fail.
 func TestRunRemovesAnOldControlFile(t *testing.T) {
 	g := newAgentRig(t)
-	dir, _ := hubDir(t)
+	dir := hubDir(t)
 	os.MkdirAll(dir, 0o700)
 	control := filepath.Join(dir, "control.json")
 	os.WriteFile(control, []byte(`{"port":1,"key":"old"}`), 0o600)
@@ -1092,7 +936,7 @@ func allowed(t *testing.T, c *Client) string {
 // An action that is removed from a file loses its ticks, at the next start and at a reload.
 func TestRunForgetsTicks(t *testing.T) {
 	g := newAgentRig(t)
-	dir, _ := hubDir(t)
+	dir := hubDir(t)
 	file := g.write("notes.act", notes("notes", "hi", "bye", "ho"))
 	r := start(t, dir, Options{Files: []string{file}})
 	if _, e := r.client().Invite("bot", true, []string{"notes/hi", "notes/bye", "notes/ho"}); e != nil {
@@ -1117,7 +961,7 @@ func TestRunForgetsTicks(t *testing.T) {
 // A reload waits for the calls that run on the old version.
 func TestRunReloadDrains(t *testing.T) {
 	g := newAgentRig(t)
-	dir, _ := hubDir(t)
+	dir := hubDir(t)
 	asked, release := make(chan struct{}, 1), make(chan struct{})
 	their := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		asked <- struct{}{}
@@ -1172,10 +1016,10 @@ func send(url, key string) string {
 	return string(b)
 }
 
-// While a signed-in page is open, a request we sent is asked about often, not once a minute.
-func TestRunPageOpenAsksOften(t *testing.T) {
+// While someone looks, a request we sent is asked about often, not once a minute.
+func TestRunWatchedAsksOften(t *testing.T) {
 	g := newAgentRig(t)
-	dir, _ := hubDir(t)
+	dir := hubDir(t)
 	old := watchedPause
 	watchedPause = 20 * time.Millisecond
 	t.Cleanup(func() { watchedPause = old }) // after the hub has stopped
@@ -1189,15 +1033,6 @@ func TestRunPageOpenAsksOften(t *testing.T) {
 	if e := c.Connect(invite.Link, "me_out", false); e != nil {
 		t.Fatal(e)
 	}
-	link, e := c.Login()
-	if e != nil {
-		t.Fatal(e)
-	}
-	_, code, _ := strings.Cut(link, "#login=")
-	login, e := c.Trade(code, "page")
-	if e != nil {
-		t.Fatal(e)
-	}
 	time.Sleep(300 * time.Millisecond) // the ask that Connect itself sets off is over
 	s, _ := c.State()
 	if len(s.Requests) != 1 {
@@ -1207,23 +1042,15 @@ func TestRunPageOpenAsksOften(t *testing.T) {
 		t.Fatal(e)
 	}
 	for end := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		q, _ := http.NewRequest("GET", "http://127.0.0.1:"+strconv.Itoa(port)+"/api/state", nil)
-		q.Header.Set("X-Actum-Login", login)
-		resp, err := http.DefaultClient.Do(q)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var s State
-		err = json.NewDecoder(resp.Body).Decode(&s)
-		resp.Body.Close()
-		if err != nil {
-			t.Fatal(err)
+		s, e := c.State()
+		if e != nil {
+			t.Fatal(e)
 		}
 		if len(s.Reach) == 1 {
 			return
 		}
 		if time.Now().After(end) {
-			t.Fatal("not asked about while a page is open", s.Pending)
+			t.Fatal("not asked about while someone looks", s.Pending)
 		}
 	}
 }
@@ -1231,7 +1058,7 @@ func TestRunPageOpenAsksOften(t *testing.T) {
 // After a restart, an old copy does not take the name and the ticks of a file that is broken now.
 func TestRunBrokenFileKeepsItsName(t *testing.T) {
 	g := newAgentRig(t)
-	dir, _ := hubDir(t)
+	dir := hubDir(t)
 	says := func(word string) string {
 		return strings.Replace(notes("planner", "ask"), `do { "ask" }`, `do { "`+word+`" }`, 1)
 	}
@@ -1257,16 +1084,6 @@ func TestRunBrokenFileKeepsItsName(t *testing.T) {
 	}
 	if got := allowed(t, c); got != "planner/ask" {
 		t.Fatal(got)
-	}
-}
-
-// A screen that asks with the control key is someone watching too.
-func TestControlScreenWatches(t *testing.T) {
-	t.Parallel()
-	c := newControlRig(t)
-	c.want(200, "GET", "/api/state", "", "X-Actum-Login", "", "X-Actum-Hub", c.hub.key)
-	if !c.hub.pageOpen() {
-		t.Error("nobody watches")
 	}
 }
 

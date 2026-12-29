@@ -72,7 +72,7 @@ func TestTmuxFallbackDoesNotConflictWithNative(t *testing.T) {
 		t.Error("native inside tmux should be InSession")
 	}
 
-	// Plain tmux pane falls back to tmux adapter, but InSession stays false so `actum hub --terminal` works.
+	// Plain tmux pane falls back to tmux adapter, but InSession stays false so `actum up` works.
 	tmuxOnly := func(k string) string {
 		if k == "TMUX_PANE" {
 			return "%3"

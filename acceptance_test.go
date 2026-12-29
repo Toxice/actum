@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -522,11 +523,11 @@ func freePorts(t *testing.T) int {
 	return 0
 }
 
-// launch starts `actum hub --no-browser` on port in dir. It reports false when the process ends before it is ready
+// launch starts `actum hub` on port in dir. It reports false when the process ends before it is ready
 // (a port that another program took), and the caller tries again.
 func launch(t *testing.T, port int, dir string, env []string, files []string) (*hubProc, string, bool) {
 	t.Helper()
-	cmd := exec.Command(bin, append([]string{"hub", "--no-browser", "--port", strconv.Itoa(port)}, files...)...)
+	cmd := exec.Command(bin, append([]string{"hub", "--port", strconv.Itoa(port)}, files...)...)
 	cmd.Env = cleanEnv(append(env, "ACTUM_HUB_DIR="+dir)...)
 	out := &watch{ready: make(chan struct{})}
 	cmd.Stdout, cmd.Stderr = out, out
@@ -596,34 +597,6 @@ func dial(t *testing.T, dir string) *hub.Client {
 		t.Fatal(e)
 	}
 	return c
-}
-
-// pageLogin signs a page in, as the page does: the code of a new link is traded at /api/login/trade, with the
-// hub's own origin.
-func pageLogin(t *testing.T, h *hubProc) string {
-	t.Helper()
-	link, e := dial(t, h.dir).Login()
-	if e != nil {
-		t.Fatal(e)
-	}
-	code := link[strings.Index(link, "#login=")+len("#login="):]
-	status, raw := httpDo(t, http.MethodPost, h.base()+"/api/login/trade", map[string]string{"Origin": h.base(), "Content-Type": "application/json"}, `{"code":"`+code+`","device":"test"}`)
-	var got struct{ Login string }
-	if status != http.StatusOK || json.Unmarshal(raw, &got) != nil || got.Login == "" {
-		t.Fatalf("login: status %d, %s", status, raw)
-	}
-	return got.Login
-}
-
-// pageState reads /api/state as a signed-in page does: that counts as a page being open for the hub.
-func pageState(t *testing.T, h *hubProc, login string) hub.State {
-	t.Helper()
-	status, raw := httpDo(t, http.MethodGet, h.base()+"/api/state", map[string]string{"X-Actum-Login": login}, "")
-	var st hub.State
-	if status != http.StatusOK || json.Unmarshal(raw, &st) != nil {
-		t.Fatalf("state: status %d, %s", status, raw)
-	}
-	return st
 }
 
 // waitUntil asks ok every 200 ms until it says yes, and fails the test after d.
@@ -821,15 +794,13 @@ action "ask_dana" {
 		t.Fatal(e)
 	}
 
-	// With a page open, B asks about its request every 3 seconds instead of once a minute.
-	login := pageLogin(t, b)
+	// While someone looks, B asks about its request every 3 seconds instead of once a minute.
 	waitUntil(t, 30*time.Second, "B to get the yes", func() bool {
-		for _, r := range pageState(t, b, login).Reach {
-			if r.Name == "dana" {
-				return true
-			}
+		st, e := dial(t, b.dir).State()
+		if e != nil {
+			t.Fatal(e)
 		}
-		return false
+		return slices.ContainsFunc(st.Reach, func(r hub.Reachable) bool { return r.Name == "dana" })
 	})
 
 	out, errOut, code := actumEnv(t, []string{"ACTUM_HUB_DIR=" + bDir}, "run", planner, "ask_dana", "day=2026-12-29")

@@ -10,10 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/x/ansi"
-
 	"github.com/toxice/actum/internal/disk"
-	"github.com/toxice/actum/internal/hub/look"
 )
 
 // fakeHub is a control page that says yes to everything, as far as Dial can tell.
@@ -44,23 +41,8 @@ func TestReportPlain(t *testing.T) {
 	var o, e strings.Builder
 	code := realMain([]string{"connect", "https://dana.example/connect#x", "--as", "dana"}, &o, &e)
 	out, errOut := o.String(), e.String()
-	if code != 0 || out != "Request sent. Waiting for approval; check status in actum hub --terminal.\n" {
+	if code != 0 || out != "Request sent. They allow it in the Actum app on their computer.\n" {
 		t.Errorf("%d %q %q", code, out, errOut)
-	}
-}
-
-func TestReportStyled(t *testing.T) {
-	fakeHub(t)
-	old := look.Of
-	look.Of = func(w io.Writer) (look.Look, func(string), bool) {
-		return look.New(true, true), func(s string) { io.WriteString(w, s) }, true
-	}
-	t.Cleanup(func() { look.Of = old })
-	var o, e strings.Builder
-	code := realMain([]string{"connect", "https://dana.example/connect#x", "--as", "dana"}, &o, &e)
-	out, errOut := o.String(), e.String()
-	if got := ansi.Strip(out); code != 0 || got != "\n  ✓ Requested connection to dana's hub.\n    Waiting for approval. Check status with: actum hub --terminal\n" {
-		t.Errorf("%d %q %q", code, got, errOut)
 	}
 }
 

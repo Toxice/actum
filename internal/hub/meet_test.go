@@ -54,11 +54,7 @@ type side struct {
 
 func newSide(t *testing.T, account, session, other string) *side {
 	s := &side{doorRig: linkRig(t, account), name: session, session: "claude:" + session, other: other}
-	logins, err := OpenLogins(s.dir, s.clock.now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.hub.logins, s.hub.port, s.hub.key = logins, testPort, token()
+	s.hub.port, s.hub.key = testPort, token()
 	s.front = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if s.down.Load() {
@@ -669,10 +665,10 @@ func TestDoorSessionsNeedAKey(t *testing.T) {
 	}
 }
 
-func TestTickNeedsALogin(t *testing.T) {
+func TestTickNeedsTheKey(t *testing.T) {
 	t.Parallel()
 	rig, c, _ := servedRig(t)
-	rig.want(401, "PUT", "/api/people/dana/sessions", `{"sessions":[]}`, "X-Actum-Login", "")
+	rig.want(401, "PUT", "/api/people/dana/sessions", `{"sessions":[]}`, "X-Actum-Hub", "")
 	if e := c.Share(Session{ID: "claude:a", Agent: "Claude Code", Name: "api_work"}); e != nil {
 		t.Fatal(e)
 	}

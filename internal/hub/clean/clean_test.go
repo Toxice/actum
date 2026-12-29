@@ -1,9 +1,9 @@
-package look
+package clean
 
 import "testing"
 
-func TestClean(t *testing.T) {
-	const rtl = "(contains right-to-left text; open the web UI to read it)"
+func TestText(t *testing.T) {
+	const rtl = "(contains right-to-left text; open Actum to read it)"
 	for in, want := range map[string]string{
 		"plain text, 42 + 3 € ok":         "plain text, 42 + 3 € ok",
 		"café Łódź 🎉 👨\u200d👩\u200d👧 ❤️":  "café Łódź 🎉 👨\u200d👩\u200d👧 ❤️",
@@ -29,8 +29,8 @@ func TestClean(t *testing.T) {
 		"مرحبا":                           rtl,
 		"123 - !?":                        "123 - !?",
 	} {
-		if got := Clean(in); got != want {
-			t.Errorf("Clean(%q) = %q, want %q", in, got, want)
+		if got := Text(in); got != want {
+			t.Errorf("Text(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

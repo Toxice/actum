@@ -8,10 +8,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/charmbracelet/x/term"
 	"github.com/toxice/actum/internal/check"
 	"github.com/toxice/actum/internal/errs"
-	"github.com/toxice/actum/internal/hub/look"
 	"github.com/toxice/actum/internal/interp"
 	"github.com/toxice/actum/internal/program"
 )
@@ -21,8 +19,7 @@ const version = "0.5.1"
 const usage = `Actum ` + version + ` - local hub for coding agents and sandboxed .act tools
 
 Hub & Sessions:
-  actum hub [file.act | folder ...] [--port N] [--no-browser] [--terminal]
-  actum hub --install [--desktop] [--at-login] [files] | --uninstall
+  actum hub [file.act | folder ...] [--port N]
   actum setup [--remove] [--yes] [--agent <id>]    plugins and skills for coding agents
   actum open [--url https://...]                   expose this hub until Ctrl+C
   actum connect <link> --as <name>                 pair with a peer's hub
@@ -61,30 +58,12 @@ General:
   actum version                                    print version (--version, -v)
   actum help [command]                             show help (--help, -h)`
 
-func printUsage(w io.Writer) {
-	l, print, ok := look.Of(w)
-	if !ok {
-		fmt.Fprintln(w, usage)
-		return
-	}
-	var b strings.Builder
-	for i, line := range strings.Split(usage, "\n") {
-		switch {
-		case i == 0:
-			b.WriteString(l.Mark() + " " + l.Dim.Render(version+" - local hub for coding agents and sandboxed .act tools") + "\n")
-		case strings.HasSuffix(line, ":") && !strings.HasPrefix(line, " "):
-			b.WriteString(l.Accent.Bold(true).Render(line) + "\n")
-		case strings.HasPrefix(line, "  actum "):
-			if cmd, desc, split := strings.Cut(line, "    "); split {
-				b.WriteString(l.Bold.Render(cmd) + l.Dim.Render("    "+desc) + "\n")
-			} else {
-				b.WriteString(l.Bold.Render(line) + "\n")
-			}
-		default:
-			b.WriteString(line + "\n")
-		}
-	}
-	print(b.String())
+func printUsage(w io.Writer) { fmt.Fprintln(w, usage) }
+
+// isTerminal is also true for the null device, which answers no question: setup then changes nothing.
+func isTerminal(f *os.File) bool {
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
 func main() { os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -147,7 +126,7 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return sessionFailed(asErr(err), stderr)
 		}
-		return cmdSetup(rest, self, os.Stdin, term.IsTerminal(os.Stdin.Fd()), stdout, stderr)
+		return cmdSetup(rest, self, os.Stdin, isTerminal(os.Stdin), stdout, stderr)
 	case "share":
 		return cmdShare(rest, stdout, stderr)
 	case "unshare":
@@ -183,11 +162,7 @@ func parseArgs(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) (pos [
 				return nil, 0
 			}
 			if _, ok := cmdHelps[fs.Name()]; ok {
-				if l, print, styled := look.Of(stderr); styled {
-					print(l.Dim.Render("Run 'actum "+fs.Name()+" --help' for details.") + "\n")
-				} else {
-					fmt.Fprintf(stderr, "Run 'actum %s --help' for details.\n", fs.Name())
-				}
+				fmt.Fprintf(stderr, "Run 'actum %s --help' for details.\n", fs.Name())
 			}
 			return nil, 2
 		}
@@ -208,14 +183,7 @@ func usageErr(stderr io.Writer, msg string) int {
 			}
 		}
 	}
-	if l, print, styled := look.Of(stderr); styled {
-		if rest, ok := strings.CutPrefix(msg, "usage: "); ok {
-			print(l.Dim.Render("usage: ") + l.Bold.Render(rest) + "\n" + l.Dim.Render(hint) + "\n")
-		} else {
-			print(l.Bad.Bold(true).Render("error: ") + msg + "\n" + l.Dim.Render(hint) + "\n")
-		}
-		return 2
-	}
+
 	fmt.Fprintf(stderr, "%s\n%s\n", msg, hint)
 	return 2
 }
@@ -256,21 +224,6 @@ func humanErr(e *errs.Error) string {
 	return line
 }
 
-func styledErr(l look.Look, e *errs.Error, scrub func(string) string) string {
-	sev := l.Bad.Bold(true).Render("error")
-	if e.Warning {
-		sev = l.Waits.Bold(true).Render("warning")
-	}
-	line := sev + " " + l.Bold.Render(scrub(e.Code)) + ": " + scrub(e.Message)
-	if e.Where != "" {
-		line = l.Dim.Render(scrub(e.Where)) + " " + line
-	}
-	if e.Fix != "" {
-		line += " " + l.Dim.Render("(fix: "+scrub(e.Fix)+")")
-	}
-	return line
-}
-
 // printErrs writes errors through scrub (nil means no secrets): a JSON array when asJSON, else one line each.
 func printErrs(w io.Writer, list []*errs.Error, scrub func(string) string, asJSON bool) {
 	if scrub == nil {
@@ -281,12 +234,7 @@ func printErrs(w io.Writer, list []*errs.Error, scrub func(string) string, asJSO
 		fmt.Fprintln(w, scrub(string(b)))
 		return
 	}
-	if l, print, ok := look.Of(w); ok {
-		for _, e := range list {
-			print(styledErr(l, e, scrub) + "\n")
-		}
-		return
-	}
+
 	for _, e := range list {
 		fmt.Fprintln(w, scrub(humanErr(e)))
 	}
