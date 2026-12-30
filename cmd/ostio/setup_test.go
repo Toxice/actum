@@ -246,6 +246,19 @@ func TestSetupNeedsThisOstioOnThePath(t *testing.T) {
 	}
 }
 
+// The desktop app starts setup in its own folder, where its Ostio.exe is. Windows looks there before the PATH.
+func TestSetupInTheFolderOfTheDesktopApp(t *testing.T) {
+	w := newSetup(t, "claude")
+	app := filepath.Join(t.TempDir(), "app")
+	copyProgram(t, w.self, app, "Ostio")
+	t.Chdir(app)
+	t.Setenv("NoDefaultCurrentDirectoryInExePath", "") // so that it is put back
+	os.Unsetenv("NoDefaultCurrentDirectoryInExePath")  // some shells set it, and it hides the problem
+	if out, code := w.run("", false, "--agent", "claude", "--yes"); code != 0 || w.ran() == "" {
+		t.Error(code, out)
+	}
+}
+
 func TestSessionHookNeverExits2ByMistake(t *testing.T) {
 	// Claude Code reads 2 as "block the prompt"
 	for _, args := range [][]string{{"session-hook"}, {"session-hook", "claude"}, {"session-hook", "a", "b", "--x"}} {

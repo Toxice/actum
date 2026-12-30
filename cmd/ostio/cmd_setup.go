@@ -47,6 +47,9 @@ func cmdSetup(args []string, self string, stdin io.Reader, tty bool, stdout, std
 	if len(pos) != 0 || *status && *remove {
 		return usageErr(stderr, "usage: ostio setup [--agent <id>] [--status | --remove] [--yes]")
 	}
+	// Agents run ostio from other folders, so only the PATH counts. Windows looks in this folder first, and in that of the
+	// desktop app it finds Ostio.exe, the app.
+	os.Setenv("NoDefaultCurrentDirectoryInExePath", "1")
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return sessionFailed(asErr(err), stderr)
