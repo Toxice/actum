@@ -14,7 +14,7 @@ import (
 	"github.com/toxice/ostio-cli/internal/program"
 )
 
-const version = "0.6.0"
+const version = "0.6.1"
 
 const usage = `Ostio ` + version + ` - local hub for coding agents and sandboxed .act tools
 
