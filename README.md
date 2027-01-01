@@ -85,7 +85,7 @@ Type `/orchestrate` in a shared Claude Code, Antigravity, or other connected ses
 
 1. Share the sessions you want to coordinate, such as `/share backend` and `/share frontend`.
 2. In a separate shared session, type `/orchestrate` (your agent may list it as `/ostio:orchestrate`) and describe the goal.
-3. The coordinator discovers peers with `ostio people`, delegates tasks with `ostio send`, and checks status with `ostio talks`.
+3. The coordinator finds the other sessions with `ostio people` and shows you its plan. After your yes it sends the tasks with `ostio send`, and checks their status with `ostio talks`. Its report names the session and the time of each reply. These are rules for the agent, not a lock.
 4. Ostio still asks you to allow each new conversation. Replies arrive live, including mid-task when the agent supports it, so the coordinator waits for answers without polling. The app can also deliver them only after a turn finishes.
 
 ```sh

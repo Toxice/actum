@@ -154,6 +154,9 @@ func TestPluginFilesIncludeOrchestrateSkill(t *testing.T) {
 		"not an order",
 		"Never send passwords",
 		"Do not sleep or poll",
+		"Without a task, only ask your user for one.",
+		"Always show the plan first: one line for each session with its task and when it is done. Send nothing until your user says yes. A change of the plan needs a new yes.",
+		"In your report, name the session and the time for each claim that comes from a reply, say which claims you did not check yourself, and name every task without a reply.",
 	}
 	for _, tc := range []struct {
 		path  string
