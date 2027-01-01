@@ -146,12 +146,14 @@ type letter struct {
 type talkState struct {
 	sessions []Session
 	talks    []talk
+	onHold   bool // the user holds everything: nothing is handed out to anyone
 }
 
 // talkFile is what talks.json holds.
 type talkFile struct {
 	Sessions []storedSession `json:"sessions"`
 	Talks    []talk          `json:"talks"`
+	Hold     bool            `json:"hold,omitempty"`
 }
 
 type storedSession struct {
@@ -232,7 +234,7 @@ func OpenTalks(dir string, now func() time.Time, push func(context.Context, Push
 		}
 		t.s.sessions = append(t.s.sessions, s.Session)
 	}
-	t.s.talks = f.Talks
+	t.s.talks, t.s.onHold = f.Talks, f.Hold
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.kick()
@@ -264,7 +266,7 @@ func (t *Talks) status(s Session, now time.Time) string {
 
 // current is a copy of the state without what has expired.
 func (t *Talks) current(now time.Time) talkState {
-	s := talkState{sessions: slices.Clone(t.s.sessions), talks: slices.Clone(t.s.talks)}
+	s := talkState{sessions: slices.Clone(t.s.sessions), talks: slices.Clone(t.s.talks), onHold: t.s.onHold}
 	var gone []string
 	s.sessions = slices.DeleteFunc(s.sessions, func(x Session) bool {
 		old := now.Sub(x.Seen) > talkLife && t.status(x, now) == "away"
@@ -301,7 +303,7 @@ func (t *Talks) change(f func(s *talkState, now time.Time) *errs.Error) *errs.Er
 	} else if e != nil {
 		return e
 	}
-	out := talkFile{Sessions: []storedSession{}, Talks: s.talks}
+	out := talkFile{Sessions: []storedSession{}, Talks: s.talks, Hold: s.onHold}
 	for _, x := range s.sessions {
 		out.Sessions = append(out.Sessions, storedSession{x, x.Push})
 	}
@@ -481,6 +483,9 @@ func (s *talkState) waiting(name string, auto func(person string, x Session) boo
 }
 
 func (s *talkState) waitingFiltered(name string, auto func(person string, x Session) bool, skip func(k talk, m letter) bool) (list []Message) {
+	if s.onHold {
+		return nil
+	}
 	var sess Session
 	var found bool
 	if i := s.named(name); i >= 0 {
@@ -1242,6 +1247,24 @@ func (t *Talks) Write(id, text string) *errs.Error {
 		}
 		return nil
 	})
+}
+
+// SetHold stops every message to every session, also to those of other people, until it is called with false.
+func (t *Talks) SetHold(on bool) *errs.Error {
+	return t.change(func(s *talkState, _ time.Time) *errs.Error {
+		if s.onHold == on {
+			return unchanged
+		}
+		s.onHold = on
+		return nil
+	})
+}
+
+// OnHold says whether all messages are on hold.
+func (t *Talks) OnHold() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.s.onHold
 }
 
 // Snapshot is what the screens show: no Push, and nothing that has expired.

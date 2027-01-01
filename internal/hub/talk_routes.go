@@ -59,6 +59,10 @@ type answerForm struct {
 	Seen []string `json:"seen"`
 }
 
+type holdForm struct {
+	On *bool `json:"on"` // a form without it must not release
+}
+
 type writeForm struct {
 	Text string `json:"text"`
 }
@@ -125,6 +129,17 @@ func (h *Hub) talkRoutes(keyed func(string, http.HandlerFunc)) {
 		if body(w, r, &f) {
 			respond(w, done, h.talks.Tick(r.PathValue("name"), f.Sessions))
 		}
+	})
+	keyed("POST /api/hold", func(w http.ResponseWriter, r *http.Request) {
+		var f holdForm
+		if !body(w, r, &f) {
+			return
+		}
+		if f.On == nil {
+			respond(w, nil, errs.New("validation_error", "the request does not say on or off", `send {"on": true} or {"on": false}`))
+			return
+		}
+		respond(w, done, h.talks.SetHold(*f.On))
 	})
 	keyed("POST /api/talks/{id}/{op}", func(w http.ResponseWriter, r *http.Request) {
 		id, op := r.PathValue("id"), r.PathValue("op")

@@ -18,7 +18,7 @@ var talkRoutes = [][2]string{
 	{"POST", "/api/sessions"}, {"DELETE", "/api/sessions/claude:a"}, {"POST", "/api/sessions/claude:a/mark"},
 	{"POST", "/api/sessions/claude:a/send"}, {"POST", "/api/sessions/claude:a/ack"}, {"POST", "/api/sessions/claude:a/claim"}, {"GET", "/api/sessions/claude:a/wait"},
 	{"GET", "/api/sessions/claude:a/messages"}, {"POST", "/api/talks/x/allow"}, {"POST", "/api/talks/x/each"},
-	{"POST", "/api/talks/x/refuse"}, {"POST", "/api/talks/x/pause"}, {"POST", "/api/talks/x/go_on"}, {"POST", "/api/talks/x/write"}, {"POST", "/api/talks/x/delivery"},
+	{"POST", "/api/talks/x/refuse"}, {"POST", "/api/talks/x/pause"}, {"POST", "/api/talks/x/go_on"}, {"POST", "/api/talks/x/write"}, {"POST", "/api/talks/x/delivery"}, {"POST", "/api/hold"},
 }
 
 func TestTalkRoutesNeedTheKey(t *testing.T) {
@@ -48,6 +48,34 @@ func servedRig(t *testing.T) (*controlRig, *Client, chan string) {
 	t.Cleanup(s.Close)
 	t.Cleanup(c.hub.talks.Close) // first, so that no held wait keeps the server open
 	return c, &Client{s.URL, c.hub.key, noRedirect(clientWait)}, pushed
+}
+
+// A screen shows its button only when the state has the field, so it is there also while nothing is on hold.
+func TestHoldRoute(t *testing.T) {
+	t.Parallel()
+	_, c, _ := servedRig(t)
+	hold := func() any {
+		t.Helper()
+		var v map[string]any
+		if e := c.call("GET", "/api/state", nil, &v); e != nil {
+			t.Fatal(e)
+		}
+		return v["hold"]
+	}
+	if got := hold(); got != false {
+		t.Fatal(got)
+	}
+	if e := c.call("POST", "/api/hold", map[string]any{"on": true}, nil); e != nil || hold() != true {
+		t.Fatal(e, hold())
+	}
+	for _, bad := range []map[string]any{{}, {"on": nil}, {"on": "no"}} { // a form that says nothing must not release
+		if e := c.call("POST", "/api/hold", bad, nil); code(e) != "validation_error" || hold() != true {
+			t.Fatal(bad, e, hold())
+		}
+	}
+	if e := c.call("POST", "/api/hold", map[string]any{"on": false}, nil); e != nil || hold() != false {
+		t.Fatal(e, hold())
+	}
 }
 
 func TestTalkOverTheClient(t *testing.T) {

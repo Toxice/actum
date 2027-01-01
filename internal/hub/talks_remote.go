@@ -218,6 +218,9 @@ func (t *Talks) Outgoing(person string) []Parcel {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s := t.current(t.now())
+	if s.onHold {
+		return nil
+	}
 	type due struct {
 		Parcel
 		at time.Time

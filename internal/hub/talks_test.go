@@ -361,6 +361,121 @@ func TestPushSetsReadAt(t *testing.T) {
 	}
 }
 
+func (tt talkTest) hold(on bool) {
+	tt.t.Helper()
+	if e := tt.SetHold(on); e != nil {
+		tt.t.Fatal(e)
+	}
+}
+
+func TestHoldHandsOutNothing(t *testing.T) {
+	t.Parallel()
+	pushed := make(chan string, 8)
+	tt := newTalks(t, func(_ context.Context, _ Push, text string) error { pushed <- text; return nil })
+	a, b, api := tt.claude("a"), tt.claude("b"), tt.friend()
+	if e := tt.Share(Session{ID: "antigravity:c", Agent: "Antigravity", Name: "c", Push: &Push{Address: "127.0.0.1:5555", Token: "t", Conversation: "c"}}); e != nil {
+		t.Fatal(e)
+	}
+	talkB := tt.open(a, "b", b)
+	tt.answer(tt.send(a, "c", "first").Talk, "allow")
+	<-pushed
+	tt.pushes.Wait()
+	tt.answer(tt.send(api, "dana/landing_page", "first").Talk, "allow")
+	tt.send(a, "b", "before")
+
+	tt.hold(true)
+	if r := tt.send(a, "b", "during"); r.State != "waiting" {
+		t.Fatal("not accepted", r)
+	}
+	tt.send(a, "c", "for c")
+	if e := tt.Write(talkB, "from the user"); e != nil {
+		t.Fatal(e)
+	}
+	if n, _ := tt.waitFor(b, 50*time.Millisecond); n != 0 {
+		t.Fatal("woken", n)
+	}
+	if got := tt.Take(b); len(got) != 0 {
+		t.Fatal("taken", texts(got))
+	}
+	if got := tt.Claim(b, 0, false); len(got.Messages) != 0 {
+		t.Fatal("claimed", texts(got.Messages))
+	}
+	if got := tt.Outgoing("dana"); len(got) != 0 {
+		t.Fatal("gave to another computer", got)
+	}
+	tt.pushes.Wait()
+	if len(pushed) != 0 {
+		t.Fatal("pushed", <-pushed)
+	}
+
+	woken := make(chan int, 1)
+	go func() { n, _ := tt.waitFor(b, 5*time.Second); woken <- n }()
+	tt.hold(false)
+	if n := <-woken; n != 3 {
+		t.Fatal("the release does not wake it", n)
+	}
+	if got := texts(tt.Take(b)); got != "before;during;from the user;" {
+		t.Fatal(got)
+	}
+	if got := tt.Outgoing("dana"); len(got) != 1 {
+		t.Fatal(got)
+	}
+	select {
+	case got := <-pushed:
+		if !strings.Contains(got, "for c") {
+			t.Fatal(got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the release does not push")
+	}
+}
+
+func TestReleaseKeepsWhatNeedsAYes(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	tt.hold(true)
+	r := tt.send(a, "b", "one")
+	tt.hold(false)
+	if _, talks := tt.Snapshot(); r.State != "held" || talks[0].State != "asked" || talks[0].Messages[0].State != "held" {
+		t.Fatal(r, talks)
+	}
+	if got := tt.Take(b); len(got) != 0 {
+		t.Fatal(texts(got))
+	}
+	// a yes that is given during a hold counts, and the message goes out with the release
+	tt.hold(true)
+	tt.answer(r.Talk, "allow")
+	if got := tt.Take(b); len(got) != 0 {
+		t.Fatal(texts(got))
+	}
+	tt.hold(false)
+	if got := texts(tt.Take(b)); got != "one;" {
+		t.Fatal(got)
+	}
+}
+
+func TestHoldSurvivesARestart(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	tt.open(a, "b", b)
+	tt.hold(true)
+	tt.send(a, "b", "kept")
+	tt.Close()
+	again, err := OpenTalks(tt.dir, tt.clock.now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	if !again.OnHold() || len(again.Take(b)) != 0 {
+		t.Fatal("the hold is gone")
+	}
+	if e := again.SetHold(false); e != nil || again.OnHold() || texts(again.Take(b)) != "kept;" {
+		t.Fatal(e)
+	}
+}
+
 func TestPauseAfterTwenty(t *testing.T) {
 	t.Parallel()
 	tt := newTalks(t, nil)
