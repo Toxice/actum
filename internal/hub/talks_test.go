@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -281,6 +282,311 @@ func TestReadOnce(t *testing.T) {
 	_, talks := tt.Snapshot()
 	if talks[0].Messages[0].State != "read" {
 		t.Fatal(talks[0].Messages[0].State)
+	}
+}
+
+func TestReadAtIsSetOnceAndSurvivesARestart(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	r := tt.send(a, "b", "one")
+	tt.answer(r.Talk, "allow")
+	readAt := func(ts *Talks) *time.Time {
+		_, talks := ts.Snapshot()
+		return talks[0].Messages[0].ReadAt
+	}
+	tt.Take(b)
+	if got := readAt(tt.Talks); got != nil {
+		t.Fatal("read before the Ack", got)
+	}
+	tt.clock.pass(time.Minute)
+	want := tt.clock.now()
+	for range 2 { // the second Ack comes later and changes nothing
+		if e := tt.Ack(b, []string{r.Message}); e != nil {
+			t.Fatal(e)
+		}
+		if got := readAt(tt.Talks); got == nil || !got.Equal(want) {
+			t.Fatal(got, want)
+		}
+		tt.clock.pass(time.Minute)
+	}
+	tt.Close()
+	again, err := OpenTalks(tt.dir, tt.clock.now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.Close()
+	if got := readAt(again); got == nil || !got.Equal(want) {
+		t.Fatal(got, want)
+	}
+
+	// a file of an older hub does not have the field
+	path := filepath.Join(tt.dir, "talks.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := regexp.MustCompile(`,"read_at":"[^"]*"`).ReplaceAll(data, nil)
+	if len(old) == len(data) {
+		t.Fatal("no read_at in the file")
+	}
+	if err := os.WriteFile(path, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	older, err := OpenTalks(tt.dir, tt.clock.now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older.Close()
+	if got := readAt(older); got != nil {
+		t.Fatal(got)
+	}
+}
+
+func TestPushSetsReadAt(t *testing.T) {
+	t.Parallel()
+	pushed := make(chan struct{}, 1)
+	tt := newTalks(t, func(context.Context, Push, string) error { pushed <- struct{}{}; return nil })
+	a := tt.claude("a")
+	if e := tt.Share(Session{ID: "antigravity:b", Agent: "Antigravity", Name: "b", Push: &Push{Address: "127.0.0.1:5555", Token: "t", Conversation: "b"}}); e != nil {
+		t.Fatal(e)
+	}
+	r := tt.send(a, "b", "one")
+	tt.answer(r.Talk, "allow")
+	<-pushed
+	tt.pushes.Wait()
+	_, talks := tt.Snapshot()
+	if m := talks[0].Messages[0]; m.State != "read" || m.ReadAt == nil || !m.ReadAt.Equal(tt.clock.now()) {
+		t.Fatal(m)
+	}
+}
+
+func (tt talkTest) hold(on bool) {
+	tt.t.Helper()
+	if e := tt.SetHold(on); e != nil {
+		tt.t.Fatal(e)
+	}
+}
+
+func TestHoldHandsOutNothing(t *testing.T) {
+	t.Parallel()
+	pushed := make(chan string, 8)
+	tt := newTalks(t, func(_ context.Context, _ Push, text string) error { pushed <- text; return nil })
+	a, b, api := tt.claude("a"), tt.claude("b"), tt.friend()
+	if e := tt.Share(Session{ID: "antigravity:c", Agent: "Antigravity", Name: "c", Push: &Push{Address: "127.0.0.1:5555", Token: "t", Conversation: "c"}}); e != nil {
+		t.Fatal(e)
+	}
+	talkB := tt.open(a, "b", b)
+	tt.answer(tt.send(a, "c", "first").Talk, "allow")
+	<-pushed
+	tt.pushes.Wait()
+	tt.answer(tt.send(api, "dana/landing_page", "first").Talk, "allow")
+	tt.send(a, "b", "before")
+
+	tt.hold(true)
+	if r := tt.send(a, "b", "during"); r.State != "waiting" {
+		t.Fatal("not accepted", r)
+	}
+	tt.send(a, "c", "for c")
+	if e := tt.Write(talkB, "from the user"); e != nil {
+		t.Fatal(e)
+	}
+	if n, _ := tt.waitFor(b, 50*time.Millisecond); n != 0 {
+		t.Fatal("woken", n)
+	}
+	if got := tt.Take(b); len(got) != 0 {
+		t.Fatal("taken", texts(got))
+	}
+	if got := tt.Claim(b, 0, false); len(got.Messages) != 0 {
+		t.Fatal("claimed", texts(got.Messages))
+	}
+	if got := tt.Outgoing("dana"); len(got) != 0 {
+		t.Fatal("gave to another computer", got)
+	}
+	tt.pushes.Wait()
+	if len(pushed) != 0 {
+		t.Fatal("pushed", <-pushed)
+	}
+
+	woken := make(chan int, 1)
+	go func() { n, _ := tt.waitFor(b, 5*time.Second); woken <- n }()
+	tt.hold(false)
+	if n := <-woken; n != 3 {
+		t.Fatal("the release does not wake it", n)
+	}
+	if got := texts(tt.Take(b)); got != "before;during;from the user;" {
+		t.Fatal(got)
+	}
+	if got := tt.Outgoing("dana"); len(got) != 1 {
+		t.Fatal(got)
+	}
+	select {
+	case got := <-pushed:
+		if !strings.Contains(got, "for c") {
+			t.Fatal(got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the release does not push")
+	}
+}
+
+func TestReleaseKeepsWhatNeedsAYes(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	tt.hold(true)
+	r := tt.send(a, "b", "one")
+	tt.hold(false)
+	if _, talks := tt.Snapshot(); r.State != "held" || talks[0].State != "asked" || talks[0].Messages[0].State != "held" {
+		t.Fatal(r, talks)
+	}
+	if got := tt.Take(b); len(got) != 0 {
+		t.Fatal(texts(got))
+	}
+	// a yes that is given during a hold counts, and the message goes out with the release
+	tt.hold(true)
+	tt.answer(r.Talk, "allow")
+	if got := tt.Take(b); len(got) != 0 {
+		t.Fatal(texts(got))
+	}
+	tt.hold(false)
+	if got := texts(tt.Take(b)); got != "one;" {
+		t.Fatal(got)
+	}
+}
+
+func TestHoldSurvivesARestart(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	tt.open(a, "b", b)
+	tt.hold(true)
+	tt.send(a, "b", "kept")
+	tt.Close()
+	again, err := OpenTalks(tt.dir, tt.clock.now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	if !again.OnHold() || len(again.Take(b)) != 0 {
+		t.Fatal("the hold is gone")
+	}
+	if e := again.SetHold(false); e != nil || again.OnHold() || texts(again.Take(b)) != "kept;" {
+		t.Fatal(e)
+	}
+}
+
+func TestTakeBackHoldsTheNextMessage(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	first := tt.send(a, "b", "hello")
+	if k := tt.only(); k.Allowed || k.AllowedAt != nil {
+		t.Fatal(k)
+	}
+	allowed := tt.clock.now()
+	tt.answer(first.Talk, "each")
+	tt.clock.pass(time.Hour)
+	tt.answer(first.Talk, "each") // off again: that is not a new yes
+	if k := tt.only(); !k.Allowed || k.EachTime || k.AllowedAt == nil || !k.AllowedAt.Equal(allowed) {
+		t.Fatal(k, k.AllowedAt)
+	}
+	if e := tt.Ack(b, []string{first.Message}); e != nil {
+		t.Fatal(e)
+	}
+	if e := tt.SetEachTime(first.Talk, true); e != nil {
+		t.Fatal(e)
+	}
+	if e := tt.TakeBack(first.Talk); e != nil {
+		t.Fatal(e)
+	}
+	if k := tt.only(); k.Allowed || k.AllowedAt != nil || k.EachTime || k.State != "asked" || k.Messages[0].State != "read" {
+		t.Fatal(k)
+	}
+	for _, from := range [][2]string{{a, "b"}, {b, "a"}} {
+		if r := tt.send(from[0], from[1], "more"); r.State != "held" {
+			t.Fatal(r)
+		}
+	}
+	if e := tt.TakeBack("nothing"); code(e) != "validation_error" {
+		t.Fatal(e)
+	}
+}
+
+func TestTakeBackTakesUnreadMessagesBack(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	talk := tt.open(a, "b", b)
+	given := tt.send(a, "b", "an agent has this one in its hands")
+	if got := tt.Claim(b, 0, false); len(got.Messages) != 1 {
+		t.Fatal(got)
+	}
+	back := tt.send(a, "b", "unread")
+	if e := tt.Write(talk, "from the user"); e != nil {
+		t.Fatal(e)
+	}
+	if e := tt.TakeBack(talk); e != nil {
+		t.Fatal(e)
+	}
+	if got := texts(tt.Take(b)); got != "an agent has this one in its hands;from the user;" {
+		t.Fatal(got)
+	}
+	if e := tt.Ack(b, []string{given.Message}); e != nil {
+		t.Fatal(e)
+	}
+	states := map[string]string{}
+	for _, m := range tt.only().Messages {
+		states[m.ID] = m.State
+	}
+	if states[given.Message] != "read" || states[back.Message] != "held" {
+		t.Fatal(states)
+	}
+}
+
+func TestTakeBackKeepsAPauseAndARefusal(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	talk := tt.open(a, "b", b)
+	tt.answer(talk, "pause")
+	if e := tt.TakeBack(talk); e != nil || tt.only().State != "paused" {
+		t.Fatal(e, tt.only())
+	}
+	tt.answer(talk, "go_on")
+	if k := tt.only(); k.State != "asked" || k.Allowed {
+		t.Fatal(k)
+	}
+	tt.answer(talk, "refuse")
+	if e := tt.TakeBack(talk); e != nil || tt.only().State != "refused" {
+		t.Fatal(e, tt.only())
+	}
+}
+
+func TestAskEachTimeSetsAndDoesNotToggle(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	talk := tt.open(a, "b", b)
+	for range 2 {
+		if e := tt.SetEachTime(talk, true); e != nil || !tt.only().EachTime {
+			t.Fatal(e, tt.only())
+		}
+	}
+	if r := tt.send(a, "b", "waits"); r.State != "held" {
+		t.Fatal(r)
+	}
+	for range 2 {
+		if e := tt.SetEachTime(talk, false); e != nil || tt.only().EachTime {
+			t.Fatal(e, tt.only())
+		}
+	}
+	// what waited for the user still does
+	if got := tt.Take(b); len(got) != 0 {
+		t.Fatal(texts(got))
+	}
+	if r := tt.send(a, "b", "passes"); r.State != "waiting" {
+		t.Fatal(r)
 	}
 }
 

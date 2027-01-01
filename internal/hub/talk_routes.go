@@ -59,6 +59,14 @@ type answerForm struct {
 	Seen []string `json:"seen"`
 }
 
+type askForm struct {
+	EachTime *bool `json:"each_time"` // a form without it must not stop the asking
+}
+
+type holdForm struct {
+	On *bool `json:"on"` // a form without it must not release
+}
+
 type writeForm struct {
 	Text string `json:"text"`
 }
@@ -126,6 +134,17 @@ func (h *Hub) talkRoutes(keyed func(string, http.HandlerFunc)) {
 			respond(w, done, h.talks.Tick(r.PathValue("name"), f.Sessions))
 		}
 	})
+	keyed("POST /api/hold", func(w http.ResponseWriter, r *http.Request) {
+		var f holdForm
+		if !body(w, r, &f) {
+			return
+		}
+		if f.On == nil {
+			respond(w, nil, errs.New("validation_error", "the request does not say on or off", `send {"on": true} or {"on": false}`))
+			return
+		}
+		respond(w, done, h.talks.SetHold(*f.On))
+	})
 	keyed("POST /api/talks/{id}/{op}", func(w http.ResponseWriter, r *http.Request) {
 		id, op := r.PathValue("id"), r.PathValue("op")
 		var e *errs.Error
@@ -141,6 +160,18 @@ func (h *Hub) talkRoutes(keyed func(string, http.HandlerFunc)) {
 				return
 			}
 			e = h.talks.SetAfterTurnOnly(id, f.AfterTurnOnly)
+		} else if op == "take_back" {
+			e = h.talks.TakeBack(id)
+		} else if op == "ask" {
+			var f askForm
+			if !body(w, r, &f) {
+				return
+			}
+			if f.EachTime == nil {
+				respond(w, nil, errs.New("validation_error", "the request does not say on or off", `send {"each_time": true} or {"each_time": false}`))
+				return
+			}
+			e = h.talks.SetEachTime(id, *f.EachTime)
 		} else {
 			var f answerForm // only allow and each need it
 			if r.ContentLength != 0 && !body(w, r, &f) {

@@ -37,6 +37,7 @@ type State struct {
 	Problems     []Problem              `json:"problems"` // files of the hub that cannot be read
 	Sessions     []Session              `json:"sessions"`
 	Talks        []Talk                 `json:"talks"` // each with its last talkShown messages, and all that are held
+	Hold         bool                   `json:"hold"`  // every message is on hold; always there, so that a screen knows that this hub can do it
 	Remote       []RemotePerson         `json:"remote"`
 	PendingSends []PendingSend          `json:"pending_sends,omitempty"`
 	Storage      []files.StorageProfile `json:"storage,omitempty"`
@@ -332,6 +333,7 @@ func (h *Hub) state() State {
 		Reach: []Reachable{}, Events: h.activity.Last(eventsShown), Problems: []Problem{}}
 	s.Door, s.Checked = h.doorState()
 	s.Sessions, s.Talks = h.talks.Snapshot()
+	s.Hold = h.talks.OnHold()
 	s.Remote = h.talks.People()
 	s.PendingSends = h.pendingSendsSnapshot()
 	s.Storage = h.storageProfilesRedacted()
