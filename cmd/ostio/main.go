@@ -52,15 +52,19 @@ func isTerminal(f *os.File) bool {
 
 func main() { os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr)) }
 
-// realMain returns the exit code: 0 ok, 1 check/run/test errors, 2 usage. Commands never call os.Exit,
-// so their deferred Close calls (stdio MCP child processes!) always run.
+// realMain returns the exit code: 0 ok, 1 failed, 2 usage. Commands never call os.Exit, so their deferred calls
+// always run.
 func realMain(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		printUsage(stderr)
 		return 2
 	}
 	rest := args[1:]
-	if code, moved := movedToActum(args[0], os.Stdin, stderr); moved {
+	event := io.Reader(os.Stdin)
+	if isTerminal(os.Stdin) || len(rest) == 1 && (rest[0] == "--help" || rest[0] == "-h") { // no agent, so no event to wait for
+		event = strings.NewReader("")
+	}
+	if code, moved := movedToActum(args[0], event, stderr); moved {
 		return code
 	}
 	switch args[0] {

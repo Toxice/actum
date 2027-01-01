@@ -187,7 +187,7 @@ func reachesUs(ctx context.Context, address, hello string) bool {
 	ctx, cancel := context.WithTimeout(ctx, linkWait)
 	defer cancel()
 	var got struct{ Hello string }
-	status, err := askJSON(ctx, checkHTTP, "GET", address+"/hello", "", nil, http.StatusOK, linkAnswer, &got)
+	status, err := askJSON(ctx, checkHTTP, "GET", address+"/hello", nil, http.StatusOK, linkAnswer, &got)
 	return status == http.StatusOK && err == nil && same(got.Hello, hello)
 }
 

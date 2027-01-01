@@ -233,16 +233,13 @@ func (h *Hub) toLink(ctx context.Context, origin, route, hubKey string, head sea
 }
 
 // askJSON sends one request and reads at most `most` bytes of the answer as JSON into out, when the status is want.
-func askJSON(ctx context.Context, client *http.Client, method, target, bearer string, body []byte, want int, most int64, out any) (status int, err error) {
+func askJSON(ctx context.Context, client *http.Client, method, target string, body []byte, want int, most int64, out any) (status int, err error) {
 	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
 	if err != nil {
 		return 0, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
-	}
-	if bearer != "" {
-		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

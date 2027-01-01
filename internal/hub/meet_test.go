@@ -630,7 +630,10 @@ func TestFetchTakesNoPlace(t *testing.T) {
 		}
 		wg.Wait()
 	}()
-	eventually(t, "a body that is being read takes a place", func() bool { return !d.free(key) })
+	eventually(t, "a body that is being read takes a place", func() bool { return d.hub.doorHolds() == heldPerConn })
+	if d.free(key) {
+		t.Fatal("a place beyond the last one")
+	}
 	stalled[0].Close()
 	eventually(t, "one free", func() bool { return d.free(key) })
 	got := make(chan reply, 1)
@@ -874,7 +877,7 @@ func TestReceiptsKeepThePlace(t *testing.T) {
 			d.rpc(key, `{"jsonrpc":"2.0","id":1,"method":"ostio/fetch","params":{"got":[{"id":"nothing-here","code":""}]}}`)
 		})
 	}
-	eventually(t, "they hold their places", func() bool { return !d.free(key) })
+	eventually(t, "they hold their places", func() bool { return d.hub.doorHolds() == heldPerConn })
 	time.Sleep(100 * time.Millisecond)
 	if d.free(key) {
 		t.Fatal("the places were given back while the receipts were still to be handled")

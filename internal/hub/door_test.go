@@ -57,7 +57,8 @@ func (d *doorRig) connected(name string, perHour int) string {
 	return key
 }
 
-// free says whether the door takes one more request of the connection with this key now.
+// free says whether the door takes one more request of the connection with this key now. It takes that place for a
+// moment, so wait for the door to fill with doorHolds: this could turn away the request that fills it.
 func (d *doorRig) free(key string) bool {
 	d.t.Helper()
 	r := d.sealedDo("/sessions", sessionOf(key), "")
@@ -333,7 +334,7 @@ func TestDoorRequestsInProgress(t *testing.T) {
 	for range heldPerConn - 1 {
 		d.stalled(keys[0], emptyFetch)
 	}
-	eventually(t, "one person has all their places", func() bool { return !d.free(keys[0]) })
+	eventually(t, "one person has all their places", func() bool { return d.hub.doorHolds() == heldPerConn })
 	if r := d.sealedDo("/sessions", sessionOf(keys[0]), ""); r.status != 429 || r.header.Get("Retry-After") == "" {
 		t.Error(r)
 	}
@@ -345,7 +346,10 @@ func TestDoorRequestsInProgress(t *testing.T) {
 			d.stalled(k, emptyFetch)
 		}
 	}
-	eventually(t, "all places are taken", func() bool { return !d.free(keys[4]) })
+	eventually(t, "all places are taken", func() bool { return d.hub.doorHolds() == heldTotal })
+	if d.free(keys[4]) {
+		t.Error("a place beyond the last one")
+	}
 	if r := d.sealedDo("/sessions", "wrong", ""); r.status != 401 {
 		t.Error(r)
 	}

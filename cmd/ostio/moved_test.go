@@ -1,8 +1,10 @@
 package main
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLanguageCommandsMoved(t *testing.T) {
@@ -39,5 +41,36 @@ func TestMovedHook(t *testing.T) {
 	}
 	if _, moved := movedToActum("hub", strings.NewReader(""), &strings.Builder{}); moved {
 		t.Error("hub moved")
+	}
+}
+
+// Help is for a person, and there is no event to wait for.
+func TestMovedHookHelpDoesNotWait(t *testing.T) {
+	for _, args := range [][]string{{"help", "hook"}, {"hook", "--help"}} {
+		cmd := exec.Command(bin, args...)
+		in, err := cmd.StdinPipe() // stays open, as a terminal does
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		late := time.AfterFunc(5*time.Second, func() { _ = in.Close(); t.Errorf("ostio %v waits for input", args) })
+		_ = cmd.Wait()
+		late.Stop()
+		if code := cmd.ProcessState.ExitCode(); code != 2 {
+			t.Errorf("ostio %v: exit %d", args, code)
+		}
+	}
+}
+
+func TestMovedHookReadsItsEvent(t *testing.T) {
+	for _, args := range [][]string{{"hook", "guard.act", "stop"}, {"hook", "guard.act"}} { // also one that is set up wrongly
+		cmd := exec.Command(bin, args...)
+		cmd.Stdin = strings.NewReader(`{"hook_event_name":"Stop"}`)
+		_ = cmd.Run()
+		if code := cmd.ProcessState.ExitCode(); code != 1 {
+			t.Errorf("ostio %v on a Stop event: exit %d, want 1", args, code)
+		}
 	}
 }
