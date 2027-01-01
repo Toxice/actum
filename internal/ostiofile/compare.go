@@ -1,6 +1,7 @@
 package ostiofile
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,60 +15,16 @@ func compare(old Approval, m *Manifest) Diff {
 
 	// Compare Ostiofile fields using the stored canonical snapshot.
 	if old.Snapshot != "" {
-		if prev, es := parse("approved", []byte(old.Snapshot), Options{AllowInsecureLocalRelay: true}); len(es) == 0 && prev != nil {
+		if prev, es := parse("approved", []byte(old.Snapshot), Options{AllowInsecureLocalRelay: true, approved: true}); len(es) == 0 && prev != nil {
 			diffFiles(&d, prev, m.File)
 		} else if old.Snapshot != string(m.File.Canonical()) {
 			d.Fields = append(d.Fields, Change{Field: "ostiofile", Old: old.Snapshot, New: string(m.File.Canonical())})
 		}
 	}
 
-	// Compare resolved .act files and raw hashes.
-	curHashes := make(map[string]string, len(m.Acts))
-	curPerms := make(map[string][]string, len(m.Acts))
-	for _, a := range m.Acts {
-		curHashes[a.Rel] = a.SHA256
-		if len(a.Permissions) > 0 {
-			curPerms[a.Rel] = a.Permissions
-		}
+	if len(old.FileHashes) > 0 {
+		d.Fields = append(d.Fields, Change{Field: "load", Old: strings.Join(slices.Sorted(maps.Keys(old.FileHashes)), ", ")})
 	}
-	for rel, h := range curHashes {
-		oldH, ok := old.FileHashes[rel]
-		if !ok {
-			d.Added = append(d.Added, rel)
-		} else if oldH != h {
-			d.Modified = append(d.Modified, rel)
-		}
-	}
-	for rel := range old.FileHashes {
-		if _, ok := curHashes[rel]; !ok {
-			d.Removed = append(d.Removed, rel)
-		}
-	}
-	slices.Sort(d.Added)
-	slices.Sort(d.Removed)
-	slices.Sort(d.Modified)
-
-	// Compare per-file inferred permissions.
-	allRels := map[string]bool{}
-	for rel := range curPerms {
-		allRels[rel] = true
-	}
-	for rel := range old.FilePerms {
-		allRels[rel] = true
-	}
-	relList := make([]string, 0, len(allRels))
-	for rel := range allRels {
-		relList = append(relList, rel)
-	}
-	slices.Sort(relList)
-	for _, rel := range relList {
-		oldP := joinList(old.FilePerms[rel])
-		newP := joinList(curPerms[rel])
-		if oldP != newP {
-			d.Perms = append(d.Perms, Change{Field: rel, Old: oldP, New: newP})
-		}
-	}
-
 	return d
 }
 
@@ -83,7 +40,6 @@ func diffFiles(d *Diff, prev, cur *File) {
 	addField("transport.mode", prev.Transport.Mode, cur.Transport.Mode)
 	addField("transport.relay", prev.Transport.Relay, cur.Transport.Relay)
 	addField("transport.url", prev.Transport.URL, cur.Transport.URL)
-	addField("load.files", joinList(prev.Load), joinList(cur.Load))
 
 	// Slots
 	prevSlots := map[string]Slot{}
@@ -128,10 +84,6 @@ func diffFiles(d *Diff, prev, cur *File) {
 			d.Roles = append(d.Roles, name)
 		default:
 			changed := false
-			if a, b := joinList(pr.Allow), joinList(cr.Allow); a != b {
-				d.Fields = append(d.Fields, Change{Field: "role." + name + ".allow", Old: a, New: b})
-				changed = true
-			}
 			if a, b := joinList(pr.Sessions), joinList(cr.Sessions); a != b {
 				d.Fields = append(d.Fields, Change{Field: "role." + name + ".sessions", Old: a, New: b})
 				changed = true
@@ -176,5 +128,5 @@ func slotSummary(s Slot) string {
 }
 
 func roleSummary(r Role) string {
-	return "allow=[" + joinList(r.Allow) + "] sessions=[" + joinList(r.Sessions) + "] per_hour=" + strconv.Itoa(r.PerHour)
+	return "sessions=[" + joinList(r.Sessions) + "] per_hour=" + strconv.Itoa(r.PerHour)
 }

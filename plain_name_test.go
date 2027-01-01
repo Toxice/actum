@@ -11,9 +11,11 @@ import (
 	"github.com/toxice/ostio-cli/internal/disk"
 )
 
-// The old name is left only in the address of a badge on another site, and where data of the old program is taken over.
+// Ostio was called Actum until 0.5.1, and that is the name of the .act language, a program of its own. It is left only
+// where data of the old program is taken over, and where people are sent to the language.
 func TestNoOldName(t *testing.T) {
 	address := regexp.MustCompile(`toxice-` + disk.OldName + `-zup8yd`)
+	sends := map[string]bool{"plain_name_test.go": true, "cmd/ostio/cmd_hub.go": true, "cmd/ostio/hub_test.go": true, "internal/ostiofile/validate.go": true}
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -32,7 +34,7 @@ func TestNoOldName(t *testing.T) {
 			t.Error("the file name:", path)
 		}
 		data, err := os.ReadFile(path)
-		if err != nil || filepath.ToSlash(path) == "internal/disk/old.go" || strings.Contains(string(data), "\x00") {
+		if err != nil || filepath.ToSlash(path) == "internal/disk/old.go" || sends[filepath.ToSlash(path)] || strings.Contains(string(data), "\x00") {
 			return err
 		}
 		for i, line := range strings.Split(string(data), "\n") {

@@ -185,8 +185,7 @@ func contents(path string) string {
 func TestTwoSessionsTalk(t *testing.T) {
 	me := newSide(t)
 	got, hubEnv := fakeAgy(t)
-	noFiles := func(int) []string { return nil }
-	h := startHub(t, me.dir, hubEnv, noFiles)
+	h := startHub(t, me.dir, hubEnv)
 	claude, google := me.claude, me.google()
 	const claudeIn = `{"session_id":"c1","permission_mode":"default"}`
 	says, hook, session, answer := me.says, me.hook, me.session, me.answer
@@ -223,7 +222,7 @@ func TestTwoSessionsTalk(t *testing.T) {
 	// a hook that has not reached the hub yet would give up; "idle" says that it has
 	until(t, "the hook to reach the hub", func() bool { return session("api_work").Status == "idle" })
 	h.stop()
-	startHub(t, me.dir, hubEnv, noFiles)
+	startHub(t, me.dir, hubEnv)
 	if strings.Contains(pushed(), "the corners?") {
 		t.Fatal("pushed into a turn")
 	}
@@ -259,9 +258,8 @@ func TestTwoSessionsTalk(t *testing.T) {
 func TestTwoComputers(t *testing.T) {
 	a, b := newSide(t), newSide(t)
 	got, hubEnv := fakeAgy(t)
-	noFiles := func(int) []string { return nil }
-	hubA := startHub(t, a.dir, nil, noFiles)
-	startHub(t, b.dir, hubEnv, noFiles)
+	hubA := startHub(t, a.dir, nil)
+	startHub(t, b.dir, hubEnv)
 	claude, google := a.claude("c1"), b.google()
 	const claudeIn = `{"session_id":"c1","permission_mode":"default"}`
 	const googleIn = `{"conversationId":"g1"}`
@@ -307,7 +305,7 @@ func TestTwoComputers(t *testing.T) {
 	until(t, "the permission mode", func() bool { return !a.session("api_work").Asks })
 
 	// A invites and calls them sam; B connects and calls them dana
-	invite, e := dial(t, a.dir).Invite("sam", false, nil)
+	invite, e := dial(t, a.dir).Invite("sam")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -330,7 +328,7 @@ func TestTwoComputers(t *testing.T) {
 		}
 		return request != ""
 	})
-	if e := dial(t, a.dir).Confirm(request, nil, []string{own}, 0, false); e != nil {
+	if e := dial(t, a.dir).Confirm(request, []string{own}, 0, false); e != nil {
 		t.Fatal(e)
 	}
 	until(t, "B to hear of the confirm", func() bool { return len(b.state().Reach) == 1 })
@@ -369,7 +367,7 @@ func TestTwoComputers(t *testing.T) {
 
 	// A's hub restarts: B goes on without a new link, and without a new yes
 	hubA.stop()
-	if _, out, ok := launch(t, hubA.port, a.dir, nil, nil); !ok {
+	if _, out, ok := launch(t, hubA.port, a.dir, nil); !ok {
 		t.Fatalf("A's hub did not start again\n%s", out)
 	}
 	b.says(google, "Sent", "send", "dana/api_work", "AFTER-RESTART")

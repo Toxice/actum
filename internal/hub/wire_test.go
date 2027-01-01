@@ -143,11 +143,11 @@ func TestOneContextInBothDirections(t *testing.T) {
 	if e := b.hub.Connect(a.linkFor("bob"), "alice", true); e != nil {
 		t.Fatal(e)
 	}
-	if e := a.hub.confirm(a.request().ID, nil, nil, 0, true); e != nil {
+	if e := a.hub.confirm(a.request().ID, nil, 0, true); e != nil {
 		t.Fatal(e)
 	}
 	b.hub.askAll(t.Context())
-	if e := b.hub.confirm(b.request().ID, nil, nil, 0, false); e != nil {
+	if e := b.hub.confirm(b.request().ID, nil, 0, false); e != nil {
 		t.Fatal(e)
 	}
 	a.hub.askAll(t.Context())

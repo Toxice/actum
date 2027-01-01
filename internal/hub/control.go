@@ -4,7 +4,6 @@ package hub
 // them too, so being on this computer is not enough: every call of /api brings a key, and never in a cookie.
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,9 +12,7 @@ import (
 	"path"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
-	"unicode"
 
 	"github.com/toxice/ostio-cli/internal/errs"
 	"github.com/toxice/ostio-cli/internal/files"
@@ -24,9 +21,6 @@ import (
 
 const (
 	controlBody = 1 << 20
-	offersBody  = 1 << 20
-	offersMost  = 500
-	descMost    = 500 // characters of another hub's description
 	stateFresh  = 10 * time.Second
 	eventsShown = 50
 )
@@ -35,7 +29,6 @@ const (
 type State struct {
 	Door         string                 `json:"door"`
 	Checked      bool                   `json:"door_checked"` // closed, or our check reached us at the public address
-	Agents       []AgentState           `json:"agents"`
 	Connections  []Connected            `json:"connections"`
 	Requests     []Waiting              `json:"requests"`
 	Pending      []PendingLink          `json:"pending"`
@@ -62,26 +55,11 @@ type Problem struct {
 	Fix     string `json:"fix"`
 }
 
-type AgentState struct {
-	Name     string        `json:"name"`
-	File     string        `json:"file"`
-	Status   string        `json:"status"` // running, stopped, broken
-	Problems []*errs.Error `json:"problems"`
-	Actions  []ActionState `json:"actions"`
-}
-
-type ActionState struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-}
-
 type Connected struct {
 	Name    string    `json:"name"`
 	Address string    `json:"address"`
-	Other   bool      `json:"other"`
-	Allowed []string  `json:"allowed"`
 	PerHour int       `json:"per_hour"`
-	Used    int       `json:"used"` // calls in the last hour
+	Used    int       `json:"used"` // messages in the last hour
 	Paused  bool      `json:"paused"`
 	Since   time.Time `json:"since"`
 	Again   bool      `json:"again,omitempty"` // it has to be made again for sessions: it is from before 0.4, or the key of a hub changed
@@ -112,51 +90,20 @@ type Reachable struct {
 	Again   bool   `json:"again,omitempty"`         // as in Connected
 }
 
-// Invitation is what POST /api/invites answers: a link, or for an agent that is not Ostio a key and where to use it.
+// Invitation is what POST /api/invites answers.
 type Invitation struct {
-	Link      string    `json:"link,omitempty"`
-	Moved     bool      `json:"moved,omitempty"` // the link is for someone connected already: a changed address
-	Key       string    `json:"key,omitempty"`
-	Addresses []Address `json:"addresses,omitempty"`
-}
-
-type Address struct {
-	Agent  string `json:"agent"`
-	Action string `json:"action"`
-	URL    string `json:"url"`
+	Link  string `json:"link,omitempty"`
+	Moved bool   `json:"moved,omitempty"` // the link is for someone connected already: a changed address
 }
 
 // Change is the body of PATCH /api/connections/{name}: what is absent stays.
 type Change struct {
-	Allowed *[]string `json:"allowed,omitempty"`
-	PerHour *int      `json:"per_hour,omitempty"`
-	Paused  *bool     `json:"paused,omitempty"`
-}
-
-// UnmarshalJSON refuses "allowed": null, which would be read as absent and leave the ticks that were to go.
-func (c *Change) UnmarshalJSON(data []byte) error {
-	var sent map[string]json.RawMessage
-	if err := json.Unmarshal(data, &sent); err != nil {
-		return err
-	}
-	if string(sent["allowed"]) == "null" {
-		return errors.New("allowed is null")
-	}
-	type plain Change
-	return json.Unmarshal(data, (*plain)(c))
-}
-
-// RemoteOffer is an action another hub lets us call.
-type RemoteOffer struct {
-	Agent       string `json:"agent"`
-	Action      string `json:"action"`
-	Description string `json:"description"`
+	PerHour *int  `json:"per_hour,omitempty"`
+	Paused  *bool `json:"paused,omitempty"`
 }
 
 type inviteForm struct {
-	Name    string   `json:"name"`
-	Other   bool     `json:"other"`
-	Actions []string `json:"actions"`
+	Name string `json:"name"`
 }
 
 type openForm struct {
@@ -170,8 +117,8 @@ type connectForm struct {
 }
 
 type confirmForm struct {
-	Allowed  []string `json:"allowed"`
-	Sessions []string `json:"sessions"` // ids of the sessions they may reach
+	Allowed  []string `json:"allowed,omitempty"` // an app of before 0.7 sends it, empty
+	Sessions []string `json:"sessions"`          // ids of the sessions they may reach
 	PerHour  int      `json:"per_hour"`
 	Back     bool     `json:"back"`
 }
@@ -210,18 +157,10 @@ func (h *Hub) control() http.Handler {
 		h.seenMu.Unlock()
 		respond(w, h.state(), nil)
 	})
-	keyed("POST /api/agents/{name}/{op}", func(w http.ResponseWriter, r *http.Request) {
-		op := map[string]func(string) *errs.Error{"start": h.agents.Start, "stop": h.agents.Stop, "reload": h.agents.Reload}[r.PathValue("op")]
-		if op == nil {
-			nothingHere(w)
-			return
-		}
-		respond(w, done, op(r.PathValue("name")))
-	})
 	keyed("POST /api/invites", func(w http.ResponseWriter, r *http.Request) {
 		var f inviteForm
 		if body(w, r, &f) {
-			got, e := h.invite(f)
+			got, e := h.invite(f.Name)
 			respond(w, got, e)
 		}
 	})
@@ -247,7 +186,11 @@ func (h *Hub) control() http.Handler {
 		if !body(w, r, &f) {
 			return
 		}
-		respond(w, done, h.confirm(r.PathValue("id"), f.Allowed, f.Sessions, f.PerHour, f.Back))
+		if len(f.Allowed) > 0 {
+			respond(w, nil, errs.New("validation_error", "this hub has no actions to allow", "update the Ostio app, or confirm without them"))
+			return
+		}
+		respond(w, done, h.confirm(r.PathValue("id"), f.Sessions, f.PerHour, f.Back))
 	})
 	keyed("POST /api/requests/{id}/refuse", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -263,14 +206,13 @@ func (h *Hub) control() http.Handler {
 		if !body(w, r, &f) {
 			return
 		}
-		respond(w, done, h.change(r.PathValue("name"), f))
+		respond(w, done, h.book.Update(r.PathValue("name"), f.PerHour, f.Paused))
 	})
 	keyed("DELETE /api/connections/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
 		e := h.book.Remove(name)
 		if e == nil {
 			h.note("removed", name)
-			h.tasks.Forget(func(conn string) bool { return conn == name })
 			e = h.talks.DropPerson(name)
 		}
 		respond(w, done, e)
@@ -288,10 +230,6 @@ func (h *Hub) control() http.Handler {
 	})
 	keyed("DELETE /api/pending/{name}", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, done, h.forgetPending(r.PathValue("name")))
-	})
-	keyed("GET /api/reach/{name}/offers", func(w http.ResponseWriter, r *http.Request) {
-		offers, e := h.remoteOffers(r.Context(), r.PathValue("name"))
-		respond(w, map[string]any{"actions": offers}, e)
 	})
 	h.talkRoutes(keyed)
 	h.projectRoutes(keyed)
@@ -390,7 +328,7 @@ func body(w http.ResponseWriter, r *http.Request, v any) bool {
 
 // state is what can be read: a damaged file is a problem in it, and the rest still shows.
 func (h *Hub) state() State {
-	s := State{Agents: []AgentState{}, Connections: []Connected{}, Requests: []Waiting{}, Pending: []PendingLink{},
+	s := State{Connections: []Connected{}, Requests: []Waiting{}, Pending: []PendingLink{},
 		Reach: []Reachable{}, Events: h.activity.Last(eventsShown), Problems: []Problem{}}
 	s.Door, s.Checked = h.doorState()
 	s.Sessions, s.Talks = h.talks.Snapshot()
@@ -404,16 +342,9 @@ func (h *Hub) state() State {
 	if s.Events == nil {
 		s.Events = []Event{}
 	}
-	for _, a := range h.agents.List() {
-		actions := []ActionState{}
-		for _, o := range a.Actions {
-			actions = append(actions, ActionState{o.Action, o.Description})
-		}
-		s.Agents = append(s.Agents, AgentState{a.Name, a.File, a.Status, append([]*errs.Error{}, a.Problems...), actions})
-	}
 	conns, requests, used := h.book.Snapshot()
 	for _, c := range conns {
-		s.Connections = append(s.Connections, Connected{c.Name, c.Address, c.Other, append([]string{}, c.Allowed...), c.PerHour, used[c.Name], c.Paused, c.Since, !c.Other && (c.SessionHash == "" || h.changed(c.Name))})
+		s.Connections = append(s.Connections, Connected{c.Name, c.Address, c.PerHour, used[c.Name], c.Paused, c.Since, c.SessionHash == "" || h.changed(c.Name)})
 	}
 	for _, r := range requests {
 		if r.State == "waiting" {
@@ -446,125 +377,31 @@ func asError(err error) *errs.Error {
 	return errs.New("internal_error", err.Error(), "check that the hub folder can be written, then try again")
 }
 
-// change is PATCH of a connection. A tick it has already may stay: a broken file offers nothing, and its owner
-// would lose the ticks with the first other change.
-func (h *Hub) change(name string, f Change) *errs.Error {
-	h.agents.offering.Lock()
-	defer h.agents.offering.Unlock()
-	if f.Allowed != nil {
-		var have []string
-		conns, _, _ := h.book.Snapshot()
-		for _, c := range conns {
-			if c.Name == name {
-				have = c.Allowed
-			}
+// invite makes a link for name: for someone who is connected already, one for our changed address.
+func (h *Hub) invite(name string) (Invitation, *errs.Error) {
+	// whether or not we reach them too
+	conns, _, _ := h.book.Snapshot()
+	if i := slices.IndexFunc(conns, func(c Connection) bool { return c.Name == name }); i >= 0 {
+		if conns[i].SessionHash == "" || h.changed(name) { // a link for a changed address would not help them
+			return Invitation{}, errs.New("duplicate_name", "the connection to "+strconv.Quote(name)+" has to be made again", "remove "+name+" first, then invite again")
 		}
-		if e := h.offered(*f.Allowed, have); e != nil {
-			return e
-		}
-	}
-	return h.book.Update(name, f.Allowed, f.PerHour, f.Paused)
-}
-
-// offered refuses a tick for an action that no agent offers, unless it is in have. The caller holds
-// agents.offering until the ticks are saved.
-func (h *Hub) offered(ticks, have []string) *errs.Error {
-	agents := h.agents.List()
-	for _, t := range ticks {
-		if !slices.Contains(have, t) && !slices.ContainsFunc(agents, func(a Agent) bool {
-			return slices.ContainsFunc(a.Actions, func(o Offer) bool { return o.Agent+"/"+o.Action == t })
-		}) {
-			return errs.New("validation_error", "no agent offers "+strconv.Quote(t), "reload the list of agents and choose from their actions")
-		}
-	}
-	return nil
-}
-
-func (h *Hub) invite(f inviteForm) (Invitation, *errs.Error) {
-	h.agents.offering.Lock()
-	defer h.agents.offering.Unlock()
-	if e := h.offered(f.Actions, nil); e != nil {
-		return Invitation{}, e
-	}
-	// someone who is connected gets a link for our changed address, whether or not we reach them too
-	if conns, _, _ := h.book.Snapshot(); !f.Other && slices.ContainsFunc(conns, func(c Connection) bool { return c.Name == f.Name && !c.Other }) {
-		if len(f.Actions) > 0 {
-			return Invitation{}, errs.New("validation_error", "a link carries no actions", "change what they may use in their connection")
-		}
-		i := slices.IndexFunc(conns, func(c Connection) bool { return c.Name == f.Name })
-		if conns[i].SessionHash == "" || h.changed(f.Name) { // a link for a changed address would not help them
-			return Invitation{}, errs.New("duplicate_name", "the connection to "+strconv.Quote(f.Name)+" has to be made again", "remove "+f.Name+" first, then invite again")
-		}
-		code, e := h.book.InviteMoved(f.Name)
+		code, e := h.book.InviteMoved(name)
 		if e != nil {
 			return Invitation{}, e
 		}
 		return Invitation{Link: h.link(code), Moved: true}, nil
 	}
 	// a new person under a name that we reach would share what the old one can do
-	_, unreached := peers.Find(h.dir, f.Name)
+	_, unreached := peers.Find(h.dir, name)
 	if unreached == nil {
-		return Invitation{}, errs.New("duplicate_name", "you still reach someone named "+strconv.Quote(f.Name), "forget them first, or choose another name")
+		return Invitation{}, errs.New("duplicate_name", "you still reach someone named "+strconv.Quote(name), "forget them first, or choose another name")
 	}
 	if unreached.Code != "unknown_peer" {
 		return Invitation{}, unreached
 	}
-	if !f.Other {
-		if len(f.Actions) > 0 {
-			return Invitation{}, errs.New("validation_error", "a link carries no actions", "choose them when you confirm their request")
-		}
-		code, e := h.book.Invite(f.Name)
-		if e != nil {
-			return Invitation{}, e
-		}
-		return Invitation{Link: h.link(code)}, nil
-	}
-	key, e := h.book.AddOther(f.Name)
+	code, e := h.book.Invite(name)
 	if e != nil {
 		return Invitation{}, e
 	}
-	if e := h.talks.DropPerson(f.Name); e != nil { // before the key is given out
-		_ = h.book.Remove(f.Name)
-		return Invitation{}, e
-	}
-	if e := h.book.Update(f.Name, &f.Actions, nil, nil); e != nil {
-		_ = h.book.Remove(f.Name) // its key was never shown; the first error says why
-		return Invitation{}, e
-	}
-	got := Invitation{Key: key}
-	for _, t := range f.Actions {
-		agent, action, _ := strings.Cut(t, "/")
-		got.Addresses = append(got.Addresses, Address{agent, action, h.doorAddress() + "/agents/" + agent + "/" + action})
-	}
-	return got, nil
-}
-
-// remoteOffers asks the hub of name what we may call there. It is not trusted: only three fields are taken,
-// cleaned and cut, and none of its error texts.
-func (h *Hub) remoteOffers(ctx context.Context, name string) ([]RemoteOffer, *errs.Error) {
-	r, e := peers.Find(h.dir, name)
-	if e != nil {
-		return nil, e
-	}
-	var got struct{ Actions []RemoteOffer }
-	status, err := toHub(ctx, "GET", r.URL+"/offers", r.Key, nil, http.StatusOK, offersBody, &got)
-	switch {
-	case status == 0:
-		return nil, unreachable()
-	case status == http.StatusUnauthorized:
-		return nil, errs.New("a2a_error", name+" no longer accepts our key", "forget them, then ask for a new link and connect again")
-	case status != http.StatusOK || err != nil:
-		return nil, errs.New("a2a_error", name+" does not answer as a hub (status "+strconv.Itoa(status)+")", "check that both hubs are up to date")
-	}
-	out := []RemoteOffer{}
-	for _, o := range got.Actions {
-		if len(out) < offersMost && errs.Snake.MatchString(o.Agent) && errs.Snake.MatchString(o.Action) && len(o.Agent) <= 100 && len(o.Action) <= 100 {
-			words := strings.Join(strings.FieldsFunc(o.Description, unicode.IsSpace), " ")
-			if r.Key != "" { // they could echo our key back to us
-				words = strings.ReplaceAll(words, r.Key, "***")
-			}
-			out = append(out, RemoteOffer{o.Agent, o.Action, plain(words, descMost)})
-		}
-	}
-	return out, nil
+	return Invitation{Link: h.link(code)}, nil
 }

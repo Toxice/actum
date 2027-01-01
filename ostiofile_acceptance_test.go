@@ -2,7 +2,6 @@ package ostio_test
 
 import (
 	"bufio"
-	"bytes"
 	"fmt"
 	"io"
 	"net"
@@ -133,63 +132,27 @@ func TestOstiofileEndToEndOverBlindRelay(t *testing.T) {
 	relayURL := relayW.waitMatch(t, regexp.MustCompile(`http://127\.0\.0\.1:[0-9]+`), 10*time.Second)
 
 	// 2. Create Alice's and Bob's separate repo clones pointing to the same blind relay.
-	repoAct := `server "repo" {
-  description = "Shared repo search tool"
-  a2a {
-    actions = [search]
-    version = "1.0.0"
-  }
-}
-
-action "search" {
-  description = "Searches the repo."
-  input { text: str "Query" }
-  output = str
-  do { "found:{input.text}" }
-}
-`
-	callerAct := `action "ask_alice" {
-  description = "Asks Alice over the blind relay."
-  input { q: str "Query" }
-  output = str
-  allow { peer = ["alice"] }
-  do { ASK("alice/repo/search", input.q) }
-}
-`
 	afSrc := fmt.Sprintf(`ostiofile 1
 project "payments-api" { description = "Payments backend" }
 transport { relay = %q }
-load { files = ["./tools/repo.act"] }
 slot "backend" {}
 role "teammate" {
-  allow = ["repo/search"]
   sessions = ["backend"]
   per_hour = 120
 }
 `, relayURL)
 
-	setupRepo := func(withCaller bool) (repoDir, hubDir string) {
+	setupRepo := func() (repoDir, hubDir string) {
 		repoDir = t.TempDir()
 		hubDir = filepath.Join(t.TempDir(), "hub")
-		if err := os.MkdirAll(filepath.Join(repoDir, "tools"), 0o755); err != nil {
-			t.Fatal(err)
-		}
 		if err := os.WriteFile(filepath.Join(repoDir, "Ostiofile"), []byte(afSrc), 0o644); err != nil {
 			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(repoDir, "tools", "repo.act"), []byte(repoAct), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if withCaller {
-			if err := os.WriteFile(filepath.Join(repoDir, "tools", "caller.act"), []byte(callerAct), 0o644); err != nil {
-				t.Fatal(err)
-			}
 		}
 		return repoDir, hubDir
 	}
 
-	aliceRepo, aliceHub := setupRepo(false)
-	bobRepo, bobHub := setupRepo(true)
+	aliceRepo, aliceHub := setupRepo()
+	bobRepo, bobHub := setupRepo()
 	aliceEnv := []string{"OSTIO_HUB_DIR=" + aliceHub}
 	bobEnv := []string{"OSTIO_HUB_DIR=" + bobHub}
 
@@ -238,39 +201,30 @@ role "teammate" {
 		t.Fatalf("bob pair failed: %v", err)
 	}
 
-	// 6. Verify `ostio status` on Alice shows payments-api, connected relay, paired bob, and repo tool.
-	stOut, stErr, stCode := ostioEnv(t, aliceEnv, "status")
-	if stCode != 0 {
-		t.Fatalf("ostio status failed (%d): %s", stCode, stErr)
+	// 6. `ostio status` on Alice shows the project, the relay, and bob, who comes online only through sealed
+	// requests over the relay.
+	status := func() string {
+		t.Helper()
+		out, errOut, code := ostioEnv(t, aliceEnv, "status")
+		if code != 0 {
+			t.Fatalf("ostio status failed (%d): %s", code, errOut)
+		}
+		return out
 	}
-	for _, want := range []string{"payments-api", "connected", "bob", "teammate", "repo"} {
-		if !strings.Contains(stOut, want) {
-			t.Errorf("ostio status output missing %q:\n%s", want, stOut)
+	online := regexp.MustCompile(`bob +role=teammate +online \(120/hr\)`)
+	waitUntil(t, 20*time.Second, "bob to be online", func() bool { return online.MatchString(status()) })
+	for _, want := range []string{"payments-api", "connected"} {
+		if out := status(); !strings.Contains(out, want) || strings.Contains(out, "Tools:") {
+			t.Errorf("ostio status must have %q and no tools:\n%s", want, out)
 		}
 	}
 
-	// 7. Run `ostio run` on Bob invoking ASK("alice/repo/search") directly over the blind E2E relay!
-	runCmd := exec.Command(bin, "run", filepath.Join(bobRepo, "tools", "caller.act"), "ask_alice", "q=hello_over_relay")
-	runCmd.Dir = bobRepo
-	runCmd.Env = cleanEnv(bobEnv...)
-	var runOut, runErr bytes.Buffer
-	runCmd.Stdout, runCmd.Stderr = &runOut, &runErr
-	if err := runCmd.Run(); err != nil {
-		t.Fatalf("ostio run ASK over blind relay failed: %v\nstdout=%s\nstderr=%s", err, runOut.String(), runErr.String())
-	}
-	if !strings.Contains(runOut.String(), "found:hello_over_relay") {
-		t.Fatalf("ASK output = %q, want found:hello_over_relay", runOut.String())
-	}
-
-	// 8. Revoke Bob on Alice via `ostio unpair bob`, and confirm Bob's next ASK is refused!
+	// 7. `ostio unpair bob` ends it: Alice's hub knows bob no more.
 	uOut, uErr, uCode := ostioEnv(t, aliceEnv, "unpair", "bob")
 	if uCode != 0 || !strings.Contains(uOut, "Unpaired bob") {
 		t.Fatalf("ostio unpair: code=%d out=%q err=%q", uCode, uOut, uErr)
 	}
-	runCmd2 := exec.Command(bin, "run", filepath.Join(bobRepo, "tools", "caller.act"), "ask_alice", "q=after_unpair")
-	runCmd2.Dir = bobRepo
-	runCmd2.Env = cleanEnv(bobEnv...)
-	if out2, err := runCmd2.CombinedOutput(); err == nil {
-		t.Fatalf("ASK succeeded after unpair! output=%s", out2)
+	if out := status(); strings.Contains(out, "bob") {
+		t.Errorf("bob is still there after unpair:\n%s", out)
 	}
 }

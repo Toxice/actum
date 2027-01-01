@@ -14,18 +14,17 @@ import (
 	"github.com/toxice/ostio-cli/internal/errs"
 )
 
-// Approval is a person's approval of one project as it was: the digest, every file's hash and permissions, and
-// the canonical Ostiofile text, so a later change can be shown field by field.
+// Approval is a person's approval of one project as it was: the digest, and the canonical Ostiofile text, so a later
+// change can be shown field by field.
 type Approval struct {
-	ProjectID  string              `json:"project_id"`
-	Name       string              `json:"name"`
-	Root       string              `json:"root"`
-	Path       string              `json:"ostiofile_path"`
-	Digest     string              `json:"digest"`
-	FileHashes map[string]string   `json:"file_hashes"`
-	FilePerms  map[string][]string `json:"file_perms,omitempty"`
-	Snapshot   string              `json:"approved_snapshot"`
-	ApprovedAt time.Time           `json:"approved_at"`
+	ProjectID  string            `json:"project_id"`
+	Name       string            `json:"name"`
+	Root       string            `json:"root"`
+	Path       string            `json:"ostiofile_path"`
+	Digest     string            `json:"digest"`
+	FileHashes map[string]string `json:"file_hashes,omitempty"` // the .act files of an approval from before 0.7
+	Snapshot   string            `json:"approved_snapshot"`
+	ApprovedAt time.Time         `json:"approved_at"`
 }
 
 // Store keeps approvals by project_id.

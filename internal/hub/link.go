@@ -1,7 +1,7 @@
 package hub
 
 // Our side of connecting to another person's hub (design 6.1): send the request, wait until they confirm, then keep
-// the key for ASK. The other hub is not trusted: its texts are never shown or kept.
+// their key. The other hub is not trusted: its texts are never shown or kept.
 
 import (
 	"bytes"
@@ -232,14 +232,7 @@ func (h *Hub) toLink(ctx context.Context, origin, route, hubKey string, head sea
 	return h.toSealed(ctx, a2a.NoRedirect, origin, route, hubKey, head, body, linkAnswer)
 }
 
-// toHub sends one request and reads at most `most` bytes of the answer as JSON into out, when the status is want.
-func toHub(ctx context.Context, method, target, bearer string, body []byte, want int, most int64, out any) (status int, err error) {
-	ctx, cancel := context.WithTimeout(ctx, linkWait)
-	defer cancel()
-	return askJSON(ctx, a2a.NoRedirect, method, target, bearer, body, want, most, out)
-}
-
-// askJSON is toHub with a client and a time limit of the caller's.
+// askJSON sends one request and reads at most `most` bytes of the answer as JSON into out, when the status is want.
 func askJSON(ctx context.Context, client *http.Client, method, target, bearer string, body []byte, want int, most int64, out any) (status int, err error) {
 	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
 	if err != nil {
@@ -354,7 +347,7 @@ func (h *Hub) connect(link, name string, invite bool) *errs.Error {
 }
 
 // confirm makes a waiting request a connection; with back, it then asks to reach them with the invite they sent.
-func (h *Hub) confirm(id string, allowed, sessions []string, perHour int, back bool) *errs.Error {
+func (h *Hub) confirm(id string, sessions []string, perHour int, back bool) *errs.Error {
 	// taken before Confirm, which erases the invite; a request that is not waiting is left for Confirm to report
 	var r Request
 	conns, requests, _ := h.book.Snapshot()
@@ -379,14 +372,7 @@ func (h *Hub) confirm(id string, allowed, sessions []string, perHour int, back b
 			}
 		}
 	}
-	c, e := func() (Connection, *errs.Error) { // no action goes away between the check and the save
-		h.agents.offering.Lock()
-		defer h.agents.offering.Unlock()
-		if e := h.offered(allowed, nil); e != nil {
-			return Connection{}, e
-		}
-		return h.book.Confirm(id, allowed, perHour)
-	}()
+	c, e := h.book.Confirm(id, perHour)
 	if e != nil {
 		return e
 	}

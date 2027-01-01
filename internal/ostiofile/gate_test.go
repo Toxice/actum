@@ -62,9 +62,6 @@ func TestGateLifecycle(t *testing.T) {
 	if a.Digest != m.Digest || a.Name != "payments-api" || a.Root != m.Root || a.Path != m.Path || !a.ApprovedAt.Equal(fixed) {
 		t.Errorf("approval = %+v", a)
 	}
-	if len(a.FileHashes) != len(m.Acts) || a.FileHashes["tools/repo.act"] != act(m, "tools/repo.act").SHA256 {
-		t.Errorf("file hashes = %v", a.FileHashes)
-	}
 	if a.Snapshot != string(m.File.Canonical()) {
 		t.Errorf("snapshot is not the canonical text")
 	}
@@ -74,12 +71,12 @@ func TestGateLifecycle(t *testing.T) {
 		t.Fatalf("second verify = %+v, %v", v, e)
 	}
 
-	write(t, root, "tools/ci.act", ciAct+"\n// edited by a pull\n")
+	write(t, root, "Ostiofile", strings.Replace(projectFile, "per_hour = 120", "per_hour = 121", 1)) // a pull
 	v, e = g.Verify(mustLoad(t, root))
 	if e != nil || v.State != ostiofile.Drifted || v.Previous == nil {
 		t.Fatalf("drift verify = %+v, %v", v, e)
 	}
-	if !slices.Equal(v.Diff.Modified, []string{"tools/ci.act"}) {
+	if !hasField(v.Diff.Fields, "role.teammate.per_hour") || !slices.Equal(v.Diff.Roles, []string{"teammate"}) {
 		t.Errorf("diff = %+v", v.Diff)
 	}
 }
@@ -89,7 +86,7 @@ func TestApproveRefusesUnseenChanges(t *testing.T) {
 	s := &memStore{}
 	g := ostiofile.NewGate(s, clock)
 	shown := mustLoad(t, root)
-	write(t, root, "tools/ci.act", ciActWithNet) // changed while the person read the prompt
+	write(t, root, "Ostiofile", strings.Replace(projectFile, "per_hour = 120", "per_hour = 121", 1)) // changed while the person read the prompt
 	now := mustLoad(t, root)
 	e := g.Approve(now, shown.Digest)
 	if e == nil || e.Code != "digest_changed" || e.Fix == "" {
@@ -112,23 +109,6 @@ func hasField(cs []ostiofile.Change, field string) bool {
 	return slices.ContainsFunc(cs, func(c ostiofile.Change) bool { return c.Field == field })
 }
 
-func TestCompareRoleChange(t *testing.T) {
-	root := project(t, baseFiles())
-	s, _, m := approved(t, root)
-	write(t, root, "Ostiofile", strings.Replace(projectFile, `allow    = ["repo/search", "ci/status"]`, `allow    = ["repo/search", "repo/diff", "ci/status"]`, 1))
-	d := ostiofile.Compare(s.m[m.ID], mustLoad(t, root))
-	if !slices.Equal(d.Roles, []string{"teammate"}) {
-		t.Errorf("roles = %v", d.Roles)
-	}
-	i := slices.IndexFunc(d.Fields, func(c ostiofile.Change) bool { return c.Field == "role.teammate.allow" })
-	if i < 0 || !strings.Contains(d.Fields[i].New, "repo/diff") || strings.Contains(d.Fields[i].Old, "repo/diff") {
-		t.Errorf("fields = %+v", d.Fields)
-	}
-	if len(d.Added)+len(d.Removed)+len(d.Modified)+len(d.Perms) != 0 {
-		t.Errorf("files changed too: %+v", d)
-	}
-}
-
 func TestCompareFieldChanges(t *testing.T) {
 	root := project(t, baseFiles())
 	s, _, m := approved(t, root)
@@ -136,7 +116,7 @@ func TestCompareFieldChanges(t *testing.T) {
 		`transport { relay = "https://relay.example.com" }`, `transport { relay = "https://evil.example.com" }`,
 		`slot "backend" {}`, `slot "frontend" {}`,
 		`sessions = ["backend", "reviewer"]`, `sessions = ["frontend", "reviewer"]`,
-		"role \"reviewer\" {\n  allow    = [\"repo/search\"]\n  sessions = [\"reviewer\"]\n}\n", "",
+		"role \"reviewer\" {\n  sessions = [\"reviewer\"]\n}\n", "",
 	).Replace(projectFile)
 	write(t, root, "Ostiofile", changed)
 	d := ostiofile.Compare(s.m[m.ID], mustLoad(t, root))
@@ -152,31 +132,6 @@ func TestCompareFieldChanges(t *testing.T) {
 		if c.Field == "slot.frontend" && c.Old != "" || c.Field == "role.reviewer" && c.New != "" {
 			t.Errorf("absent side must be empty: %+v", c)
 		}
-	}
-}
-
-func TestCompareFilesAndPermissions(t *testing.T) {
-	files := baseFiles()
-	files["Ostiofile"] = strings.Replace(projectFile, `["./tools/repo.act", "./tools/ci.act"]`, `["tools"]`, 1)
-	root := project(t, files)
-	s, _, m := approved(t, root)
-	write(t, root, "tools/ci.act", ciActWithNet)
-	write(t, root, "tools/extra.act", noteAct)
-	if err := os.Remove(filepath.Join(root, "lib", "note.act")); err != nil {
-		t.Fatal(err)
-	}
-	write(t, root, "tools/repo.act", strings.Replace(repoAct, `use "../lib/note.act"`, "", 1))
-	d := ostiofile.Compare(s.m[m.ID], mustLoad(t, root))
-	if !slices.Equal(d.Added, []string{"tools/extra.act"}) || !slices.Equal(d.Removed, []string{"lib/note.act"}) ||
-		!slices.Equal(d.Modified, []string{"tools/ci.act", "tools/repo.act"}) {
-		t.Errorf("files = +%v -%v ~%v", d.Added, d.Removed, d.Modified)
-	}
-	i := slices.IndexFunc(d.Perms, func(c ostiofile.Change) bool { return c.Field == "tools/ci.act" })
-	if i < 0 || !strings.Contains(d.Perms[i].New, "api.github.com") || strings.Contains(d.Perms[i].Old, "api.github.com") {
-		t.Errorf("perms = %+v", d.Perms)
-	}
-	if hasField(d.Perms, "tools/repo.act") {
-		t.Errorf("repo permissions did not change: %+v", d.Perms)
 	}
 }
 
@@ -247,5 +202,20 @@ func TestGateWithFileStore(t *testing.T) {
 	v, e := ostiofile.NewGate(ostiofile.NewFileStore(dir), clock).Verify(mustLoad(t, root))
 	if e != nil || v.State != ostiofile.Unchanged {
 		t.Errorf("verify = %+v, %v", v, e)
+	}
+}
+
+// An approval of a project that still loaded .act files: the change is shown by field, and asked about once.
+func TestApprovalOfAnEarlierVersion(t *testing.T) {
+	m := mustLoad(t, project(t, baseFiles()))
+	snapshot := strings.Replace(string(m.File.Canonical()), "\nslot ", "\nload {\n  files = [\"tools/ci.act\"]\n}\n\nslot ", 1)
+	snapshot = strings.Replace(snapshot, "  sessions = ", "  allow = [\"ci/status\"]\n  sessions = ", 1)
+	s := &memStore{m: map[string]ostiofile.Approval{m.ID: {ProjectID: m.ID, Digest: "sha256:old", Snapshot: snapshot, FileHashes: map[string]string{"tools/ci.act": "h"}}}}
+	v, e := ostiofile.NewGate(s, clock).Verify(m)
+	if e != nil || v.State != ostiofile.Drifted {
+		t.Fatalf("%+v %v", v, e)
+	}
+	if want := []ostiofile.Change{{Field: "load", Old: "tools/ci.act"}}; !slices.Equal(v.Diff.Fields, want) {
+		t.Errorf("fields = %+v, want %+v", v.Diff.Fields, want)
 	}
 }

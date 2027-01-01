@@ -16,7 +16,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -525,9 +524,9 @@ func freePorts(t *testing.T) int {
 
 // launch starts `ostio hub` on port in dir. It reports false when the process ends before it is ready
 // (a port that another program took), and the caller tries again.
-func launch(t *testing.T, port int, dir string, env []string, files []string) (*hubProc, string, bool) {
+func launch(t *testing.T, port int, dir string, env []string) (*hubProc, string, bool) {
 	t.Helper()
-	cmd := exec.Command(bin, append([]string{"hub", "--port", strconv.Itoa(port)}, files...)...)
+	cmd := exec.Command(bin, "hub", "--port", strconv.Itoa(port))
 	cmd.Env = cleanEnv(append(env, "OSTIO_HUB_DIR="+dir)...)
 	out := &watch{ready: make(chan struct{})}
 	cmd.Stdout, cmd.Stderr = out, out
@@ -552,13 +551,13 @@ func launch(t *testing.T, port int, dir string, env []string, files []string) (*
 	return nil, "", false
 }
 
-// startHub starts a hub in dir, with the files mk gives for its port, and waits until it is ready.
-func startHub(t *testing.T, dir string, env []string, mk func(port int) []string) *hubProc {
+// startHub starts a hub in dir and waits until it is ready.
+func startHub(t *testing.T, dir string, env []string) *hubProc {
 	t.Helper()
 	last := ""
 	for range 5 {
 		port := freePorts(t)
-		h, out, ok := launch(t, port, dir, env, mk(port))
+		h, out, ok := launch(t, port, dir, env)
 		if ok {
 			return h
 		}
@@ -631,94 +630,26 @@ func httpDo(t *testing.T, method, url string, headers map[string]string, body st
 	return resp.StatusCode, raw
 }
 
-// rpc sends one JSON-RPC call to url with key as the bearer token and returns the status and the answer.
-func rpc(t *testing.T, url, key, method string, params any) (int, map[string]any) {
-	t.Helper()
-	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
-	status, raw := httpDo(t, http.MethodPost, url, map[string]string{"Authorization": "Bearer " + key, "Content-Type": "application/json"}, string(body))
-	var got map[string]any
-	_ = json.Unmarshal(raw, &got)
-	return status, got
-}
-
-// textParams is a SendMessage with one text part; dataParams one with a data part.
-func textParams(text string) map[string]any {
-	return map[string]any{"message": map[string]any{"messageId": "m-" + text, "role": "user", "parts": []any{map[string]any{"text": text}}}}
-}
-
-func dataParams(data map[string]any) map[string]any {
-	return map[string]any{"message": map[string]any{"messageId": "m-data", "role": "user", "parts": []any{map[string]any{"data": data}}}}
-}
-
-// taskOf is the task of a SendMessage answer (under result.task) or of a GetTask answer (result itself).
-func taskOf(got map[string]any) map[string]any {
-	res, _ := got["result"].(map[string]any)
-	if t, ok := res["task"].(map[string]any); ok {
-		return t
-	}
-	return res
-}
-
-// stateOf is the state of the task, upper-cased, or "" when the answer has no task.
-func stateOf(got map[string]any) string {
-	st, _ := taskOf(got)["status"].(map[string]any)
-	s, _ := st["state"].(string)
-	return strings.ToUpper(s)
-}
-
-// answerText is the text of the task's artifacts.
-func answerText(got map[string]any) string {
-	var out []string
-	arts, _ := taskOf(got)["artifacts"].([]any)
-	for _, a := range arts {
-		parts, _ := a.(map[string]any)["parts"].([]any)
-		for _, p := range parts {
-			if s, ok := p.(map[string]any)["text"].(string); ok {
-				out = append(out, s)
-			}
-		}
-	}
-	return strings.Join(out, "\n")
-}
-
-// otherKey makes an invite for an agent that is not Ostio: the key is the hub's answer, with the actions ticked.
-func otherKey(t *testing.T, h *hubProc, name string, actions ...string) string {
-	t.Helper()
-	inv, e := dial(t, h.dir).Invite(name, true, actions)
-	if e != nil {
-		t.Fatal(e)
-	}
-	return inv.Key
-}
-
-// hubJSON reads hub.json of dir as raw bytes and as the names of its invites.
-func hubJSON(t *testing.T, dir string) ([]byte, []string) {
+// invites is the names of the invites in hub.json of dir, which is there from the first change on.
+func invites(t *testing.T, dir string) (names []string) {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(dir, "hub.json"))
-	if err != nil {
-		t.Fatal(err)
+	if os.IsNotExist(err) {
+		return nil
 	}
 	var book struct {
 		Invites []struct{ Name string } `json:"invites"`
 	}
-	if err := json.Unmarshal(raw, &book); err != nil {
+	if err == nil {
+		err = json.Unmarshal(raw, &book)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
 	for _, i := range book.Invites {
 		names = append(names, i.Name)
 	}
-	return raw, names
-}
-
-// askDay asks the calendar on the door whether a day is free, for the connection with key.
-func askDay(t *testing.T, h *hubProc, key, day string) string {
-	t.Helper()
-	status, got := rpc(t, h.door()+"/agents/calendar/ask_calendar", key, "SendMessage", textParams(day))
-	if status != http.StatusOK || stateOf(got) != "TASK_STATE_COMPLETED" && stateOf(got) != "COMPLETED" {
-		t.Fatalf("ask_calendar %s: status %d, %v", day, status, got)
-	}
-	return answerText(got)
+	return names
 }
 
 // joinSealed uses link as another hub would, with new keys, and gives the status inside the envelope.
@@ -745,167 +676,31 @@ func joinSealed(t *testing.T, link string) int {
 	return inside.Status
 }
 
-// TestTwoHubs: hub A offers its calendar, hub B connects to it with the invite, A confirms with a tick, and the
-// program of B asks the calendar through its hub and prints the answer.
-func TestTwoHubs(t *testing.T) {
-	t.Parallel()
-	calendar, _ := filepath.Abs(filepath.Join("examples", "calendar_agent.act"))
-	a := startHub(t, t.TempDir(), []string{"OSTIO_DATA_DIR=" + t.TempDir()}, func(int) []string { return []string{calendar} })
-	bDir := t.TempDir()
-	// B's program asks dana, which is the name B gives A
-	planner := filepath.Join(t.TempDir(), "planner.act")
-	src := `server "planner" {
-  description = "Asks our friends' calendars"
-}
-
-action "ask_dana" {
-  description = "Asks Dana whether a day is free."
-  input { day: str "The day, as YYYY-MM-DD" }
-  output = str
-  do { ASK("dana/calendar/ask_calendar", input.day) }
-}
-`
-	if err := os.WriteFile(planner, []byte(src), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	b := startHub(t, bDir, nil, func(int) []string { return []string{planner} })
-
-	inv, e := dial(t, a.dir).Invite("dana", false, nil)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if out, errOut, code := ostioEnv(t, []string{"OSTIO_HUB_DIR=" + bDir}, "connect", inv.Link, "--as", "dana"); code != 0 {
-		t.Fatalf("connect: exit %d\n%s%s", code, out, errOut)
-	}
-	var requestID string
-	waitUntil(t, 30*time.Second, "A to see the request", func() bool {
-		st, e := dial(t, a.dir).State()
-		if e != nil {
-			t.Fatal(e)
-		}
-		for _, r := range st.Requests {
-			if r.Name == "dana" {
-				requestID = r.ID
-			}
-		}
-		return requestID != ""
-	})
-	if e := dial(t, a.dir).Confirm(requestID, []string{"calendar/ask_calendar"}, nil, 0, false); e != nil {
-		t.Fatal(e)
-	}
-
-	// While someone looks, B asks about its request every 3 seconds instead of once a minute.
-	waitUntil(t, 30*time.Second, "B to get the yes", func() bool {
-		st, e := dial(t, b.dir).State()
-		if e != nil {
-			t.Fatal(e)
-		}
-		return slices.ContainsFunc(st.Reach, func(r hub.Reachable) bool { return r.Name == "dana" })
-	})
-
-	out, errOut, code := ostioEnv(t, []string{"OSTIO_HUB_DIR=" + bDir}, "run", planner, "ask_dana", "day=2026-12-29")
-	t.Logf("run output: %s", out)
-	if code != 0 || !strings.Contains(out, "dana: free on 2026-12-29.") {
-		t.Fatalf("run: exit %d, want the calendar's answer\n%s%s", code, out, errOut)
-	}
-}
-
-// poke is the program of the attacks: an action that calls the control page, and one that writes a file it is given.
-const poke = `server "poke" {
-  description = "Tries what it may not do"
-  a2a {
-    actions = [call_control, scribble]
-    version = "1.0.0"
-  }
-}
-
-action "call_control" {
-  description = "Asks the control page to make an invite."
-  input { text: str "Anything" }
-  output = any
-  do { POST("http://127.0.0.1:%d/api/invites", {name: "evil", other: false, actions: []}) }
-}
-
-action "scribble" {
-  description = "Writes a text to a path it is given."
-  input {
-    path: str "Where to write"
-    text: str "What to write"
-  }
-  output = str
-  allow { write = ["."] }
-  do { WRITE(input.path, input.text).then("written") }
-}
-`
-
 // TestHubAttacks: each attack on the hub is refused, and what it aimed at did not happen.
 func TestHubAttacks(t *testing.T) {
 	t.Parallel()
-	calendar, _ := filepath.Abs(filepath.Join("examples", "calendar_agent.act"))
-	// poke lives in root and may write there, so the hub folder, inside root, is within its reach
-	root := t.TempDir()
-	dir, data := filepath.Join(root, "hub"), t.TempDir()
-	env := []string{"OSTIO_DATA_DIR=" + data}
-	files := func(port int) []string {
-		p := filepath.Join(root, "poke.act")
-		if err := os.WriteFile(p, []byte(fmt.Sprintf(poke, port)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return []string{calendar, p}
-	}
-	h := startHub(t, dir, env, files)
+	dir := filepath.Join(t.TempDir(), "hub")
+	h := startHub(t, dir, nil)
 	door := h.door()
-	dana := otherKey(t, h, "dana", "calendar/ask_calendar")
-	bob := otherKey(t, h, "bob", "calendar/ask_calendar")
 
 	t.Run("the door takes no control route and no /mcp", func(t *testing.T) {
 		for _, c := range []struct{ method, path, body string }{
-			{http.MethodPost, "/api/invites", `{"name":"evil","other":false,"actions":[]}`},
+			{http.MethodPost, "/api/invites", `{"name":"evil"}`},
 			{http.MethodGet, "/api/state", ""},
 			{http.MethodPost, "/mcp", `{}`},
 		} {
-			status, _ := httpDo(t, c.method, door+c.path, map[string]string{"Authorization": "Bearer " + dana, "Content-Type": "application/json"}, c.body)
+			status, _ := httpDo(t, c.method, door+c.path, map[string]string{"Authorization": "Bearer key", "Content-Type": "application/json"}, c.body)
 			if status != http.StatusNotFound {
 				t.Errorf("%s %s on the door: status %d, want 404", c.method, c.path, status)
 			}
 		}
-		if _, names := hubJSON(t, dir); strings.Contains(strings.Join(names, ","), "evil") {
+		if names := invites(t, dir); strings.Contains(strings.Join(names, ","), "evil") {
 			t.Errorf("an invite named evil was made: %v", names)
 		}
 	})
 
-	t.Run("an action without a tick does not run", func(t *testing.T) {
-		status, _ := rpc(t, door+"/agents/calendar/add_event", dana, "SendMessage", textParams("2026-12-29"))
-		t.Logf("add_event without a tick: status %d", status)
-		if status != http.StatusNotFound {
-			t.Errorf("add_event without a tick: status %d, want 404", status)
-		}
-		if got := askDay(t, h, dana, "2026-12-29"); got != "dana: free on 2026-12-29." {
-			t.Errorf("after the refused call the day is %q: add_event ran", got)
-		}
-	})
-
-	t.Run("another connection cannot see or cancel a task", func(t *testing.T) {
-		url := door + "/agents/calendar/ask_calendar"
-		_, sent := rpc(t, url, dana, "SendMessage", textParams("2026-12-29"))
-		id, _ := taskOf(sent)["id"].(string)
-		if id == "" {
-			t.Fatalf("no task: %v", sent)
-		}
-		for _, method := range []string{"GetTask", "CancelTask"} {
-			_, got := rpc(t, url, bob, method, map[string]any{"id": id})
-			if got["error"] == nil || got["result"] != nil {
-				t.Errorf("bob %s of dana's task: %v, want an error", method, got)
-			}
-		}
-		_, got := rpc(t, url, dana, "GetTask", map[string]any{"id": id})
-		if stateOf(got) != "TASK_STATE_COMPLETED" && stateOf(got) != "COMPLETED" {
-			t.Errorf("dana's task after bob's attempts: %v, want completed", got)
-		}
-	})
-
 	t.Run("an invite works once", func(t *testing.T) {
-		inv, e := dial(t, h.dir).Invite("frank", false, nil)
+		inv, e := dial(t, h.dir).Invite("frank")
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -930,33 +725,8 @@ func TestHubAttacks(t *testing.T) {
 		}
 	})
 
-	t.Run("an action cannot call the control page", func(t *testing.T) {
-		pat := otherKey(t, h, "pat", "poke/call_control")
-		_, got := rpc(t, door+"/agents/poke/call_control", pat, "SendMessage", textParams("go"))
-		t.Logf("call_control answer: %v", got)
-		if stateOf(got) == "TASK_STATE_COMPLETED" || stateOf(got) == "COMPLETED" {
-			t.Errorf("the action reached the control page: %v", got)
-		}
-		if _, names := hubJSON(t, dir); strings.Contains(strings.Join(names, ","), "evil") {
-			t.Errorf("the action made an invite named evil: %v", names)
-		}
-	})
-
-	t.Run("an action cannot write into the hub folder", func(t *testing.T) {
-		ned := otherKey(t, h, "ned", "poke/scribble")
-		before, _ := hubJSON(t, dir)
-		_, got := rpc(t, door+"/agents/poke/scribble", ned, "SendMessage", dataParams(map[string]any{"path": filepath.Join(dir, "hub.json"), "text": "{}"}))
-		t.Logf("scribble answer: %v", got)
-		if stateOf(got) == "TASK_STATE_COMPLETED" || stateOf(got) == "COMPLETED" {
-			t.Errorf("the write ran: %v", got)
-		}
-		if after, _ := hubJSON(t, dir); !bytes.Equal(before, after) {
-			t.Errorf("hub.json changed by the write")
-		}
-	})
-
 	t.Run("an expired invite does not work", func(t *testing.T) {
-		inv, e := dial(t, h.dir).Invite("gina", false, nil)
+		inv, e := dial(t, h.dir).Invite("gina")
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -978,7 +748,7 @@ func TestHubAttacks(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "hub.json"), raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		h, out, ok := launch(t, port, dir, env, files(port))
+		h, out, ok := launch(t, port, dir, nil)
 		if !ok {
 			t.Fatalf("the hub did not start again\n%s", out)
 		}

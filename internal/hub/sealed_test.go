@@ -103,7 +103,7 @@ func TestSealedJoin(t *testing.T) {
 	if len(pending) != 1 {
 		t.Fatal(pending)
 	}
-	if e := a.hub.confirm(asked.ID, nil, nil, 0, false); e != nil {
+	if e := a.hub.confirm(asked.ID, nil, 0, false); e != nil {
 		t.Fatal(e)
 	}
 	b.hub.askAll(context.Background())
@@ -307,7 +307,7 @@ func TestWayBackHasACodeToo(t *testing.T) {
 	if e := b.hub.Connect(a.linkFor("bob"), "alice", true); e != nil {
 		t.Fatal(e)
 	}
-	if e := a.hub.confirm(a.request().ID, nil, nil, 0, true); e != nil {
+	if e := a.hub.confirm(a.request().ID, nil, 0, true); e != nil {
 		t.Fatal(e)
 	}
 	if ours, theirs := b.request().Check, pendingShown(a.hub)[0].Check; ours == "" || ours != theirs {
@@ -336,7 +336,7 @@ func TestNewHubKey(t *testing.T) {
 			t.Error(text, n, state)
 		}
 	}
-	if _, e := a.hub.invite(inviteForm{Name: "bob"}); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "remove bob") {
+	if _, e := a.hub.invite("bob"); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "remove bob") {
 		t.Error("a link that cannot work:", e)
 	}
 	reconnect(t, a, b)
@@ -368,13 +368,13 @@ func TestReconnectAnOldConnection(t *testing.T) {
 	t.Parallel()
 	a, b := newSide(t, "Alice", "api_work", "bob"), newSide(t, "Bob", "web_page", "alice")
 	if e := a.hub.book.change(func(s *state, _ time.Time) *errs.Error {
-		s.Connections = append(s.Connections, Connection{Name: "bob", KeyHash: hash("k"), PerHour: 60, Allowed: []string{}})
+		s.Connections = append(s.Connections, Connection{Name: "bob", KeyHash: hash("k"), PerHour: 60})
 		return nil
 	}); e != nil {
 		t.Fatal(e)
 	}
 	peersPut(t, b.dir, "alice", a.front.URL)
-	if _, e := a.hub.invite(inviteForm{Name: "bob"}); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "remove bob first, then invite again") {
+	if _, e := a.hub.invite("bob"); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "remove bob first, then invite again") {
 		t.Error("a link that cannot work:", e)
 	}
 	reconnect(t, a, b)
@@ -494,7 +494,7 @@ const emptyFetch = `{"jsonrpc":"2.0","id":1,"method":"ostio/fetch","params":{}}`
 func TestSessionsNeedTheSessionKey(t *testing.T) {
 	t.Parallel()
 	d := newSide(t, "Alice", "api_work", "bob")
-	key := d.connected("bob", 0, "echo")
+	key := d.connected("bob", 0)
 	for _, k := range []string{key, sessionOf(key)} {
 		if r := d.do("POST", "/sessions", k, emptyFetch); r.status != 415 {
 			t.Error("not sealed:", r)
@@ -507,12 +507,6 @@ func TestSessionsNeedTheSessionKey(t *testing.T) {
 	}
 	if r := d.sealedDo("/sessions", sessionOf(key), emptyFetch); r.status != 200 {
 		t.Error(r)
-	}
-	if r := d.do("GET", "/offers", sessionOf(key), ""); r.status != 401 {
-		t.Error("the session key opens the actions:", r)
-	}
-	if r := d.do("POST", "/agents/cook/echo", sessionOf(key), sendBody); r.status != 401 {
-		t.Error("the session key opens an action:", r)
 	}
 }
 
@@ -644,7 +638,7 @@ func TestOldConnectionHasNoSessions(t *testing.T) {
 	defer old.Close()
 	peersPut(t, d.dir, "bob", old.URL)
 	if e := d.hub.book.change(func(s *state, _ time.Time) *errs.Error {
-		s.Connections = append(s.Connections, Connection{Name: "bob", KeyHash: hash("k"), PerHour: 60, Allowed: []string{}})
+		s.Connections = append(s.Connections, Connection{Name: "bob", KeyHash: hash("k"), PerHour: 60})
 		return nil
 	}); e != nil {
 		t.Fatal(e)
@@ -653,9 +647,6 @@ func TestOldConnectionHasNoSessions(t *testing.T) {
 	s := d.hub.state()
 	if asked.Load() != 0 || !s.Reach[0].Again || !s.Connections[0].Again {
 		t.Error(asked.Load(), s.Reach, s.Connections)
-	}
-	if r := d.do("GET", "/offers", "k", ""); r.status != 200 {
-		t.Error("its actions stopped working:", r)
 	}
 	if r := d.sealedDo("/sessions", "", emptyFetch); r.status != 401 {
 		t.Error("no key opens a connection without one:", r)

@@ -92,7 +92,7 @@ func cmdUp(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// cmdApprove reviews and records human approval for an Ostiofile and its .act files.
+// cmdApprove reviews and records human approval for an Ostiofile.
 func cmdApprove(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("approve", flag.ContinueOnError)
 	file := fs.String("f", "Ostiofile", "path to the Ostiofile")
@@ -119,7 +119,7 @@ func cmdApprove(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// cmdStatus prints the active Ostiofile project, relay state, paired teammates, tools, and shared sessions.
+// cmdStatus prints the active Ostiofile project, relay state, paired teammates, and shared sessions.
 // Read-only: permitted inside coding-agent sessions.
 func cmdStatus(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
@@ -177,7 +177,7 @@ func ensureApproved(filePath, hubDir string, opt ostiofile.Options, explicit boo
 		printManifestDiff(stdout, m, v.Diff, book)
 	}
 
-	prompt := "Approve this Ostiofile and its .act files? [y/N]: "
+	prompt := "Approve this Ostiofile? [y/N]: "
 	if v.State == ostiofile.Drifted {
 		prompt = "Approve these changes? [y/N]: "
 	}
@@ -198,7 +198,7 @@ func ensureApproved(filePath, hubDir string, opt ostiofile.Options, explicit boo
 	if book != nil && v.State == ostiofile.Drifted && len(v.Diff.Roles) > 0 {
 		for _, role := range again.File.Roles {
 			if slices.Contains(v.Diff.Roles, role.Name) {
-				_, _ = book.SyncRole(again.ID, role.Name, role.Allow, role.PerHour)
+				_ = book.SyncRole(again.ID, role.Name, role.PerHour)
 			}
 		}
 	}
@@ -269,51 +269,23 @@ func printManifestSummary(w io.Writer, m *ostiofile.Manifest) {
 	if m.File.Transport.Mode == ostiofile.ModeRelay {
 		transport = "blind E2E relay (" + m.File.Transport.Relay + ")"
 	}
-	var toolParts []string
-	for _, a := range m.Acts {
-		if len(a.Permissions) > 0 {
-			toolParts = append(toolParts, "./"+a.Rel+" ("+strings.Join(a.Permissions, ", ")+")")
-		} else {
-			toolParts = append(toolParts, "./"+a.Rel)
-		}
-	}
-	toolsLine := "none"
-	if len(toolParts) > 0 {
-		toolsLine = strings.Join(toolParts, ", ")
-	}
 	var roleParts []string
 	for _, r := range m.File.Roles {
-		roleParts = append(roleParts, fmt.Sprintf("%s (%d actions, %d sessions, %d/hr)", r.Name, len(r.Allow), len(r.Sessions), r.PerHour))
+		roleParts = append(roleParts, fmt.Sprintf("%s (%d sessions, %d/hr)", r.Name, len(r.Sessions), r.PerHour))
 	}
 	fmt.Fprintf(w, "Project:   %s (%s)\n", m.File.Project.Name, m.Root)
 	fmt.Fprintf(w, "Transport: %s\n", transport)
-	fmt.Fprintf(w, "Tools:     %s\n", toolsLine)
 	fmt.Fprintf(w, "Roles:     %s\n", strings.Join(roleParts, ", "))
 }
 
 func printManifestDiff(w io.Writer, m *ostiofile.Manifest, d ostiofile.Diff, book *hub.Book) {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Ostiofile or .act files changed since last approval (%s):\n", m.File.Project.Name)
-	if len(d.Perms) > 0 {
-		b.WriteString("  Permission changes:\n")
-		for _, c := range d.Perms {
-			fmt.Fprintf(&b, "    %s: [%s] -> [%s]\n", c.Field, c.Old, c.New)
-		}
-	}
+	fmt.Fprintf(&b, "The Ostiofile changed since last approval (%s):\n", m.File.Project.Name)
 	if len(d.Fields) > 0 {
 		b.WriteString("  Ostiofile changes:\n")
 		for _, c := range d.Fields {
 			fmt.Fprintf(&b, "    %s: %q -> %q\n", c.Field, c.Old, c.New)
 		}
-	}
-	if len(d.Added) > 0 {
-		fmt.Fprintf(&b, "  Added .act files:    %s\n", strings.Join(d.Added, ", "))
-	}
-	if len(d.Removed) > 0 {
-		fmt.Fprintf(&b, "  Removed .act files:  %s\n", strings.Join(d.Removed, ", "))
-	}
-	if len(d.Modified) > 0 {
-		fmt.Fprintf(&b, "  Modified .act files: %s\n", strings.Join(d.Modified, ", "))
 	}
 	if book != nil && len(d.Roles) > 0 {
 		var affected []string
@@ -377,17 +349,8 @@ func printProjectOverview(w io.Writer, ov hub.ProjectOverview) {
 				} else if p.Online {
 					state = "online"
 				}
-				fmt.Fprintf(&b, "  %-16s role=%-12s %s (%d actions, %d/hr)\n", p.Name, p.Role, state, p.Actions, p.PerHour)
+				fmt.Fprintf(&b, "  %-16s role=%-12s %s (%d/hr)\n", p.Name, p.Role, state, p.PerHour)
 			}
-		}
-		if len(ov.Agents) == 0 {
-			b.WriteString("Tools:    none\n")
-		} else {
-			var names []string
-			for _, a := range ov.Agents {
-				names = append(names, a.Name+" ("+a.Status+")")
-			}
-			fmt.Fprintf(&b, "Tools:    %s\n", strings.Join(names, ", "))
 		}
 	}
 	if len(ov.Sessions) == 0 {

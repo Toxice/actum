@@ -1,6 +1,6 @@
 package hub
 
-// Run puts the parts together: the files, the two listeners, and the stop (design 5.1).
+// Run puts the parts together: the state, the two listeners, and the stop (design 5.1).
 
 import (
 	"context"
@@ -13,22 +13,16 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/toxice/ostio-cli/internal/check"
 	"github.com/toxice/ostio-cli/internal/disk"
 	"github.com/toxice/ostio-cli/internal/errs"
 	"github.com/toxice/ostio-cli/internal/files"
-	"github.com/toxice/ostio-cli/internal/host"
-	"github.com/toxice/ostio-cli/internal/interp"
 	"github.com/toxice/ostio-cli/internal/peers"
-	"github.com/toxice/ostio-cli/internal/program"
 	"github.com/toxice/ostio-cli/internal/relay"
 	"github.com/toxice/ostio-cli/internal/seal"
 )
@@ -36,8 +30,6 @@ import (
 // Hub is what the routes share.
 type Hub struct {
 	book     *Book
-	tasks    *Tasks
-	agents   *Agents
 	activity *Activity
 	seal     *seal.Key // opens what other hubs send; its public half is in every link
 	talks    *Talks
@@ -102,18 +94,16 @@ const (
 	probeWait   = 2 * time.Second // for one answer of that hub
 )
 
-// The whole stop takes stopLimit at most, whatever hangs; of it the agents get agentsStop, as a drain takes 5
-// seconds and 1 more when it cancels. Vars so that a test can shorten them.
-var agentsStop, stopLimit = 6 * time.Second, 7500 * time.Millisecond
+// The whole stop takes stopLimit at most, whatever hangs; a var so that a test can shorten it.
+var stopLimit = 7500 * time.Millisecond
 
 // bodyWait is how long a request may take to arrive; a var so that a test can shorten it.
 var bodyWait = 30 * time.Second
 
 // Options of Run. Port is the control port, and the door has the next one; 0 is 7717.
 type Options struct {
-	Files []string
-	Port  int
-	Out   io.Writer
+	Port int
+	Out  io.Writer
 }
 
 // Run serves the hub until ctx ends. With a hub already running for this folder, it says where that one is.
@@ -127,14 +117,6 @@ func Run(ctx context.Context, o Options) *errs.Error {
 	// below 1024 the system may refuse
 	if o.Port < 1024 || o.Port > 65534 {
 		return errs.New("validation_error", "the port cannot be "+strconv.Itoa(o.Port), "choose --port from 1024 to 65534: the next one is used too")
-	}
-	given, empty, e := actFiles(o.Files)
-	if e != nil {
-		return e
-	}
-	// or the agents of last time would run for a mistyped folder
-	if len(empty) > 0 {
-		return errs.New("not_found", "no agent (an .act file with a server block) in "+strings.Join(empty, ", "), "name your agents' files or their folder, for example: ostio hub planner.act")
 	}
 	dir, err := peers.Dir()
 	if home, homeErr := os.UserHomeDir(); err == nil && homeErr == nil && dir == filepath.Join(home, ".ostio", "hub") {
@@ -176,14 +158,13 @@ func Run(ctx context.Context, o Options) *errs.Error {
 
 	h := &Hub{dir: dir, seal: sealKey, port: o.Port, key: token(), now: time.Now, address: "http://127.0.0.1:" + strconv.Itoa(o.Port+1)}
 	h.watched = h.watchedNow
-	if e := h.open(given); e != nil {
+	if e := h.open(); e != nil {
 		return e
 	}
 	served := false
 	defer func() {
-		if !served { // after stop, an agent that hangs must not be waited for again
+		if !served {
 			h.talks.Close()
-			h.agents.Close()
 		}
 	}()
 
@@ -225,108 +206,21 @@ func Run(ctx context.Context, o Options) *errs.Error {
 	return nil
 }
 
-// open reads the hub folder and loads the agents.
-func (h *Hub) open(given []string) *errs.Error {
+// open reads the hub folder.
+func (h *Hub) open() *errs.Error {
 	var err error
 	if h.book, err = OpenBook(h.dir, h.now); err != nil {
 		return asError(err)
 	}
-	if h.tasks, err = OpenTasks(h.dir, h.now); err != nil {
-		return asError(err)
-	}
 	if h.activity, err = OpenActivity(h.dir); err != nil {
 		return asError(err)
-	}
-	files := given
-	if len(files) == 0 {
-		files = h.book.Files()
-	}
-	if len(files) == 0 {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return asError(err)
-		}
-		var e *errs.Error
-		if files, _, e = actFiles([]string{cwd}); e != nil {
-			return e
-		}
-	}
-	if e := h.book.SetFiles(files); e != nil {
-		return e
 	}
 	// after all that can fail, as it may start to push at once
 	if h.talks, err = OpenTalks(h.dir, h.now, PushDefault); err != nil {
 		return asError(err)
 	}
 	go h.talks.watch()
-	h.agents = NewAgents(files, openFile)
-	h.agents.forget, h.agents.drain = h.book.Forget, h.tasks.Drain
-	h.agents.forgetRemoved()
-	conns, _, _ := h.book.Snapshot()
-	h.tasks.Forget(func(conn string) bool {
-		return !slices.ContainsFunc(conns, func(c Connection) bool { return c.Name == conn })
-	})
 	return nil
-}
-
-var serverBlock = regexp.MustCompile(`(?m)^\x{feff}?\s*server\s+"([^"\n]*)`) // the group is the name
-
-// actFiles is the given paths, absolute, with each folder replaced by its .act files that have a server block;
-// empty names the paths that hold none.
-// The text is searched rather than parsed, so that a file with errors is listed as broken and not left out.
-func actFiles(paths []string) (out, empty []string, e *errs.Error) {
-	missing := func(err error) *errs.Error {
-		return errs.New("not_found", "cannot read "+err.Error(), "give .act files or folders that exist")
-	}
-	agent := func(file string) bool {
-		src, err := os.ReadFile(file)
-		return err != nil || serverBlock.Match(src) // unreadable: listed as broken
-	}
-	for _, p := range paths {
-		abs, err := filepath.Abs(p)
-		if err != nil {
-			return nil, nil, missing(err)
-		}
-		info, err := os.Stat(abs)
-		if err != nil {
-			return nil, nil, missing(err)
-		}
-		found := []string{abs}
-		if info.IsDir() {
-			entries, err := os.ReadDir(abs)
-			if err != nil {
-				return nil, nil, missing(err)
-			}
-			found = nil
-			for _, f := range entries {
-				if !f.IsDir() && strings.EqualFold(filepath.Ext(f.Name()), ".act") {
-					found = append(found, filepath.Join(abs, f.Name()))
-				}
-			}
-		}
-		found = slices.DeleteFunc(found, func(file string) bool { return !agent(file) })
-		if len(found) == 0 {
-			empty = append(empty, abs)
-		}
-		out = append(out, found...)
-	}
-	return out, empty, nil
-}
-
-// openFile loads one file as `ostio serve` does: checked, with its own .env, host and data folder.
-func openFile(file string) (*interp.Runtime, string, []*errs.Error) {
-	p, list := program.Load(file)
-	if len(list) == 0 {
-		list = check.Check(p)
-	}
-	if slices.ContainsFunc(list, func(e *errs.Error) bool { return !e.Warning }) {
-		return nil, "", list
-	}
-	h, data, err := host.ForDir(p.Dir)
-	if err != nil {
-		return nil, "", []*errs.Error{asError(err)}
-	}
-	return interp.New(p, h), data, nil
 }
 
 // listen takes both ports, on this computer only.
@@ -384,9 +278,6 @@ func takeLock(ctx context.Context, lock *os.File, dir string, o Options) (done b
 			c.http.Timeout = probeWait
 			if _, e = c.State(); e == nil {
 				io.WriteString(o.Out, "Ostio hub is already running.\nHub: "+c.base+"\n")
-				if len(o.Files) > 0 {
-					io.WriteString(o.Out, "The files you named were not added. To add them, stop the running hub and start it with them.\n")
-				}
 				return true, nil
 			}
 		}
@@ -401,28 +292,11 @@ func takeLock(ctx context.Context, lock *os.File, dir string, o Options) (done b
 
 // report prints the start of a hub.
 func (h *Hub) report(o Options) {
-	var names []string
-	var broken strings.Builder
-	for _, a := range h.agents.List() {
-		if a.Status != "broken" {
-			names = append(names, a.Name)
-			continue
-		}
-		broken.WriteString("Broken: " + a.Name)
-		if len(a.Problems) > 0 {
-			p := a.Problems[0]
-			broken.WriteString(": " + p.Error() + " (fix: " + p.Fix + ")")
-		}
-		broken.WriteString("\n")
-	}
-	if len(names) == 0 {
-		names = []string{"none"}
-	}
-	io.WriteString(o.Out, "Hub: "+h.origin()+"\nAgents: "+strings.Join(names, ", ")+"\n"+broken.String()+"Outside: closed.\n")
+	io.WriteString(o.Out, "Hub: "+h.origin()+"\nOutside: closed.\n")
 }
 
 // server is an http.Server with the limits both listeners need. ReadTimeout ends a slow body; net/http lifts
-// it once the body is read, so an action that takes longer is not cut (TestServerLimits).
+// it once the body is read, so an answer that takes longer is not cut (TestServerLimits).
 func server(handler http.Handler) *http.Server {
 	return &http.Server{Handler: handler, DisableGeneralOptionsHandler: true, ReadHeaderTimeout: headerWait, ReadTimeout: bodyWait,
 		IdleTimeout: idleWait, MaxHeaderBytes: headerBytes, ErrorLog: log.New(quiet{os.Stderr}, "", log.LstdFlags)}
@@ -441,7 +315,7 @@ func (q quiet) Write(p []byte) (int, error) {
 	return len(p), err
 }
 
-// stop ends the door, then every agent at once, the tasks and the control side, within stopLimit.
+// stop ends the door, then the conversations and the control side, within stopLimit.
 func (h *Hub) stop(page, door *http.Server, doorLn net.Listener, followed <-chan struct{}) {
 	limit, cancel := context.WithTimeout(context.Background(), stopLimit)
 	defer cancel()
@@ -459,18 +333,11 @@ func (h *Hub) stop(page, door *http.Server, doorLn net.Listener, followed <-chan
 		h.talks.Close() // ends the held waits and the pushes, so that nothing waits for them
 		answered := make(chan struct{})
 		go func() { defer close(answered); _ = door.Shutdown(limit) }()
-		stopped := make(chan struct{})
-		go func() { defer close(stopped); h.agents.Close() }()
-		select {
-		case <-stopped:
-		case <-time.After(agentsStop):
-		}
-		h.tasks.Close(0)
 		<-followed
 		short, cancel := context.WithTimeout(limit, 500*time.Millisecond)
 		defer cancel()
 		select {
-		case <-answered: // the callers that waited have their tasks
+		case <-answered:
 		case <-short.Done():
 		}
 		_ = page.Shutdown(short)

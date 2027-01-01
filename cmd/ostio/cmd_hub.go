@@ -17,7 +17,7 @@ import (
 	"github.com/toxice/ostio-cli/internal/peers"
 )
 
-// cmdHub runs the hub and the user's agents until Ctrl+C.
+// cmdHub runs the hub until Ctrl+C.
 func cmdHub(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("hub", flag.ContinueOnError)
 	port := fs.Int("port", 0, "the control port (default 7717); the agents' door uses the next one")
@@ -25,9 +25,12 @@ func cmdHub(args []string, stdout, stderr io.Writer) int {
 	if code >= 0 {
 		return code
 	}
+	if len(pos) != 0 {
+		return usageErr(stderr, "usage: ostio hub [--port N]\n.act programs are run by Actum now: actum serve "+pos[0])
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if e := hub.Run(ctx, hub.Options{Files: pos, Port: *port, Out: stdout}); e != nil {
+	if e := hub.Run(ctx, hub.Options{Port: *port, Out: stdout}); e != nil {
 		printErrs(stderr, []*errs.Error{e}, nil, false)
 		return 1
 	}

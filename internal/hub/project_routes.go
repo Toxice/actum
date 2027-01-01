@@ -59,7 +59,7 @@ func (h *Hub) projectRoutes(keyed func(string, http.HandlerFunc)) {
 		}
 		if v.State != ostiofile.Unchanged {
 			respond(w, nil, errs.New("approval_required",
-				"this Ostiofile or its .act files have not been approved yet",
+				"this Ostiofile has not been approved yet",
 				"review and approve changes with: ostio approve"))
 			return
 		}

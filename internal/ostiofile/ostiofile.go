@@ -14,11 +14,10 @@ const (
 )
 
 // File is a parsed, statically valid Ostiofile. Parse fills Transport.Mode, normalises Relay and URL to their
-// lowercase origin and Load to clean slash paths, and gives every Role its PerHour.
+// lowercase origin and gives every Role its PerHour.
 type File struct {
 	Project   Project
 	Transport Transport
-	Load      []string // relative, slash-separated, cleaned
 	Slots     []Slot
 	Roles     []Role
 }
@@ -32,10 +31,9 @@ type Transport struct{ Mode, Relay, URL string }
 // Slot is a session name that roles may let a teammate reach.
 type Slot struct{ Name, Description string }
 
-// Role is a named permission set a person assigns to a paired teammate.
+// Role is which sessions a paired teammate may reach.
 type Role struct {
 	Name     string
-	Allow    []string // "agent/action", each named in full: no wildcards
 	Sessions []string // slot names
 	PerHour  int      // 1..3600
 }
@@ -43,10 +41,12 @@ type Role struct {
 // Options are the caller's switches; the zero value is the strict production setting.
 type Options struct {
 	AllowInsecureLocalRelay bool // permits http://127.0.0.1, http://[::1] and http://localhost for tests and local use
+
+	approved bool // the text was approved by an older version: what was removed since is not an error
 }
 
 // Parse reads src and applies every rule that needs no filesystem: version, unknown and forbidden keys, names,
-// URL rules, key and link patterns, wildcards, path syntax, per_hour range and slot references. It collects every
+// URL rules, key and link patterns, per_hour range and slot references. It collects every
 // error; the File is nil when there is any.
 func Parse(name string, src []byte, opt Options) (*File, []*errs.Error) {
 	return parse(name, src, opt)

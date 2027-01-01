@@ -22,26 +22,17 @@ transport {
   relay = "https://Relay.Example.com/"
 }
 
-load {
-  files = [
-    "./tools/repo.act",
-    "./tools/ci.act",
-  ]
-}
-
 slot "backend"  { description = "Go API and database work" }
 slot "frontend" { description = "Web dashboard and checkout UI" }
 slot "reviewer" { description = "Code review and test triage" }
 
 # a role per kind of teammate
 role "teammate" {
-  allow    = ["repo/search", "repo/diff", "ci/status"]
   sessions = ["backend", "frontend", "reviewer"]
   per_hour = 120
 }
 
 role "reviewer" {
-  allow    = ["repo/search", "ci/status"]
   sessions = ["reviewer"]
 }
 `
@@ -68,15 +59,14 @@ func TestParseSpecExample(t *testing.T) {
 	want := &ostiofile.File{
 		Project:   ostiofile.Project{Name: "payments-api", Description: "Shared tools and coding sessions for the payments backend"},
 		Transport: ostiofile.Transport{Mode: ostiofile.ModeRelay, Relay: "https://relay.example.com"},
-		Load:      []string{"tools/repo.act", "tools/ci.act"},
 		Slots: []ostiofile.Slot{
 			{Name: "backend", Description: "Go API and database work"},
 			{Name: "frontend", Description: "Web dashboard and checkout UI"},
 			{Name: "reviewer", Description: "Code review and test triage"},
 		},
 		Roles: []ostiofile.Role{
-			{Name: "teammate", Allow: []string{"repo/search", "repo/diff", "ci/status"}, Sessions: []string{"backend", "frontend", "reviewer"}, PerHour: 120},
-			{Name: "reviewer", Allow: []string{"repo/search", "ci/status"}, Sessions: []string{"reviewer"}, PerHour: ostiofile.DefaultPerHour},
+			{Name: "teammate", Sessions: []string{"backend", "frontend", "reviewer"}, PerHour: 120},
+			{Name: "reviewer", Sessions: []string{"reviewer"}, PerHour: ostiofile.DefaultPerHour},
 		},
 	}
 	if !reflect.DeepEqual(f, want) {
@@ -85,7 +75,7 @@ func TestParseSpecExample(t *testing.T) {
 }
 
 func TestModeDefaultsFromTheAddress(t *testing.T) {
-	const tail = "\nproject \"p\" {}\nrole \"r\" {}\n"
+	const tail = "\nproject \"p\" {}\nrole \"r\" { sessions = [\"b\"] }\n"
 	relay := mustParse(t, "ostiofile 1\ntransport { relay = \"https://r.example.com\" }"+tail, ostiofile.Options{})
 	if relay.Transport.Mode != ostiofile.ModeRelay {
 		t.Errorf("relay mode = %q", relay.Transport.Mode)
@@ -114,12 +104,11 @@ func TestCanonicalRoundTripsAndIgnoresLayout(t *testing.T) {
 	shuffled := `# other layout
 ostiofile 1
 role "reviewer" { sessions = ["reviewer"]
-  allow = ["ci/status", "repo/search"] per_hour = 60 }
+  per_hour = 60 }
 slot "reviewer" { description = "Code review and test triage" }
-role "teammate" { per_hour = 120 allow = ["ci/status", "repo/diff", "repo/search",] sessions = ["reviewer", "frontend", "backend"] }
+role "teammate" { per_hour = 120 sessions = ["reviewer", "frontend", "backend",] }
 slot "frontend" { description = "Web dashboard and checkout UI" }
 slot "backend"  { description = "Go API and database work" }
-load { files = ["tools/ci.act", "./tools/repo.act"] }
 transport { relay = "https://relay.example.com" }
 project "payments-api" { description = "Shared tools and coding sessions for the payments backend" }
 `
@@ -133,7 +122,7 @@ project "payments-api" { description = "Shared tools and coding sessions for the
 }
 
 func TestCanonicalEscapesStrings(t *testing.T) {
-	f := mustParse(t, "ostiofile 1\nproject \"p\" { description = \"say \\\"hi\\\"\\n\\tback\\\\slash\" }\ntransport { relay = \"https://r.example.com\" }\nrole \"r\" {}\n", ostiofile.Options{})
+	f := mustParse(t, "ostiofile 1\nproject \"p\" { description = \"say \\\"hi\\\"\\n\\tback\\\\slash\" }\ntransport { relay = \"https://r.example.com\" }\nrole \"r\" { sessions = [\"b\"] }\n", ostiofile.Options{})
 	if f.Project.Description != "say \"hi\"\n\tback\\slash" {
 		t.Fatalf("description = %q", f.Project.Description)
 	}
@@ -152,7 +141,7 @@ func valid(project, transport, rest string) string {
 		transport = `transport { relay = "https://r.example.com" }`
 	}
 	if rest == "" {
-		rest = `role "r" {}`
+		rest = `role "r" { sessions = ["b"] }`
 	}
 	return "ostiofile 1\n" + project + "\n" + transport + "\n" + rest + "\n"
 }
@@ -165,19 +154,19 @@ func TestParseRejects(t *testing.T) {
 		{"no version", "project \"p\" {}\n", "parse_error", ostiofile.Options{}},
 		{"version 2", strings.Replace(valid("", "", ""), "ostiofile 1", "ostiofile 2", 1), "unsupported_version", ostiofile.Options{}},
 		{"version = 1", strings.Replace(valid("", "", ""), "ostiofile 1", "version = 1", 1), "parse_error", ostiofile.Options{}},
-		{"no project", "ostiofile 1\ntransport { relay = \"https://r.example.com\" }\nrole \"r\" {}\n", "validation_error", ostiofile.Options{}},
+		{"no project", "ostiofile 1\ntransport { relay = \"https://r.example.com\" }\nrole \"r\" { sessions = [\"b\"] }\n", "validation_error", ostiofile.Options{}},
 		{"two projects", valid("project \"a\" {}\nproject \"b\" {}", "", ""), "duplicate_name", ostiofile.Options{}},
-		{"no transport", "ostiofile 1\nproject \"p\" {}\nrole \"r\" {}\n", "validation_error", ostiofile.Options{}},
+		{"no transport", "ostiofile 1\nproject \"p\" {}\nrole \"r\" { sessions = [\"b\"] }\n", "validation_error", ostiofile.Options{}},
 		{"no role", "ostiofile 1\nproject \"p\" {}\ntransport { relay = \"https://r.example.com\" }\n", "validation_error", ostiofile.Options{}},
 		{"bad project name", valid(`project "Payments" {}`, "", ""), "bad_name", ostiofile.Options{}},
 		{"project without name", valid(`project {}`, "", ""), "parse_error", ostiofile.Options{}},
 		{"bad role name", valid("", "", `role "team-mate" {}`), "bad_name", ostiofile.Options{}},
-		{"bad slot name", valid("", "", "slot \"Back\" {}\nrole \"r\" {}"), "bad_name", ostiofile.Options{}},
-		{"duplicate role", valid("", "", "role \"r\" {}\nrole \"r\" {}"), "duplicate_name", ostiofile.Options{}},
+		{"bad slot name", valid("", "", "slot \"Back\" {}\nrole \"r\" { sessions = [\"b\"] }"), "bad_name", ostiofile.Options{}},
+		{"duplicate role", valid("", "", "role \"r\" { sessions = [\"b\"] }\nrole \"r\" { sessions = [\"b\"] }"), "duplicate_name", ostiofile.Options{}},
 		{"duplicate field", valid(`project "p" { description = "a" description = "b" }`, "", ""), "duplicate_name", ostiofile.Options{}},
-		{"unknown block", valid("", "", "role \"r\" {}\nnetwork {}"), "unknown_field", ostiofile.Options{}},
+		{"unknown block", valid("", "", "role \"r\" { sessions = [\"b\"] }\nnetwork {}"), "unknown_field", ostiofile.Options{}},
 		{"unknown field", valid(`project "p" { owner = "me" }`, "", ""), "unknown_field", ostiofile.Options{}},
-		{"nested block", valid("", "", "sessions { slot \"b\" {} }\nrole \"r\" {}"), "unknown_field", ostiofile.Options{}},
+		{"nested block", valid("", "", "sessions { slot \"b\" {} }\nrole \"r\" { sessions = [\"b\"] }"), "unknown_field", ostiofile.Options{}},
 		{"string for int", valid("", "", `role "r" { per_hour = "60" }`), "validation_error", ostiofile.Options{}},
 		{"list for string", valid(`project "p" { description = ["a"] }`, "", ""), "validation_error", ostiofile.Options{}},
 		{"bool anywhere", valid(`project "p" { description = true }`, "", ""), "validation_error", ostiofile.Options{}},
@@ -197,19 +186,7 @@ func TestParseRejects(t *testing.T) {
 		{"relay path", valid("", `transport { relay = "https://r.example.com/relay" }`, ""), "bad_relay", ostiofile.Options{}},
 		{"relay no host", valid("", `transport { relay = "https://" }`, ""), "bad_relay", ostiofile.Options{}},
 		{"door url query", valid("", `transport { url = "https://d.example.com/?x=1" }`, ""), "bad_relay", ostiofile.Options{}},
-		{"absolute load", valid("", "", "load { files = [\"/etc/x.act\"] }\nrole \"r\" {}"), "path_escape", ostiofile.Options{}},
-		{"drive load", valid("", "", "load { files = [\"C:/x.act\"] }\nrole \"r\" {}"), "path_escape", ostiofile.Options{}},
-		{"backslash root load", valid("", "", "load { files = [\"\\\\server\\\\x.act\"] }\nrole \"r\" {}"), "path_escape", ostiofile.Options{}},
-		{"dotdot load", valid("", "", "load { files = [\"../x.act\"] }\nrole \"r\" {}"), "path_escape", ostiofile.Options{}},
-		{"inner dotdot load", valid("", "", "load { files = [\"tools/../../x.act\"] }\nrole \"r\" {}"), "path_escape", ostiofile.Options{}},
-		{"glob load", valid("", "", "load { files = [\"tools/*.act\"] }\nrole \"r\" {}"), "wildcard", ostiofile.Options{}},
-		{"empty load path", valid("", "", "load { files = [\"\"] }\nrole \"r\" {}"), "path_escape", ostiofile.Options{}},
-		{"duplicate load", valid("", "", "load { files = [\"./a.act\", \"a.act\"] }\nrole \"r\" {}"), "duplicate_name", ostiofile.Options{}},
-		{"star allow", valid("", "", `role "r" { allow = ["*"] }`), "wildcard", ostiofile.Options{}},
-		{"agent star allow", valid("", "", `role "r" { allow = ["repo/*"] }`), "wildcard", ostiofile.Options{}},
-		{"bad allow shape", valid("", "", `role "r" { allow = ["repo.search"] }`), "validation_error", ostiofile.Options{}},
-		{"three part allow", valid("", "", `role "r" { allow = ["bob/repo/search"] }`), "validation_error", ostiofile.Options{}},
-		{"duplicate allow", valid("", "", `role "r" { allow = ["a/b", "a/b"] }`), "duplicate_name", ostiofile.Options{}},
+		{"role without sessions", valid("", "", `role "r" { per_hour = 5 }`), "validation_error", ostiofile.Options{}},
 		{"unknown slot", valid("", "", "slot \"backend\" {}\nrole \"r\" { sessions = [\"frontend\"] }"), "unknown_slot", ostiofile.Options{}},
 		{"bad session name without slots", valid("", "", `role "r" { sessions = ["Front End"] }`), "unknown_slot", ostiofile.Options{}},
 		{"pair link", valid(`project "p" { description = "join: ostio-pair://v1/abc.def" }`, "", ""), "secret_in_manifest", ostiofile.Options{}},
@@ -245,7 +222,7 @@ func TestParseRejects(t *testing.T) {
 func TestForbiddenKeys(t *testing.T) {
 	for _, k := range []string{"key", "keys", "hub_key", "token", "secret", "secrets", "invite", "peers", "members", "trust", "password", "exec", "run"} {
 		for _, src := range []string{
-			valid("", "", "role \"r\" {}\n"+k+" { x = \"y\" }"),
+			valid("", "", "role \"r\" { sessions = [\"b\"] }\n"+k+" { x = \"y\" }"),
 			valid("", "", "role \"r\" { "+k+" = \"y\" }"),
 			valid(`project "p" { `+k+` = "y" }`, "", ""),
 		} {
@@ -265,8 +242,8 @@ func TestErrorsCarryPositions(t *testing.T) {
 }
 
 func TestParseCollectsEveryError(t *testing.T) {
-	_, es := ostiofile.Parse("Ostiofile", []byte(valid(`project "Bad" {}`, "", `role "r" { per_hour = 0 allow = ["*"] }`)), ostiofile.Options{})
-	for _, want := range []string{"bad_name", "validation_error", "wildcard"} {
+	_, es := ostiofile.Parse("Ostiofile", []byte(valid(`project "Bad" {}`, "", `role "r" { per_hour = 0 allow = ["a/b"] }`)), ostiofile.Options{})
+	for _, want := range []string{"bad_name", "validation_error", "removed_setting"} {
 		if !slices.Contains(codes(es), want) {
 			t.Errorf("codes %v lack %s", codes(es), want)
 		}
@@ -284,4 +261,32 @@ func TestLoopbackRelayWithFlag(t *testing.T) {
 
 func TestByteOrderMarkIsAccepted(t *testing.T) {
 	mustParse(t, "\ufeff"+valid("", "", ""), ostiofile.Options{})
+}
+
+func TestActionsLeftTheOstiofile(t *testing.T) {
+	src := `ostiofile 1
+project "shop" {}
+transport { relay = "https://relay.example.com" }
+load { files = ["./tools/ci.act"] }
+slot "backend" {}
+role "teammate" {
+  allow    = ["ci/status"]
+  sessions = ["backend"]
+}
+`
+	_, list := ostiofile.Parse("Ostiofile", []byte(src), ostiofile.Options{})
+	if len(list) != 2 {
+		t.Fatalf("%d errors, want 2: %v", len(list), list)
+	}
+	for i, where := range []string{"Ostiofile:4:", "Ostiofile:7:"} {
+		e := list[i]
+		if e.Code != "removed_setting" || !strings.HasPrefix(e.Where, where) || !strings.Contains(e.Fix, "delete") {
+			t.Errorf("%v (fix: %s), want it at %s", e, e.Fix, where)
+		}
+	}
+	// an empty list, which our own messages once proposed, says what every role says now
+	for _, allow := range []string{"", "  allow = []\n"} {
+		ok := strings.Replace(strings.Replace(src, "load { files = [\"./tools/ci.act\"] }\n", "", 1), "  allow    = [\"ci/status\"]\n", allow, 1)
+		mustParse(t, ok, ostiofile.Options{})
+	}
 }

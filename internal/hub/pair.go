@@ -96,7 +96,6 @@ type PairView struct {
 	PeerName  string    `json:"peer_name,omitempty"`
 	SaidName  string    `json:"said_name,omitempty"`
 	Check     string    `json:"check,omitempty"`
-	Allowed   []string  `json:"allowed,omitempty"`
 	Sessions  []string  `json:"sessions,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
@@ -332,7 +331,6 @@ func (h *Hub) PairWatch(id string) (PairView, *errs.Error) {
 			Project:   inv.projectName,
 			Role:      inv.role.Name,
 			PeerName:  inv.asName,
-			Allowed:   slices.Clone(inv.role.Allow),
 			Sessions:  slices.Clone(inv.role.Sessions),
 			ExpiresAt: inv.expiresAt,
 		}, nil
@@ -361,7 +359,6 @@ func (ip *inviterPair) view(now time.Time) PairView {
 		PeerName:  ip.localName,
 		SaidName:  ip.saidName,
 		Check:     ip.check,
-		Allowed:   slices.Clone(ip.role.Allow),
 		Sessions:  slices.Clone(ip.role.Sessions),
 		ExpiresAt: ip.expiresAt,
 	}
@@ -454,7 +451,6 @@ func (h *Hub) commitInviter(ip *inviterPair) *errs.Error {
 		KeyHash:     ip.bobKeyHash,
 		SessionHash: ip.bobSessionHash,
 		HubKey:      ip.bobHubKey,
-		Allowed:     slices.Clone(ip.role.Allow),
 		PerHour:     perHourVal,
 		Since:       h.now(),
 	}
@@ -834,7 +830,6 @@ func (jp *joinerPair) view(now time.Time) PairView {
 		Role:      jp.role.Name,
 		PeerName:  jp.localName,
 		Check:     jp.check,
-		Allowed:   slices.Clone(jp.role.Allow),
 		Sessions:  slices.Clone(jp.role.Sessions),
 		ExpiresAt: jp.expiresAt,
 	}
@@ -989,7 +984,6 @@ func (h *Hub) commitJoiner(jp *joinerPair) *errs.Error {
 		KeyHash:     jp.aliceKeyHash,
 		SessionHash: jp.aliceSessionHash,
 		HubKey:      jp.aliceHubKey,
-		Allowed:     slices.Clone(jp.role.Allow),
 		PerHour:     perHourVal,
 		Since:       h.now(),
 	}

@@ -24,6 +24,19 @@ const (
 	activityText  = 500 // characters
 )
 
+// Event is one line of the log: what happened with a person. Agent, Action, State, Text and Took are of the calls of
+// actions that hubs before 0.7 ran.
+type Event struct {
+	At     time.Time     `json:"at"`
+	Conn   string        `json:"conn"`
+	Agent  string        `json:"agent"`
+	Action string        `json:"action"`
+	State  string        `json:"state"`
+	Text   string        `json:"text"`
+	Took   time.Duration `json:"took_ns"`
+	Kind   string        `json:"kind,omitempty"` // empty for a call, else what note was told
+}
+
 // Activity is the log. It is safe for concurrent use.
 type Activity struct {
 	mu   sync.Mutex

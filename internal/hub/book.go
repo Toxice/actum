@@ -1,4 +1,4 @@
-// Package hub runs the user's agents for others. This file is the book of who may reach them: invites, requests
+// Package hub carries messages between agent sessions. This file is the book of who may reach them: invites, requests
 // that wait for the user's yes, and connections with their limits (design 6).
 package hub
 
@@ -40,21 +40,18 @@ type Connection struct {
 	Name    string    `json:"name"`
 	KeyHash string    `json:"key_hash"`
 	Address string    `json:"address,omitempty"`
-	Other   bool      `json:"other,omitempty"` // not an Ostio hub
-	Allowed []string  `json:"allowed"`         // "agent/action", sorted
 	PerHour int       `json:"per_hour"`
 	Paused  bool      `json:"paused,omitempty"`
 	Since   time.Time `json:"since"`
 
-	// both are empty for a connection of before 0.4 and for one that is not an Ostio hub: it has no sessions
+	// both are empty for a connection of before 0.4: it has no sessions
 	SessionHash string `json:"session_hash,omitempty"` // of the key for sessions
 	HubKey      string `json:"hub_key,omitempty"`      // the public key of their hub
 
 	// Project-scoped Ostiofile fields; all empty for legacy global connections.
-	Project    string   `json:"project,omitempty"`
-	Role       string   `json:"role,omitempty"`
-	Denied     []string `json:"denied,omitempty"`
-	MaxPerHour int      `json:"max_per_hour,omitempty"`
+	Project    string `json:"project,omitempty"`
+	Role       string `json:"role,omitempty"`
+	MaxPerHour int    `json:"max_per_hour,omitempty"`
 }
 
 // Request is an invite that was used and waits for the user. State: waiting, confirmed, refused.
@@ -87,7 +84,6 @@ type state struct {
 	Invites     []invite     `json:"invites"`
 	Requests    []Request    `json:"requests"`
 	Connections []Connection `json:"connections"`
-	Files       []string     `json:"files,omitempty"` // the .act files of the hub
 }
 
 // Book is hub.json and the calls of the last hour. It is safe for concurrent use.
@@ -96,6 +92,7 @@ type Book struct {
 	path string
 	now  func() time.Time
 	s    state
+	old  []byte // hub.json of a hub before 0.7, kept as hub.json.0.6 when the first change drops what it has more
 	// shortcut: counts are in memory and start again with the hub; store them if a restart must not reset limits.
 	calls map[string][]time.Time
 }
@@ -121,7 +118,36 @@ func OpenBook(dir string, now func() time.Time) (*Book, error) {
 		return nil, errs.New("internal_error", b.path+" cannot be read: "+err.Error(), "repair "+b.path+", or delete it and connect again")
 	}
 	b.s = *s
+	b.leaveActions(data)
 	return b, nil
+}
+
+// leaveActions is for the hub.json of a hub before 0.7, which also ran .act files: a connection that was only for
+// calling their actions goes, so its key opens nothing.
+func (b *Book) leaveActions(data []byte) {
+	var had struct {
+		Files       []string
+		Connections []struct {
+			Other   bool
+			Allowed *[]string
+		}
+	}
+	_ = json.Unmarshal(data, &had) // it was read already; what does not fit is not of such a hub
+	if len(had.Files) > 0 {
+		b.old = data
+	}
+	var kept []Connection
+	for i, c := range had.Connections {
+		if c.Other || c.Allowed != nil {
+			b.old = data
+		}
+		if !c.Other && i < len(b.s.Connections) {
+			kept = append(kept, b.s.Connections[i])
+		}
+	}
+	if b.old != nil {
+		b.s.Connections = kept
+	}
 }
 
 // change applies f to a copy of the state, without what has expired, and keeps the copy only once it is saved.
@@ -129,45 +155,24 @@ func (b *Book) change(f func(s *state, now time.Time) *errs.Error) *errs.Error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
-	s := state{slices.Clone(b.s.Invites), slices.Clone(b.s.Requests), slices.Clone(b.s.Connections), slices.Clone(b.s.Files)}
-	for i := range s.Connections {
-		s.Connections[i] = s.Connections[i].clone()
-	}
+	s := state{slices.Clone(b.s.Invites), slices.Clone(b.s.Requests), slices.Clone(b.s.Connections)}
 	s.Invites = slices.DeleteFunc(s.Invites, func(i invite) bool { return now.Sub(i.Made) > inviteLife })
 	s.Requests = slices.DeleteFunc(s.Requests, func(r Request) bool { return r.old(now) })
 	if e := f(&s, now); e != nil {
 		return e
 	}
 	data, err := json.Marshal(s)
+	if err == nil && b.old != nil {
+		err = disk.Replace(b.path+".0.6", b.old, 0o600)
+	}
 	if err == nil {
 		err = disk.Replace(b.path, data, 0o600)
 	}
 	if err != nil {
 		return errs.New("internal_error", b.path+" cannot be saved: "+err.Error(), "check that its folder can be written, then try again")
 	}
-	b.s = s
+	b.s, b.old = s, nil
 	return nil
-}
-
-// Files is the .act files the hub had last time.
-func (b *Book) Files() []string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return slices.Clone(b.s.Files)
-}
-
-// SetFiles replaces that list.
-func (b *Book) SetFiles(files []string) *errs.Error {
-	return b.change(func(s *state, _ time.Time) *errs.Error {
-		s.Files = slices.Clone(files)
-		return nil
-	})
-}
-
-func (c Connection) clone() Connection {
-	c.Allowed = slices.Clone(c.Allowed)
-	c.Denied = slices.Clone(c.Denied)
-	return c
 }
 
 func (r Request) old(now time.Time) bool { return now.Sub(r.Asked) > requestLife }
@@ -224,8 +229,7 @@ func goodName(s string) bool {
 	return len(s) <= 40 && s != "local" && s != "outside" && errs.Snake.MatchString(s)
 }
 
-// CheckName refuses what ASK could not target: a connection's name is snake_case, at most 40 long, never "local" or
-// "outside", which `caller` already means.
+// CheckName refuses what cannot name a person: a name is snake_case, at most 40 long, never "local" or "outside".
 func CheckName(name string) *errs.Error {
 	if goodName(name) {
 		return nil
@@ -364,47 +368,30 @@ func (b *Book) answer(id, to string, f func(s *state, r Request, now time.Time))
 	})
 }
 
-// ticks is allowed as it is stored: "agent/action", sorted, without repeats.
-func ticks(allowed []string) ([]string, *errs.Error) {
-	for _, a := range allowed {
-		agent, action, _ := strings.Cut(a, "/")
-		if !errs.Snake.MatchString(agent) || !errs.Snake.MatchString(action) {
-			return nil, errs.New("validation_error", strconv.Quote(a)+" is not an action", `write "agent/action", for example "cook/plan_meals"`)
-		}
-	}
-	out := append([]string{}, allowed...)
-	slices.Sort(out)
-	return slices.Compact(out), nil
-}
-
 func checkLimit(n int) *errs.Error {
 	if n >= 1 && n <= 10000 {
 		return nil
 	}
-	return errs.New("validation_error", "the limit cannot be "+strconv.Itoa(n)+" calls an hour", "choose 1 to 10000")
+	return errs.New("validation_error", "the limit cannot be "+strconv.Itoa(n)+" messages an hour", "choose 1 to 10000")
 }
 
 // Confirm makes a waiting request a connection. A limit of 0 means 60.
-func (b *Book) Confirm(id string, allowed []string, limit int) (Connection, *errs.Error) {
+func (b *Book) Confirm(id string, limit int) (Connection, *errs.Error) {
 	if limit == 0 {
 		limit = perHour
 	}
 	if e := checkLimit(limit); e != nil {
 		return Connection{}, e
 	}
-	allowed, e := ticks(allowed)
-	if e != nil {
-		return Connection{}, e
-	}
 	var c Connection
 	if e := b.answer(id, "confirmed", func(s *state, r Request, now time.Time) {
-		c = Connection{Name: r.Name, KeyHash: r.KeyHash, Address: r.Address, Allowed: allowed, PerHour: limit, Since: now,
+		c = Connection{Name: r.Name, KeyHash: r.KeyHash, Address: r.Address, PerHour: limit, Since: now,
 			SessionHash: r.SessionHash, HubKey: r.HubKey}
 		s.Connections = append(s.Connections, c)
 	}); e != nil {
 		return Connection{}, e
 	}
-	return c.clone(), nil
+	return c, nil
 }
 
 // Refuse ends a waiting request.
@@ -412,44 +399,18 @@ func (b *Book) Refuse(id string) *errs.Error {
 	return b.answer(id, "refused", func(*state, Request, time.Time) {})
 }
 
-// AddOther connects an agent that is not an Ostio hub. The key is given out here and never again.
-func (b *Book) AddOther(name string) (key string, err *errs.Error) {
-	if e := CheckName(name); e != nil {
-		return "", e
-	}
-	key = token()
-	if e := b.change(func(s *state, now time.Time) *errs.Error {
-		if e := s.free(name); e != nil {
-			return e
-		}
-		s.dropInvites(name) // or its use would make a second connection of this name
-		s.Connections = append(s.Connections, Connection{Name: name, KeyHash: hash(key), Other: true, Allowed: []string{}, PerHour: perHour, Since: now})
-		return nil
-	}); e != nil {
-		return "", e
-	}
-	return key, nil
-}
-
 func unknown(name string) *errs.Error {
 	return errs.New("not_found", "no connection is named "+strconv.Quote(name), "reload the list of connections")
 }
 
 // Update changes what is given and leaves the rest.
-func (b *Book) Update(name string, allowed *[]string, limit *int, paused *bool) *errs.Error {
+func (b *Book) Update(name string, limit *int, paused *bool) *errs.Error {
 	return b.change(func(s *state, _ time.Time) *errs.Error {
 		i := s.connection(name)
 		if i < 0 {
 			return unknown(name)
 		}
 		c := &s.Connections[i]
-		if allowed != nil {
-			a, e := ticks(*allowed)
-			if e != nil {
-				return e
-			}
-			c.Allowed = a
-		}
 		if limit != nil {
 			if e := checkLimit(*limit); e != nil {
 				return e
@@ -482,17 +443,8 @@ func (b *Book) Remove(name string) *errs.Error {
 	return e
 }
 
-// Who is the connection that holds key, unless it is paused.
-func (b *Book) Who(key string) (Connection, bool) {
-	return b.who(key, func(c Connection) string { return c.KeyHash })
-}
-
-// WhoSession is Who for the key that opens the sessions, which goes in envelopes only.
+// WhoSession is the connection that holds the key for sessions, unless it is paused.
 func (b *Book) WhoSession(key string) (Connection, bool) {
-	return b.who(key, func(c Connection) string { return c.SessionHash })
-}
-
-func (b *Book) who(key string, hashOf func(Connection) string) (Connection, bool) {
 	if key == "" { // someone could send the fingerprint of "" and open their connection to callers with no key
 		return Connection{}, false
 	}
@@ -500,14 +452,14 @@ func (b *Book) who(key string, hashOf func(Connection) string) (Connection, bool
 	defer b.mu.Unlock()
 	found, h := -1, hash(key)
 	for i, c := range b.s.Connections {
-		if same(hashOf(c), h) {
+		if same(c.SessionHash, h) {
 			found = i
 		}
 	}
 	if found < 0 || b.s.Connections[found].Paused {
 		return Connection{}, false
 	}
-	return b.s.Connections[found].clone(), true
+	return b.s.Connections[found], true
 }
 
 // recent drops the calls of name that are an hour old and returns the rest. The caller holds mu.
@@ -558,36 +510,6 @@ func (b *Book) GiveBackProject(project, name string) {
 	}
 }
 
-// Forget drops the ticks for actions of agent that it no longer offers on legacy global connections.
-// It never removes Allowed entries for Ostiofile projects.
-func (b *Book) Forget(agent string, stillOffered []string) *errs.Error {
-	return b.ForgetFor("", agent, stillOffered)
-}
-
-// ForgetFor drops the ticks for actions of agent that it no longer offers, scoped strictly to project.
-func (b *Book) ForgetFor(project, agent string, stillOffered []string) *errs.Error {
-	gone := func(a string) bool {
-		of, action, _ := strings.Cut(a, "/")
-		return of == agent && !slices.Contains(stillOffered, action)
-	}
-	b.mu.Lock()
-	ticked := slices.ContainsFunc(b.s.Connections, func(c Connection) bool {
-		return c.Project == project && slices.ContainsFunc(c.Allowed, gone)
-	})
-	b.mu.Unlock()
-	if !ticked {
-		return nil
-	}
-	return b.change(func(s *state, _ time.Time) *errs.Error {
-		for i := range s.Connections {
-			if s.Connections[i].Project == project {
-				s.Connections[i].Allowed = slices.DeleteFunc(s.Connections[i].Allowed, gone)
-			}
-		}
-		return nil
-	})
-}
-
 // AddProjectConnection records a newly paired project-scoped connection atomically.
 func (b *Book) AddProjectConnection(c Connection) *errs.Error {
 	if c.Project == "" {
@@ -611,15 +533,6 @@ func (b *Book) AddProjectConnection(c Connection) *errs.Error {
 	if e := checkLimit(c.PerHour); e != nil {
 		return e
 	}
-	allowed, e := ticks(c.Allowed)
-	if e != nil {
-		return e
-	}
-	denied, e := ticks(c.Denied)
-	if e != nil {
-		return e
-	}
-	c.Allowed, c.Denied = allowed, denied
 	return b.change(func(s *state, now time.Time) *errs.Error {
 		if s.connectionProject(c.Project, c.Name) >= 0 {
 			return errs.New("duplicate_name", "the name "+strconv.Quote(c.Name)+" is already paired in this project", "choose another --as name, or run ostio unpair "+c.Name+" first")
@@ -632,7 +545,7 @@ func (b *Book) AddProjectConnection(c Connection) *errs.Error {
 		if c.Since.IsZero() {
 			c.Since = now
 		}
-		s.Connections = append(s.Connections, c.clone())
+		s.Connections = append(s.Connections, c)
 		return nil
 	})
 }
@@ -655,32 +568,15 @@ func (b *Book) RemoveProject(project, name string) *errs.Error {
 	return e
 }
 
-// UpdateProject changes a project-scoped connection and records local human downgrades in Denied / MaxPerHour
-// so subsequent SyncRole calls preserve them.
-func (b *Book) UpdateProject(project, name string, allowed *[]string, limit *int, paused *bool) *errs.Error {
+// UpdateProject changes a project-scoped connection and records a lower limit in MaxPerHour, so that
+// later SyncRole calls keep it.
+func (b *Book) UpdateProject(project, name string, limit *int, paused *bool) *errs.Error {
 	return b.change(func(s *state, _ time.Time) *errs.Error {
 		i := s.connectionProject(project, name)
 		if i < 0 {
 			return unknown(name)
 		}
 		c := &s.Connections[i]
-		if allowed != nil {
-			a, e := ticks(*allowed)
-			if e != nil {
-				return e
-			}
-			// Track locally denied actions (dropped from previous Allowed) and clear re-enabled ones.
-			denied := slices.Clone(c.Denied)
-			for _, prev := range c.Allowed {
-				if !slices.Contains(a, prev) && !slices.Contains(denied, prev) {
-					denied = append(denied, prev)
-				}
-			}
-			denied = slices.DeleteFunc(denied, func(x string) bool { return slices.Contains(a, x) })
-			slices.Sort(denied)
-			c.Denied = slices.Compact(denied)
-			c.Allowed = a
-		}
 		if limit != nil {
 			if e := checkLimit(*limit); e != nil {
 				return e
@@ -695,50 +591,31 @@ func (b *Book) UpdateProject(project, name string, allowed *[]string, limit *int
 	})
 }
 
-// SyncRole propagates an approved Ostiofile role definition to all paired peers in project bound to role,
-// while strictly preserving each peer's local Denied actions and MaxPerHour cap.
-func (b *Book) SyncRole(project, role string, roleAllow []string, rolePerHour int) ([]string, *errs.Error) {
+// SyncRole gives the limit of an approved Ostiofile role to everyone in project who has that role, and keeps a lower
+// limit that the user set for one of them.
+func (b *Book) SyncRole(project, role string, rolePerHour int) *errs.Error {
 	if project == "" || role == "" {
-		return nil, nil
+		return nil
 	}
 	if rolePerHour == 0 {
 		rolePerHour = perHour
 	}
 	if e := checkLimit(rolePerHour); e != nil {
-		return nil, e
+		return e
 	}
-	base, e := ticks(roleAllow)
-	if e != nil {
-		return nil, e
-	}
-	var affected []string
-	err := b.change(func(s *state, _ time.Time) *errs.Error {
+	return b.change(func(s *state, _ time.Time) *errs.Error {
 		for i := range s.Connections {
 			c := &s.Connections[i]
 			if c.Project != project || c.Role != role {
 				continue
 			}
-			effAllow := make([]string, 0, len(base))
-			for _, a := range base {
-				if !slices.Contains(c.Denied, a) {
-					effAllow = append(effAllow, a)
-				}
+			c.PerHour = rolePerHour
+			if c.MaxPerHour > 0 {
+				c.PerHour = min(c.PerHour, c.MaxPerHour)
 			}
-			effLimit := rolePerHour
-			if c.MaxPerHour > 0 && c.MaxPerHour < effLimit {
-				effLimit = c.MaxPerHour
-			}
-			c.Allowed = effAllow
-			c.PerHour = effLimit
-			affected = append(affected, c.Name)
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	slices.Sort(affected)
-	return affected, nil
 }
 
 // ConnectionsFor returns clones of all connections belonging to project ("" for legacy global connections).
@@ -748,7 +625,7 @@ func (b *Book) ConnectionsFor(project string) []Connection {
 	var out []Connection
 	for _, c := range b.s.Connections {
 		if c.Project == project {
-			out = append(out, c.clone())
+			out = append(out, c)
 		}
 	}
 	return out
@@ -761,7 +638,7 @@ func (b *Book) Snapshot() (conns []Connection, requests []Request, used map[stri
 	now := b.now()
 	used = map[string]int{}
 	for _, c := range b.s.Connections {
-		conns = append(conns, c.clone())
+		conns = append(conns, c)
 		used[c.Name] = len(b.recent(c.Name, now))
 	}
 	for _, r := range b.s.Requests {

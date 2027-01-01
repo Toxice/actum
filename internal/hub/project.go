@@ -24,12 +24,10 @@ type ProjectStatus struct {
 	RelayURL   string      `json:"relay_url,omitempty"`
 	RelayState relay.State `json:"relay_state,omitempty"`
 	RelayError string      `json:"relay_error,omitempty"`
-	Agents     []Agent     `json:"agents,omitempty"`
 }
 
 type mountedProject struct {
 	manifest   *ostiofile.Manifest
-	prevFiles  []string
 	mailbox    *relay.Mailbox
 	mbCancel   context.CancelFunc
 	mbDone     chan struct{}
@@ -82,9 +80,6 @@ func (h *Hub) ActiveProject() ProjectStatus {
 		}
 	}
 	h.projMu.Unlock()
-	if st.Active && h.agents != nil {
-		st.Agents = h.agents.List()
-	}
 	return st
 }
 
@@ -104,30 +99,16 @@ func (h *Hub) MountProject(ctx context.Context, m *ostiofile.Manifest) *errs.Err
 			"stop the other ostio up session (Ctrl+C) before mounting "+m.File.Project.Name)
 	}
 
-	// Collect agent .act files (skipping library files without a server block).
-	var agentFiles []string
-	for _, a := range m.Acts {
-		if a.Agent != "" {
-			agentFiles = append(agentFiles, filepath.Join(m.Root, filepath.FromSlash(a.Rel)))
-		}
-	}
-
 	// Sync all paired peers in this project against the manifest's roles (preserving local downgrades).
 	for _, role := range m.File.Roles {
-		if _, e := h.book.SyncRole(m.ID, role.Name, role.Allow, role.PerHour); e != nil {
+		if e := h.book.SyncRole(m.ID, role.Name, role.PerHour); e != nil {
 			h.projMu.Unlock()
 			return e
 		}
 	}
 
-	var prevFiles []string
-	if h.agents != nil {
-		prevFiles = h.agents.Replace(agentFiles)
-	}
-
 	mp := &mountedProject{
 		manifest:   m,
-		prevFiles:  prevFiles,
 		relayState: relay.StateDisconnected,
 	}
 
@@ -150,9 +131,6 @@ func (h *Hub) MountProject(ctx context.Context, m *ostiofile.Manifest) *errs.Err
 		}
 		mb, e := relay.NewMailbox(mbCfg)
 		if e != nil {
-			if h.agents != nil {
-				h.agents.Replace(prevFiles)
-			}
 			h.projMu.Unlock()
 			return e
 		}
@@ -176,7 +154,7 @@ func (h *Hub) MountProject(ctx context.Context, m *ostiofile.Manifest) *errs.Err
 	return nil
 }
 
-// UnmountProject detaches the blind relay mailbox, restores previous non-project agents, stops project meet
+// UnmountProject detaches the blind relay mailbox, stops project meet
 // loops, and clears active project state without erasing saved peer permissions or approvals.
 func (h *Hub) UnmountProject() *errs.Error {
 	h.projMu.Lock()
@@ -196,9 +174,6 @@ func (h *Hub) UnmountProject() *errs.Error {
 		if mp.mbDone != nil {
 			<-mp.mbDone
 		}
-	}
-	if h.agents != nil {
-		h.agents.Replace(mp.prevFiles)
 	}
 	h.wakeMeet()
 	return nil
@@ -293,7 +268,6 @@ type ProjectPeer struct {
 	Paused  bool   `json:"paused,omitempty"`
 	Online  bool   `json:"online"`
 	PerHour int    `json:"per_hour"`
-	Actions int    `json:"actions"`
 }
 
 // ProjectOverview combines the active project status with its paired peers and shared sessions.
@@ -325,7 +299,6 @@ func (h *Hub) ProjectOverview() ProjectOverview {
 				Paused:  c.Paused,
 				Online:  onlineBy[c.Name],
 				PerHour: c.PerHour,
-				Actions: len(c.Allowed),
 			})
 		}
 	}

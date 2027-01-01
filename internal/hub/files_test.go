@@ -490,7 +490,6 @@ func pairHubsForProject(t *testing.T, a *Hub, nameOfB, projA string, b *Hub, nam
 		HubKey:      b.seal.Public(),
 		KeyHash:     hash(keyBA),
 		SessionHash: hash(sessBA),
-		Allowed:     []string{"repo/search", "repo/diff"},
 		PerHour:     120,
 		Since:       time.Now(),
 	}); e != nil {
@@ -504,7 +503,6 @@ func pairHubsForProject(t *testing.T, a *Hub, nameOfB, projA string, b *Hub, nam
 		HubKey:      a.seal.Public(),
 		KeyHash:     hash(keyAB),
 		SessionHash: hash(sessAB),
-		Allowed:     []string{"repo/search", "repo/diff"},
 		PerHour:     120,
 		Since:       time.Now(),
 	}); e != nil {

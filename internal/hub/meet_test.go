@@ -145,7 +145,7 @@ func join(t *testing.T, a, b *side) {
 	if e := b.hub.Connect(a.linkFor("bob"), "alice", false); e != nil {
 		t.Fatal(e)
 	}
-	if e := a.hub.confirm(a.request().ID, nil, nil, 0, false); e != nil {
+	if e := a.hub.confirm(a.request().ID, nil, 0, false); e != nil {
 		t.Fatal(e)
 	}
 	b.hub.askAll(context.Background())
@@ -298,7 +298,7 @@ func TestNothingCrossesWithoutATick(t *testing.T) {
 	if got := a.sealedDo("/sessions", waiting[0].SessionKey, emptyFetch); got.status != 401 {
 		t.Fatal("unconfirmed:", got.status, got.body)
 	}
-	if e := a.hub.confirm(a.request().ID, nil, nil, 0, false); e != nil {
+	if e := a.hub.confirm(a.request().ID, nil, 0, false); e != nil {
 		t.Fatal(e)
 	}
 	b.hub.askAll(context.Background())
@@ -336,7 +336,7 @@ func TestNothingCrossesWithoutATick(t *testing.T) {
 	b.tick(b.session)
 	eventually(t, "a sees web_page", func() bool { return a.sees("web_page") })
 	paused := true
-	if e := a.hub.book.Update("bob", nil, nil, &paused); e != nil {
+	if e := a.hub.book.Update("bob", nil, &paused); e != nil {
 		t.Fatal(e)
 	}
 	a.send(b, "secret-paused")
@@ -385,7 +385,7 @@ func TestConfirmTicks(t *testing.T) {
 	if e := b.hub.Connect(a.linkFor("bob"), "alice", false); e != nil {
 		t.Fatal(e)
 	}
-	if e := a.hub.confirm(a.request().ID, nil, []string{a.session}, 0, false); e != nil {
+	if e := a.hub.confirm(a.request().ID, []string{a.session}, 0, false); e != nil {
 		t.Fatal(e)
 	}
 	b.hub.askAll(context.Background())
@@ -545,7 +545,7 @@ func TestHubStopsWithAHeldFetch(t *testing.T) { // not parallel: OSTIO_HUB_DIR
 		c = client
 		return e == nil
 	})
-	got, e := c.Invite("dana", false, nil)
+	got, e := c.Invite("dana")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -560,7 +560,7 @@ func TestHubStopsWithAHeldFetch(t *testing.T) { // not parallel: OSTIO_HUB_DIR
 	if err != nil || json.Unmarshal(joined.Body, &asked) != nil {
 		t.Fatal(joined.Status, err)
 	}
-	if e := c.Confirm(asked.ID, nil, nil, 0, false); e != nil {
+	if e := c.Confirm(asked.ID, nil, 0, false); e != nil {
 		t.Fatal(e)
 	}
 	held := make(chan int, 1)
@@ -595,7 +595,7 @@ func TestFetchLooksAgainAtTheKey(t *testing.T) {
 	}()
 	time.Sleep(100 * time.Millisecond)
 	paused := true
-	if e := d.hub.book.Update("bob", nil, nil, &paused); e != nil {
+	if e := d.hub.book.Update("bob", nil, &paused); e != nil {
 		t.Fatal(e)
 	}
 	d.tick(d.session) // there is something to tell now
@@ -630,16 +630,16 @@ func TestFetchTakesNoPlace(t *testing.T) {
 		}
 		wg.Wait()
 	}()
-	eventually(t, "a body that is being read takes a place", func() bool { return d.do("GET", "/offers", key, "").status == 429 })
+	eventually(t, "a body that is being read takes a place", func() bool { return !d.free(key) })
 	stalled[0].Close()
-	eventually(t, "one free", func() bool { return d.do("GET", "/offers", key, "").status == 200 })
+	eventually(t, "one free", func() bool { return d.free(key) })
 	got := make(chan reply, 1)
 	go func() {
 		got <- d.rpc(key, `{"jsonrpc":"2.0","id":1,"method":"ostio/fetch","params":{"known":"`+digest([]RemoteSession{})+`"}}`)
 	}()
 	time.Sleep(100 * time.Millisecond)
-	if r := d.do("GET", "/offers", key, ""); r.status != 200 || len(got) != 0 {
-		t.Fatal(r.status, len(got))
+	if !d.free(key) || len(got) != 0 {
+		t.Fatal(len(got))
 	}
 	<-got
 }
@@ -874,10 +874,10 @@ func TestReceiptsKeepThePlace(t *testing.T) {
 			d.rpc(key, `{"jsonrpc":"2.0","id":1,"method":"ostio/fetch","params":{"got":[{"id":"nothing-here","code":""}]}}`)
 		})
 	}
-	eventually(t, "they hold their places", func() bool { return d.do("GET", "/offers", key, "").status == 429 })
+	eventually(t, "they hold their places", func() bool { return !d.free(key) })
 	time.Sleep(100 * time.Millisecond)
-	if r := d.do("GET", "/offers", key, ""); r.status != 429 {
-		t.Fatal("the places were given back while the receipts were still to be handled:", r.status)
+	if d.free(key) {
+		t.Fatal("the places were given back while the receipts were still to be handled")
 	}
 	unlock()
 }
@@ -892,34 +892,8 @@ func TestNewInviteForAReachedName(t *testing.T) {
 	if err := peers.Put(a.dir, peers.Reach{Name: "bob", URL: "http://127.0.0.1:1", Key: token()}); err != nil {
 		t.Fatal(err)
 	}
-	for _, other := range []bool{false, true} {
-		if _, e := a.hub.invite(inviteForm{Name: "bob", Other: other}); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "forget") {
-			t.Fatal(other, e)
-		}
-	}
-}
-
-func TestOtherAgentsStartCleanAndStayOut(t *testing.T) {
-	t.Parallel()
-	d := newSide(t, "Alice", "api_work", "bot")
-	d.tick(d.session) // left over
-	got, e := d.hub.invite(inviteForm{Name: "bot", Other: true})
-	if e != nil {
+	if _, e := a.hub.invite("bob"); code(e) != "duplicate_name" || !strings.Contains(e.Fix, "forget") {
 		t.Fatal(e)
-	}
-	if sessions, _ := d.hub.talks.Snapshot(); len(sessions[0].People) != 0 {
-		t.Fatal(sessions[0].People)
-	}
-	d.tick(d.session)
-	if r := d.sealedDo("/sessions", got.Key, emptyFetch); r.status != 401 || strings.Contains(r.body, "api_work") {
-		t.Fatal(r.status, r.body)
-	}
-	// and what an invite refuses leaves the ticks of the one who has the name
-	if _, e := d.hub.invite(inviteForm{Name: "bot", Other: true}); e == nil {
-		t.Fatal("twice")
-	}
-	if sessions, _ := d.hub.talks.Snapshot(); len(sessions[0].People) != 1 {
-		t.Fatal(sessions[0].People)
 	}
 }
 

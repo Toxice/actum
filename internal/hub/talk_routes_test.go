@@ -24,7 +24,7 @@ var talkRoutes = [][2]string{
 func TestTalkRoutesNeedTheKey(t *testing.T) {
 	t.Parallel()
 	c := newControlRig(t)
-	key := c.connected("dana", 0, "echo")
+	key := c.connected("dana", 0)
 	for _, r := range talkRoutes {
 		c.want(401, r[0], r[1], "{}", "X-Ostio-Hub", "")
 		c.want(401, r[0], r[1], "{}", "X-Ostio-Hub", "wrong")
@@ -328,22 +328,6 @@ func TestWaitEndsWithTheHub(t *testing.T) {
 		}
 	case <-time.After(stopLimit):
 		t.Fatal("the wait goes on")
-	}
-}
-
-func TestHubWithoutAgents(t *testing.T) {
-	dir := hubDir(t)
-	t.Chdir(t.TempDir())
-	r := start(t, dir, Options{})
-	s, e := r.client().State()
-	if e != nil || s.Agents == nil || len(s.Agents) != 0 || !strings.Contains(r.out.String(), "Agents: none") {
-		t.Fatal(s, e, r.out)
-	}
-	r.stop()
-	// a named folder without an agent is still a mistake
-	empty := t.TempDir()
-	if e := Run(context.Background(), Options{Files: []string{empty}, Port: freePort(t), Out: io.Discard}); e == nil || e.Code != "not_found" || !strings.Contains(e.Message, empty) {
-		t.Fatal(e)
 	}
 }
 

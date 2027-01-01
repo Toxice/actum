@@ -129,7 +129,7 @@ func TestOpenAndShut(t *testing.T) {
 	if s := d.hub.state(); s.Door != fakeAddress || s.Checked {
 		t.Fatal(s.Door, s.Checked)
 	}
-	got, e := d.hub.invite(inviteForm{Name: "bob"})
+	got, e := d.hub.invite("bob")
 	if e != nil || !strings.HasPrefix(got.Link, fakeAddress+"/connect#") {
 		t.Fatal(got, e)
 	}

@@ -58,39 +58,15 @@ func TestCmdApproveFirstRunAndDrift(t *testing.T) {
 	t.Setenv("OSTIO_HUB_DIR", filepath.Join(t.TempDir(), "hub"))
 
 	root := t.TempDir()
-	toolsDir := filepath.Join(root, "tools")
-	if err := os.MkdirAll(toolsDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	repoAct := `server "repo" {
-  description = "Repo tools"
-  a2a {
-    actions = [search]
-    version = "1.0.0"
-  }
-}
-
-action "search" {
-  description = "Searches."
-  input { text: str "Query" }
-  output = str
-  do { input.text }
-}
-`
 	ostiofileSrc := `ostiofile 1
 project "demo-app" { description = "Demo" }
 transport { relay = "https://relay.example.com" }
-load { files = ["./tools/repo.act"] }
 slot "backend" {}
 role "teammate" {
-  allow = ["repo/search"]
   sessions = ["backend"]
   per_hour = 60
 }
 `
-	if err := os.WriteFile(filepath.Join(toolsDir, "repo.act"), []byte(repoAct), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	afPath := filepath.Join(root, "Ostiofile")
 	if err := os.WriteFile(afPath, []byte(ostiofileSrc), 0o644); err != nil {
 		t.Fatal(err)
@@ -116,11 +92,8 @@ role "teammate" {
 		t.Fatalf("unchanged: code=%d out=%q err=%q", code, out.String(), errOut.String())
 	}
 
-	// 4. Editing repo.act to add network permission triggers drift diff highlighting permission change!
-	netRepoAct := strings.Replace(repoAct, `output = str
-  do { input.text }`, `output = any
-  do { GET("https://api.github.com/zen") }`, 1)
-	if err := os.WriteFile(filepath.Join(toolsDir, "repo.act"), []byte(netRepoAct), 0o644); err != nil {
+	// 4. Another relay address shows as a change and asks again.
+	if err := os.WriteFile(afPath, []byte(strings.Replace(ostiofileSrc, "relay.example.com", "other.example.com", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
@@ -128,7 +101,7 @@ role "teammate" {
 	if code := cmdApprove([]string{"-f", afPath}, strings.NewReader("y\n"), &out, &errOut); code != 0 {
 		t.Fatalf("drift approve: code=%d out=%q err=%q", code, out.String(), errOut.String())
 	}
-	if !strings.Contains(out.String(), "Permission changes:") || !strings.Contains(out.String(), "api.github.com") {
-		t.Errorf("drift output missing permission diff:\n%s", out.String())
+	if !strings.Contains(out.String(), "transport.relay") || !strings.Contains(out.String(), "other.example.com") {
+		t.Errorf("drift output does not show the change:\n%s", out.String())
 	}
 }

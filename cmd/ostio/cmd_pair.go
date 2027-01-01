@@ -101,8 +101,8 @@ func pairAsInviter(ctx context.Context, c *hub.Client, role, asName string, stdi
 		}
 	}
 
-	summary := fmt.Sprintf("%s wants to pair for %s as %q (actions: %s; sessions: %s).",
-		localName, view.Project, view.Role, listOrNone(view.Allowed), listOrNone(view.Sessions))
+	summary := fmt.Sprintf("%s wants to pair for %s as %q (sessions: %s).",
+		localName, view.Project, view.Role, listOrNone(view.Sessions))
 	fmt.Fprintf(stdout, "\n%s\nCheck code: %s\n", summary, view.Check)
 
 	confirm := promptYesNoReader(reader, stdout, "Compare this code out of band. Confirm? [y/N]: ")

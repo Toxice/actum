@@ -121,15 +121,15 @@ func TestActivityNotes(t *testing.T) {
 
 	c := newDoorRig(t)
 	for range 50 {
-		c.do("GET", "/offers", token(), "")
+		c.sealedDo("/sessions", token(), "")
 	}
-	c.do("GET", "/offers", "", "") // no key at all is no attempt
+	c.sealedDo("/sessions", "", "") // no key at all is no attempt
 	got := c.hub.activity.Last(100)
 	if len(got) != 1 || got[0].Kind != "bad_key" || got[0].Conn != "" {
 		t.Errorf("%+v", got)
 	}
 	c.clock.add(time.Minute + time.Second)
-	c.do("GET", "/offers", token(), "")
+	c.sealedDo("/sessions", token(), "")
 	if got := c.hub.activity.Last(100); len(got) != 2 {
 		t.Errorf("%+v", got)
 	}

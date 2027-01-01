@@ -14,7 +14,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/toxice/ostio-cli/internal/host"
 	"github.com/toxice/ostio-cli/internal/peers"
 	"github.com/toxice/ostio-cli/internal/seal"
 )
@@ -66,7 +65,8 @@ func states(h *Hub) string {
 	return strings.Join(out, ",")
 }
 
-func TestLinkBothWays(t *testing.T) { // not parallel: ASK reads OSTIO_HUB_DIR
+func TestLinkBothWays(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	a, b := linkRig(t, "Alice"), linkRig(t, "Bob")
 	if e := b.hub.Connect(a.linkFor("bob"), "alice", true); e != nil {
@@ -80,7 +80,7 @@ func TestLinkBothWays(t *testing.T) { // not parallel: ASK reads OSTIO_HUB_DIR
 	if got := states(b.hub); got != "alice:waiting" || reached(t, b.dir) != "" {
 		t.Fatal(got, reached(t, b.dir))
 	}
-	if e := a.hub.confirm(r.ID, []string{"cook/echo"}, nil, 0, true); e != nil {
+	if e := a.hub.confirm(r.ID, nil, 0, true); e != nil {
 		t.Fatal(e)
 	}
 	b.hub.askAll(ctx)
@@ -91,18 +91,12 @@ func TestLinkBothWays(t *testing.T) { // not parallel: ASK reads OSTIO_HUB_DIR
 	if back.Name != "alice" || back.SaidName != "Alice" || back.BackInvite != "" {
 		t.Fatalf("%+v", back)
 	}
-	if e := b.hub.confirm(back.ID, []string{"cook/echo"}, nil, 0, false); e != nil {
+	if e := b.hub.confirm(back.ID, nil, 0, false); e != nil {
 		t.Fatal(e)
 	}
 	a.hub.askAll(ctx)
 	if states(a.hub) != "" || reached(t, a.dir) != "bob "+b.s.URL {
 		t.Fatal(states(a.hub), reached(t, a.dir))
-	}
-	for dir, target := range map[string]string{b.dir: "alice/cook/echo", a.dir: "bob/cook/echo"} {
-		t.Setenv("OSTIO_HUB_DIR", dir)
-		if v, err := (&host.Real{}).Ask(ctx, host.AskRequest{Peer: target, Text: "soup?"}); err != nil || v != "soup?" {
-			t.Error(target, v, err)
-		}
 	}
 	if e := b.hub.Connect(a.linkFor("bob2"), "alice", false); code(e) != "duplicate_name" { // connected
 		t.Error(e)
@@ -150,7 +144,7 @@ func TestLinkNoBackInviteForAConnection(t *testing.T) {
 	if r.BackInvite != "" {
 		t.Fatal("a back invite was sent")
 	}
-	if e := a.hub.confirm(r.ID, nil, nil, 0, true); code(e) != "validation_error" {
+	if e := a.hub.confirm(r.ID, nil, 0, true); code(e) != "validation_error" {
 		t.Error(e)
 	}
 	a.request() // still waiting: nothing was confirmed
@@ -304,10 +298,10 @@ func TestLinkRestart(t *testing.T) { // not parallel: shortens the pauses
 	done := make(chan struct{})
 	go func() { again.follow(ctx); close(done) }()
 	defer func() { stop(); <-done }()
-	if _, e := a.hub.book.Confirm(a.request().ID, nil, 0); e != nil {
+	if _, e := a.hub.book.Confirm(a.request().ID, 0); e != nil {
 		t.Fatal(e)
 	}
-	wait(t, func() bool { return states(again) == "" })
+	eventually(t, "the restarted hub gets its answer", func() bool { return states(again) == "" })
 	if reached(t, b.dir) != "alice "+a.s.URL {
 		t.Error(reached(t, b.dir))
 	}
@@ -336,7 +330,7 @@ func TestLinkLoopback(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if e := a.hub.confirm(id, nil, nil, 0, true); code(e) != "validation_error" {
+		if e := a.hub.confirm(id, nil, 0, true); code(e) != "validation_error" {
 			t.Error(address, e)
 		}
 		if e := a.hub.book.Refuse(id); e != nil { // it was still waiting
@@ -355,7 +349,7 @@ func TestLinkWayBackFails(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	e = a.hub.confirm(id, []string{"cook/echo"}, nil, 0, true)
+	e = a.hub.confirm(id, nil, 0, true)
 	if code(e) != "a2a_error" || !strings.HasPrefix(e.Message, "bob is connected and may reach you, but ") {
 		t.Fatal(e)
 	}

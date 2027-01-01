@@ -23,7 +23,7 @@ import (
 func (b *Book) InviteMoved(name string) (code string, e *errs.Error) {
 	code = token()
 	if e := b.change(func(s *state, now time.Time) *errs.Error {
-		if i := s.connection(name); i < 0 || s.Connections[i].Other {
+		if i := s.connection(name); i < 0 {
 			return unknown(name)
 		}
 		s.Invites = slices.DeleteFunc(s.Invites, func(i invite) bool { return i.Name == name && i.Moved })
@@ -41,7 +41,7 @@ func (b *Book) useMoved(code string) (keyHash string, e *errs.Error) {
 		h := hash(code)
 		found := slices.IndexFunc(s.Invites, func(i invite) bool { return i.Moved && same(i.CodeHash, h) })
 		if found >= 0 {
-			if c := s.connection(s.Invites[found].Name); c >= 0 && !s.Connections[c].Other {
+			if c := s.connection(s.Invites[found].Name); c >= 0 {
 				keyHash = s.Connections[c].KeyHash
 				s.Invites = slices.Delete(s.Invites, found, found+1)
 				return nil

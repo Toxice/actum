@@ -17,14 +17,14 @@ type helpSpec struct {
 var cmdHelps = map[string]helpSpec{
 	"hub": {
 		Name:    "hub",
-		Summary: "run the local Ostio hub for sessions, peers, and .act agents",
-		Usage:   "ostio hub [file.act | folder ...] [--port N]",
+		Summary: "run the local Ostio hub for sessions and peers",
+		Usage:   "ostio hub [--port N]",
 		Flags: [][2]string{
-			{"--port <N>", "Control port (default 7717); agents' door uses the next port"},
+			{"--port <N>", "Control port (default 7717); the door for other hubs uses the next port"},
 		},
 		Examples: []string{
 			"ostio hub",
-			"ostio hub agents/",
+			"ostio hub --port 17717",
 		},
 	},
 	"open": {
@@ -238,7 +238,7 @@ var cmdHelps = map[string]helpSpec{
 	},
 	"up": {
 		Name:    "up",
-		Summary: "mount an Ostiofile project, its .act tools, and blind E2E relay until Ctrl+C",
+		Summary: "mount an Ostiofile project and its blind E2E relay until Ctrl+C",
 		Usage:   "ostio up [-f Ostiofile] [--port N]",
 		Flags: [][2]string{
 			{"-f <path>", "Path to the Ostiofile (default: Ostiofile)"},
@@ -252,7 +252,7 @@ var cmdHelps = map[string]helpSpec{
 	},
 	"approve": {
 		Name:    "approve",
-		Summary: "review and approve an Ostiofile and its .act files after initial clone or drift",
+		Summary: "review and approve an Ostiofile after initial clone or drift",
 		Usage:   "ostio approve [-f Ostiofile]",
 		Flags: [][2]string{
 			{"-f <path>", "Path to the Ostiofile (default: Ostiofile)"},
@@ -286,7 +286,7 @@ var cmdHelps = map[string]helpSpec{
 	},
 	"status": {
 		Name:    "status",
-		Summary: "show the active Ostiofile project, relay connectivity, paired teammates, tools, and sessions",
+		Summary: "show the active Ostiofile project, relay connectivity, paired teammates, and sessions",
 		Usage:   "ostio status",
 		Examples: []string{
 			"ostio status",

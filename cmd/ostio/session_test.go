@@ -435,7 +435,7 @@ func TestNoHubTellsTheAgentToAsk(t *testing.T) {
 func TestSendToAFriend(t *testing.T) {
 	c := testHub(t)
 	// the friend is a hub that we only play: it connects, and says what it offers
-	got, e := c.Invite("dana", false, nil)
+	got, e := c.Invite("dana")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -477,7 +477,7 @@ func TestSendToAFriend(t *testing.T) {
 	if err := json.Unmarshal([]byte(sealed("/connect", "", `{"invite":"`+code+`","key_hash":"`+hash(key)+`","session_hash":"`+hash("s"+key)+`","hub_key":"`+ours.Public()+`"}`)), &asked); err != nil {
 		t.Fatal(err)
 	}
-	if e := c.Confirm(asked.ID, nil, nil, 0, false); e != nil {
+	if e := c.Confirm(asked.ID, nil, 0, false); e != nil {
 		t.Fatal(e)
 	}
 	dir, claude := t.TempDir(), sessionEnv("c-1", "")
@@ -621,7 +621,7 @@ func TestPeopleJSONEmptyReturnsArray(t *testing.T) {
 func TestPeopleJSONLocalAndRemote(t *testing.T) {
 	c := testHub(t)
 	// Connect one peer ("dana") offering a remote session
-	got, e := c.Invite("dana", false, nil)
+	got, e := c.Invite("dana")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -663,7 +663,7 @@ func TestPeopleJSONLocalAndRemote(t *testing.T) {
 	if err := json.Unmarshal([]byte(sealed("/connect", "", `{"invite":"`+codeStr+`","key_hash":"`+hash(key)+`","session_hash":"`+hash("s"+key)+`","hub_key":"`+ours.Public()+`"}`)), &asked); err != nil {
 		t.Fatal(err)
 	}
-	if e := c.Confirm(asked.ID, nil, nil, 0, false); e != nil {
+	if e := c.Confirm(asked.ID, nil, 0, false); e != nil {
 		t.Fatal(e)
 	}
 

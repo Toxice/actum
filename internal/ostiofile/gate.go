@@ -58,16 +58,8 @@ func (g *Gate) Approve(m *Manifest, seen string) *errs.Error {
 	}
 	if seen == "" || m.Digest != seen {
 		return errs.New("digest_changed",
-			"project files changed after the diff was displayed",
+			"the Ostiofile changed after the diff was displayed",
 			"re-run ostio up or ostio approve to review the latest changes")
-	}
-	hashes := make(map[string]string, len(m.Acts))
-	perms := make(map[string][]string)
-	for _, a := range m.Acts {
-		hashes[a.Rel] = a.SHA256
-		if len(a.Permissions) > 0 {
-			perms[a.Rel] = a.Permissions
-		}
 	}
 	clock := g.now
 	if clock == nil {
@@ -79,8 +71,6 @@ func (g *Gate) Approve(m *Manifest, seen string) *errs.Error {
 		Root:       m.Root,
 		Path:       m.Path,
 		Digest:     m.Digest,
-		FileHashes: hashes,
-		FilePerms:  perms,
 		Snapshot:   string(m.File.Canonical()),
 		ApprovedAt: clock().UTC(),
 	})

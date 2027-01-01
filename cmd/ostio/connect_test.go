@@ -62,7 +62,7 @@ func TestConnectInAnAgent(t *testing.T) {
 func TestConnectShowsTheCheckCode(t *testing.T) {
 	c := testHub(t)
 	// the hub can ask itself: that is a connection like any other
-	got, e := c.Invite("me", false, nil)
+	got, e := c.Invite("me")
 	if e != nil {
 		t.Fatal(e)
 	}

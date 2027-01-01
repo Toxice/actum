@@ -165,7 +165,7 @@ func TestMutualPairingOverBlindRelayBothOrders(t *testing.T) {
 				}
 			}
 
-			// 5. Verify both sides have committed hub.json + reach.json AND Bob can immediately call Alice's .act tool over sealed /rpc!
+			// 5. Verify both sides have committed hub.json + reach.json AND Bob's new session key opens Alice's hub over the relay.
 			bobReach, e := peers.FindProject(bob.dir, mBob.ID, "alice")
 			if e != nil || bobReach.Relay != relayTS.URL || bobReach.HubKey != alice.seal.Public() {
 				t.Fatalf("bob reach = %+v, %v", bobReach, e)
@@ -175,23 +175,21 @@ func TestMutualPairingOverBlindRelayBothOrders(t *testing.T) {
 				t.Fatalf("alice reach = %+v, %v", aliceReach, e)
 			}
 
-			// Real sealed /rpc call from Bob to Alice using the freshly paired action key!
-			raw, _ := json.Marshal(map[string]any{"op": "offers"})
-			env, ak, err := seal.Request(bobReach.HubKey, "/rpc", seal.Head{Key: bobReach.Key, Time: time.Now().Unix()}, raw)
+			env, ak, err := seal.Request(bobReach.HubKey, "/sessions", seal.Head{Key: bobReach.SessionKey, Time: time.Now().Unix(), Version: a2aVersion, Extensions: sessionsURI}, []byte(emptyFetch))
 			if err != nil {
 				t.Fatal(err)
 			}
-			ans, re := relay.NewClient().Send(ctx, bobReach.Relay, bobReach.HubKey, "/rpc", env)
+			ans, re := relay.NewClient().Send(ctx, bobReach.Relay, bobReach.HubKey, "/sessions", env)
 			if re != nil {
-				t.Fatalf("Bob /rpc offers to Alice: %v", re)
+				t.Fatalf("Bob to Alice: %v", re)
 			}
 			plain, err := seal.OpenAnswer(ak, ans)
 			if err != nil {
 				t.Fatal(err)
 			}
 			var rep sealedReply
-			if err := json.Unmarshal(plain, &rep); err != nil || rep.Status != 200 || !strings.Contains(string(rep.Body), `"search"`) {
-				t.Fatalf("offers reply = %d %s (%v)", rep.Status, rep.Body, err)
+			if err := json.Unmarshal(plain, &rep); err != nil || rep.Status != 200 || !strings.Contains(string(rep.Body), `"sessions"`) {
+				t.Fatalf("reply = %d %s (%v)", rep.Status, rep.Body, err)
 			}
 		})
 	}
@@ -421,7 +419,7 @@ func TestProjectAndPairingControlAPIRoundTrip(t *testing.T) {
 
 	// Status via Client.
 	ov, e := client.ProjectStatus()
-	if e != nil || !ov.Active || ov.Name != "payments-api" || len(ov.Agents) != 1 {
+	if e != nil || !ov.Active || ov.Name != "payments-api" {
 		t.Fatalf("ProjectStatus = %+v, %v", ov, e)
 	}
 

@@ -118,14 +118,9 @@ func (c *Client) State() (State, *errs.Error) {
 	return s, e
 }
 
-// Agent does op, which is start, stop or reload.
-func (c *Client) Agent(name, op string) *errs.Error {
-	return c.call("POST", "/api/agents/"+url.PathEscape(name)+"/"+url.PathEscape(op), nil, nil)
-}
-
-func (c *Client) Invite(name string, other bool, actions []string) (Invitation, *errs.Error) {
+func (c *Client) Invite(name string) (Invitation, *errs.Error) {
 	var got Invitation
-	e := c.call("POST", "/api/invites", inviteForm{name, other, actions}, &got)
+	e := c.call("POST", "/api/invites", inviteForm{name}, &got)
 	return got, e
 }
 
@@ -144,8 +139,8 @@ func (c *Client) Connect(link, name string, back bool) *errs.Error {
 	return c.call("POST", "/api/connect", connectForm{link, name, back}, nil)
 }
 
-func (c *Client) Confirm(id string, allowed, sessions []string, perHour int, back bool) *errs.Error {
-	return c.call("POST", "/api/requests/"+url.PathEscape(id)+"/confirm", confirmForm{allowed, sessions, perHour, back}, nil)
+func (c *Client) Confirm(id string, sessions []string, perHour int, back bool) *errs.Error {
+	return c.call("POST", "/api/requests/"+url.PathEscape(id)+"/confirm", confirmForm{Sessions: sessions, PerHour: perHour, Back: back}, nil)
 }
 
 func (c *Client) Refuse(id string) *errs.Error {
@@ -165,16 +160,9 @@ func (c *Client) Tick(person string, ids []string) *errs.Error {
 	return c.call("PUT", "/api/people/"+url.PathEscape(person)+"/sessions", tickForm{ids}, nil)
 }
 
-// Forget drops an agent we can reach.
+// Forget drops a person we can reach.
 func (c *Client) Forget(name string) *errs.Error {
 	return c.call("DELETE", "/api/reach/"+url.PathEscape(name), nil, nil)
-}
-
-// Offers is what the agent we can reach lets us call.
-func (c *Client) Offers(name string) ([]RemoteOffer, *errs.Error) {
-	var got struct{ Actions []RemoteOffer }
-	e := c.call("GET", "/api/reach/"+url.PathEscape(name)+"/offers", nil, &got)
-	return got.Actions, e
 }
 
 // ForgetPending stops asking to connect.

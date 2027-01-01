@@ -31,7 +31,7 @@ func (s *side) move() {
 // again is a new link of a for bob, who is connected.
 func again(t *testing.T, a *side) (link, code string) {
 	t.Helper()
-	got, e := a.hub.invite(inviteForm{Name: "bob"})
+	got, e := a.hub.invite("bob")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -83,7 +83,7 @@ func TestMovedLinkBothWays(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.connected("alice", 0)
-	got, e := a.hub.invite(inviteForm{Name: "bob"})
+	got, e := a.hub.invite("bob")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -92,16 +92,6 @@ func TestMovedLinkBothWays(t *testing.T) {
 	}
 	if now := reached(t, b.dir); now != "alice "+a.s.URL {
 		t.Fatal(now)
-	}
-	// with "other", or for an agent that is not Ostio, as before
-	if _, e := a.hub.invite(inviteForm{Name: "carol", Other: true}); code(e) != "duplicate_name" {
-		t.Fatal(e)
-	}
-	if _, e := a.hub.book.AddOther("bot"); e != nil {
-		t.Fatal(e)
-	}
-	if _, e := a.hub.invite(inviteForm{Name: "bot"}); code(e) != "duplicate_name" {
-		t.Fatal(e)
 	}
 }
 
@@ -189,7 +179,7 @@ func TestMovedCodes(t *testing.T) {
 		}
 	}
 	paused := true
-	if e := a.hub.book.Update("bob", nil, nil, &paused); e != nil {
+	if e := a.hub.book.Update("bob", nil, &paused); e != nil {
 		t.Fatal(e)
 	}
 	r := post(moved, nonce)
@@ -238,7 +228,7 @@ func TestInvitationSaysMoved(t *testing.T) {
 	t.Parallel()
 	a, _ := connected(t)
 	for name, moved := range map[string]bool{"bob": true, "noa": false} {
-		if got, e := a.hub.invite(inviteForm{Name: name}); e != nil || got.Moved != moved {
+		if got, e := a.hub.invite(name); e != nil || got.Moved != moved {
 			t.Error(name, got.Moved, e)
 		}
 	}

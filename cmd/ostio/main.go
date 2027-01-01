@@ -19,15 +19,15 @@ const version = "0.6.1"
 const usage = `Ostio ` + version + ` - local hub for coding agents and sandboxed .act tools
 
 Hub & Sessions:
-  ostio hub [file.act | folder ...] [--port N]
+  ostio hub [--port N]                             run the hub until Ctrl+C
   ostio setup [--remove] [--yes] [--agent <id>]    plugins and skills for coding agents
   ostio open [--url https://...]                   expose this hub until Ctrl+C
   ostio connect <link> --as <name>                 pair with a peer's hub
   ostio storage <list | add | remove>              configure GitHub / S3 Shared Space for files
 
 Projects & Relay (Ostiofile):
-  ostio up [-f Ostiofile] [--port N]               mount project, tools, and blind relay until Ctrl+C
-  ostio approve [-f Ostiofile]                     review and approve Ostiofile / .act changes
+  ostio up [-f Ostiofile] [--port N]               mount the project and its blind relay until Ctrl+C
+  ostio approve [-f Ostiofile]                     review and approve changes of the Ostiofile
   ostio pair --role <role> [--as <name>]           generate one-time pairing code (inviter)
   ostio pair <code> --as <name> --role <role>      pair with teammate via mutual check code (joiner)
   ostio unpair <name>                              revoke a teammate from the active project

@@ -19,7 +19,7 @@ func TestHubCommandLines(t *testing.T) {
 		{[]string{"connect"}, 2, "--as"},
 		{[]string{"connect", "http://127.0.0.1:1/connect#x"}, 2, "--as"},
 		{[]string{"connect", "http://127.0.0.1:1/connect#x", "--as", "dana"}, 1, "hub_not_running"},
-		{[]string{"hub", "nothing.act"}, 1, "not_found"},
+		{[]string{"hub", "planner.act"}, 2, "actum serve planner.act"},
 		{[]string{"hub", "--port", "65535"}, 1, "--port"},
 	} {
 		var out, err bytes.Buffer

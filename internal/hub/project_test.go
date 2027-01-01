@@ -19,46 +19,15 @@ import (
 	"github.com/toxice/ostio-cli/internal/seal"
 )
 
-const testEchoAct = `server "repo" {
-  description = "Repo helper"
-  a2a {
-    actions = [search, diff]
-    version = "1.0.0"
-  }
-}
-
-action "search" {
-  description = "Searches the repo."
-  input { text: str "Query" }
-  output = str
-  do { "found:{input.text}" }
-}
-
-action "diff" {
-  description = "Shows diff."
-  input { text: str "Ref" }
-  output = str
-  do { "diff:{input.text}" }
-}
-`
-
 func writeProjectDir(t *testing.T, name, relayURL string) (*ostiofile.Manifest, string) {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "tools"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "tools", "repo.act"), []byte(testEchoAct), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	af := "ostiofile 1\n" +
 		`project "` + name + `" { description = "Test project" }` + "\n" +
 		`transport { relay = "` + relayURL + `" }` + "\n" +
-		`load { files = ["./tools/repo.act"] }` + "\n" +
 		`slot "backend" { description = "Backend work" }` + "\n" +
 		`slot "reviewer" { description = "Review work" }` + "\n" +
 		`role "teammate" {` + "\n" +
-		`  allow = ["repo/search", "repo/diff"]` + "\n" +
 		`  sessions = ["backend", "reviewer"]` + "\n" +
 		`  per_hour = 120` + "\n" +
 		"}\n"
@@ -116,10 +85,6 @@ func newTestHub(t *testing.T) *Hub {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.tasks, err = OpenTasks(dir, h.now)
-	if err != nil {
-		t.Fatal(err)
-	}
 	h.activity, err = OpenActivity(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -128,17 +93,14 @@ func newTestHub(t *testing.T) *Hub {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.agents = NewAgents(nil, openFile)
 	t.Cleanup(func() {
 		_ = h.UnmountProject()
 		h.talks.Close()
-		h.agents.Close()
-		h.tasks.Close(0)
 	})
 	return h
 }
 
-func TestBookProjectScopingSyncRoleAndForgetIsolation(t *testing.T) {
+func TestBookProjectScopingAndSyncRole(t *testing.T) {
 	dir := t.TempDir()
 	b, err := OpenBook(dir, time.Now)
 	if err != nil {
@@ -149,55 +111,41 @@ func TestBookProjectScopingSyncRoleAndForgetIsolation(t *testing.T) {
 	if e := b.AddProjectConnection(Connection{
 		Name: "bob", Project: "proj_a", Role: "teammate",
 		KeyHash: hash("key_a"), SessionHash: hash("sess_a"),
-		Allowed: []string{"repo/search", "repo/diff"}, PerHour: 120,
+		PerHour: 120,
 	}); e != nil {
 		t.Fatalf("add proj_a bob: %v", e)
 	}
 	if e := b.AddProjectConnection(Connection{
 		Name: "bob", Project: "proj_b", Role: "reviewer",
 		KeyHash: hash("key_b"), SessionHash: hash("sess_b"),
-		Allowed: []string{"repo/search"}, PerHour: 60,
+		PerHour: 60,
 	}); e != nil {
 		t.Fatalf("add proj_b bob: %v", e)
 	}
 
-	// Local downgrade on proj_a bob: deny repo/diff and cap PerHour to 40.
-	allowDown := []string{"repo/search"}
-	limDown := 40
-	if e := b.UpdateProject("proj_a", "bob", &allowDown, &limDown, nil); e != nil {
+	// A lower limit that the user set for proj_a bob stays when the role gets a higher one, and proj_b is left alone.
+	lower := 40
+	if e := b.UpdateProject("proj_a", "bob", &lower, nil); e != nil {
 		t.Fatal(e)
 	}
-
-	// SyncRole adds ci/status and raises role per_hour to 200:
-	// proj_a bob should gain ci/status, keep repo/diff denied, and keep PerHour capped at 40!
-	affected, e := b.SyncRole("proj_a", "teammate", []string{"repo/search", "repo/diff", "ci/status"}, 200)
-	if e != nil || !slices.Equal(affected, []string{"bob"}) {
-		t.Fatalf("SyncRole = %v, %v", affected, e)
-	}
-	connsA := b.ConnectionsFor("proj_a")
-	if len(connsA) != 1 {
-		t.Fatalf("connsA = %+v", connsA)
-	}
-	if !slices.Equal(connsA[0].Allowed, []string{"ci/status", "repo/search"}) {
-		t.Errorf("Allowed = %v, want [ci/status repo/search] (repo/diff stayed denied)", connsA[0].Allowed)
-	}
-	if connsA[0].PerHour != 40 || connsA[0].MaxPerHour != 40 {
-		t.Errorf("PerHour=%d MaxPerHour=%d, want 40/40", connsA[0].PerHour, connsA[0].MaxPerHour)
-	}
-
-	// Book.Forget on legacy ("") MUST NOT wipe proj_a or proj_b Allowed entries!
-	if e := b.Forget("repo", nil); e != nil {
+	if e := b.SyncRole("proj_a", "teammate", 200); e != nil {
 		t.Fatal(e)
 	}
-	if got := b.ConnectionsFor("proj_b")[0].Allowed; !slices.Equal(got, []string{"repo/search"}) {
-		t.Errorf("Forget wiped inactive project proj_b Allowed: %v", got)
+	if got := b.ConnectionsFor("proj_a"); len(got) != 1 || got[0].PerHour != 40 || got[0].MaxPerHour != 40 {
+		t.Errorf("proj_a = %+v, want the limit 40", got)
 	}
-	if got := b.ConnectionsFor("proj_a")[0].Allowed; !slices.Equal(got, []string{"ci/status", "repo/search"}) {
-		t.Errorf("Forget wiped inactive project proj_a Allowed: %v", got)
+	if e := b.SyncRole("proj_a", "teammate", 30); e != nil {
+		t.Fatal(e)
+	}
+	if got := b.ConnectionsFor("proj_a")[0].PerHour; got != 30 {
+		t.Errorf("a role lower than the user's limit gives %d, want 30", got)
+	}
+	if got := b.ConnectionsFor("proj_b")[0].PerHour; got != 60 {
+		t.Errorf("proj_b = %d, want 60", got)
 	}
 }
 
-func TestMountProjectRelayRPCAndCrossProjectIsolation(t *testing.T) {
+func TestMountProjectRelayAndCrossProjectIsolation(t *testing.T) {
 	_, relayTS := startTestRelay(t)
 	h := newTestHub(t)
 
@@ -210,14 +158,14 @@ func TestMountProjectRelayRPCAndCrossProjectIsolation(t *testing.T) {
 	if e := h.book.AddProjectConnection(Connection{
 		Name: "bob", Project: mA.ID, Role: "teammate",
 		KeyHash: hash(keyA), SessionHash: hash(sessA),
-		Allowed: []string{"repo/search"}, PerHour: 120,
+		PerHour: 120,
 	}); e != nil {
 		t.Fatal(e)
 	}
 	if e := h.book.AddProjectConnection(Connection{
 		Name: "bob", Project: mB.ID, Role: "teammate",
 		KeyHash: hash(keyB), SessionHash: hash(sessB),
-		Allowed: []string{"repo/search"}, PerHour: 120,
+		PerHour: 120,
 	}); e != nil {
 		t.Fatal(e)
 	}
@@ -243,15 +191,14 @@ func TestMountProjectRelayRPCAndCrossProjectIsolation(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	// 1. Sealed POST /rpc offers over the blind relay succeeds for Project A's bob.
+	// Over the blind relay, Project A's bob gets in, and Project B's bob does not while A is mounted.
 	rClient := relay.NewClient()
-	callRPC := func(actionKey string, payload any) sealedReply {
-		raw, _ := json.Marshal(payload)
-		env, ak, err := seal.Request(h.seal.Public(), "/rpc", seal.Head{Key: actionKey, Time: time.Now().Unix()}, raw)
+	fetch := func(sessionKey string) sealedReply {
+		env, ak, err := seal.Request(h.seal.Public(), "/sessions", seal.Head{Key: sessionKey, Time: time.Now().Unix(), Version: a2aVersion, Extensions: sessionsURI}, []byte(emptyFetch))
 		if err != nil {
 			t.Fatal(err)
 		}
-		ans, e := rClient.Send(ctx, relayTS.URL, h.seal.Public(), "/rpc", env)
+		ans, e := rClient.Send(ctx, relayTS.URL, h.seal.Public(), "/sessions", env)
 		if e != nil {
 			t.Fatalf("relay Send: %v", e)
 		}
@@ -265,41 +212,23 @@ func TestMountProjectRelayRPCAndCrossProjectIsolation(t *testing.T) {
 		}
 		return rep
 	}
-
-	rep := callRPC(keyA, map[string]any{"op": "offers"})
-	if rep.Status != http.StatusOK || !strings.Contains(string(rep.Body), `"search"`) {
-		t.Fatalf("proj_a offers = %d %s", rep.Status, rep.Body)
+	if rep := fetch(sessA); rep.Status != http.StatusOK || !strings.Contains(string(rep.Body), `"sessions"`) {
+		t.Fatalf("proj_a bob = %d %s", rep.Status, rep.Body)
+	}
+	for _, key := range []string{sessB, keyA, keyB} {
+		if rep := fetch(key); rep.Status != http.StatusUnauthorized {
+			t.Fatalf("another key = %d, want 401", rep.Status)
+		}
 	}
 
-	// 2. Sealed POST /rpc send executes repo/search over the blind relay.
-	rpcReq := map[string]any{
-		"jsonrpc": "2.0", "id": 1, "method": "SendMessage",
-		"params": map[string]any{
-			"message": map[string]any{
-				"messageId": "m1", "role": "ROLE_USER",
-				"parts": []map[string]any{{"text": "hello"}},
-			},
-		},
-	}
-	sendRep := callRPC(keyA, map[string]any{"op": "send", "agent": "repo", "action": "search", "request": rpcReq})
-	if sendRep.Status != http.StatusOK || !strings.Contains(string(sendRep.Body), `"found:hello"`) {
-		t.Fatalf("proj_a send = %d %s", sendRep.Status, sendRep.Body)
-	}
-
-	// 3. Cross-project isolation: Project B's bob MUST be rejected with 401 while Project A is mounted!
-	repB := callRPC(keyB, map[string]any{"op": "offers"})
-	if repB.Status != http.StatusUnauthorized {
-		t.Fatalf("proj_b bob on mounted proj_a = %d, want 401", repB.Status)
-	}
-
-	// 4. Unmount Project A cleanly detaches the relay without wiping saved permissions.
+	// Unmount Project A cleanly detaches the relay without wiping saved permissions.
 	if e := h.UnmountProject(); e != nil {
 		t.Fatal(e)
 	}
 	if h.ActiveProject().Active {
 		t.Fatal("project still active after UnmountProject")
 	}
-	if len(h.book.ConnectionsFor(mA.ID)) != 1 || len(h.book.ConnectionsFor(mA.ID)[0].Allowed) == 0 {
+	if len(h.book.ConnectionsFor(mA.ID)) != 1 {
 		t.Errorf("UnmountProject lost saved permissions for proj_a")
 	}
 }
@@ -314,7 +243,7 @@ func TestProjectSessionAutoExposureAndHumanApprovalGate(t *testing.T) {
 	if e := h.book.AddProjectConnection(Connection{
 		Name: "bob", Project: mA.ID, Role: "teammate",
 		KeyHash: hash(token()), SessionHash: hash(token()),
-		Allowed: []string{"repo/search"}, PerHour: 120,
+		PerHour: 120,
 	}); e != nil {
 		t.Fatal(e)
 	}
@@ -390,7 +319,7 @@ func TestTwoHubsMeetOverBlindRelay(t *testing.T) {
 	if e := alice.book.AddProjectConnection(Connection{
 		Name: "bob", Project: mAlice.ID, Role: "teammate",
 		KeyHash: hash(keyB2A), SessionHash: hash(sessB2A), HubKey: bob.seal.Public(),
-		Allowed: []string{"repo/search"}, PerHour: 120,
+		PerHour: 120,
 	}); e != nil {
 		t.Fatal(e)
 	}
@@ -404,7 +333,7 @@ func TestTwoHubsMeetOverBlindRelay(t *testing.T) {
 	if e := bob.book.AddProjectConnection(Connection{
 		Name: "alice", Project: mBob.ID, Role: "teammate",
 		KeyHash: hash(keyA2B), SessionHash: hash(sessA2B), HubKey: alice.seal.Public(),
-		Allowed: []string{"repo/search"}, PerHour: 120,
+		PerHour: 120,
 	}); e != nil {
 		t.Fatal(e)
 	}

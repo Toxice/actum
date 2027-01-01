@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/url"
-	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -54,7 +53,7 @@ func parse(name string, src []byte, opt Options) (*File, []*errs.Error) {
 	if len(src) > MaxSize {
 		return nil, []*errs.Error{errs.At(errs.Pos{File: name, Line: 1, Col: 1}, "too_large",
 			fmt.Sprintf("Ostiofile is %d bytes (limit %d)", len(src), MaxSize),
-			"keep the Ostiofile small and move tool code into .act files")}
+			"keep the Ostiofile small: it names only sessions and roles")}
 	}
 	toks, lerr := lex(name, src)
 	if lerr != nil {
@@ -81,8 +80,6 @@ type validator struct {
 	projPos   errs.Pos
 	hasTrans  bool
 	transPos  errs.Pos
-	hasLoad   bool
-	loadPos   errs.Pos
 	slotNames map[string]errs.Pos
 	roleNames map[string]errs.Pos
 }
@@ -144,13 +141,8 @@ func (v *validator) validate(name string, blocks []block) *File {
 			f.Transport = v.validateTransport(b.pos, fields)
 
 		case "load":
-			if v.hasLoad {
-				v.add(errs.At(b.pos, "duplicate_name", "load is already declared at "+v.loadPos.String(), "combine all paths into one load block"))
-				continue
-			}
-			v.hasLoad, v.loadPos = true, b.pos
-			if fld, ok := fields["files"]; ok {
-				f.Load = v.validateLoadFiles(fld)
+			if !v.opt.approved {
+				v.add(errs.At(b.pos, "removed_setting", "load was removed: Ostio no longer runs .act files", "delete this block; run the files with Actum"))
 			}
 
 		case "slot":
@@ -183,12 +175,17 @@ func (v *validator) validate(name string, blocks []block) *File {
 			}
 			role := Role{Name: b.label, PerHour: DefaultPerHour}
 			if fld, ok := fields["allow"]; ok {
-				role.Allow = v.validateAllow(fld)
+				if !v.opt.approved && (fld.val.kind != vList || len(fld.val.list) > 0) {
+					v.add(errs.At(fld.pos, "removed_setting", "allow was removed: a role now lists only sessions", "delete this line"))
+				}
 			}
 			var re roleEntry
 			if fld, ok := fields["sessions"]; ok {
 				role.Sessions, re.sessionPos = v.validateSessions(fld)
 				re.sessionName = role.Sessions
+			}
+			if len(role.Sessions) == 0 && !v.opt.approved {
+				v.add(errs.At(b.pos, "validation_error", "role "+strconv.Quote(b.label)+" lists no sessions", `add sessions = ["backend"]`))
 			}
 			if fld, ok := fields["per_hour"]; ok {
 				if n, ok := v.expectInt(fld); ok {
@@ -215,7 +212,7 @@ func (v *validator) validate(name string, blocks []block) *File {
 		v.add(errs.At(eofPos, "validation_error", "Ostiofile is missing a transport block", `add transport { relay = "https://relay.example.com" }`))
 	}
 	if len(f.Roles) == 0 {
-		v.add(errs.At(eofPos, "validation_error", "Ostiofile needs at least one role block", `add role "teammate" { allow = [] }`))
+		v.add(errs.At(eofPos, "validation_error", "Ostiofile needs at least one role block", `add role "teammate" { sessions = ["backend"] }`))
 	}
 
 	// Validate role.sessions against declared slots (or snake_case when no slots declared).
@@ -470,84 +467,6 @@ func (v *validator) validateOrigin(pos errs.Pos, raw, fieldName string, allowLoc
 	return scheme + "://" + strings.ToLower(u.Host), true
 }
 
-func (v *validator) validateLoadFiles(fld field) []string {
-	items, _ := v.expectStringList(fld)
-	seen := map[string]errs.Pos{}
-	var out []string
-	for _, it := range items {
-		raw := it.str
-		if raw == "" {
-			v.add(errs.At(it.pos, "path_escape", "load.files entry cannot be empty",
-				`write a relative path like "./tools/repo.act"`))
-			continue
-		}
-		if strings.ContainsAny(raw, "*?[") {
-			v.add(errs.At(it.pos, "wildcard", "wildcards are not allowed in load.files: "+strconv.Quote(raw),
-				"list each .act file or folder explicitly"))
-			continue
-		}
-		if isAbsolutePath(raw) {
-			v.add(errs.At(it.pos, "path_escape", "load.files path "+strconv.Quote(raw)+" must be relative to the project root",
-				`use a relative path like "./tools/repo.act"`))
-			continue
-		}
-		slashed := strings.ReplaceAll(raw, `\`, "/")
-		cleaned := path.Clean(slashed)
-		if cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
-			v.add(errs.At(it.pos, "path_escape", "load.files path "+strconv.Quote(raw)+" escapes the project root",
-				"only load .act files inside the repository"))
-			continue
-		}
-		if prev, dup := seen[cleaned]; dup {
-			v.add(errs.At(it.pos, "duplicate_name", "load.files lists "+strconv.Quote(cleaned)+" again (first at "+prev.String()+")",
-				"remove the duplicate entry"))
-			continue
-		}
-		seen[cleaned] = it.pos
-		out = append(out, cleaned)
-	}
-	return out
-}
-
-func isAbsolutePath(raw string) bool {
-	if strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, `\`) {
-		return true
-	}
-	// Windows drive letter like C:/... or C:\...
-	if len(raw) >= 2 && ((raw[0] >= 'A' && raw[0] <= 'Z') || (raw[0] >= 'a' && raw[0] <= 'z')) && raw[1] == ':' {
-		return true
-	}
-	return false
-}
-
-func (v *validator) validateAllow(fld field) []string {
-	items, _ := v.expectStringList(fld)
-	seen := map[string]errs.Pos{}
-	var out []string
-	for _, it := range items {
-		s := it.str
-		if strings.ContainsAny(s, "*?") {
-			v.add(errs.At(it.pos, "wildcard", "wildcards are not allowed in role.allow: "+strconv.Quote(s),
-				`name every allowed action explicitly as "agent/action"`))
-			continue
-		}
-		parts := strings.Split(s, "/")
-		if len(parts) != 2 || !errs.Snake.MatchString(parts[0]) || !errs.Snake.MatchString(parts[1]) {
-			v.add(errs.At(it.pos, "validation_error", "allow entry "+strconv.Quote(s)+" must be \"agent/action\" in snake_case",
-				`write "agent/action", e.g. "repo/search"`))
-			continue
-		}
-		if prev, dup := seen[s]; dup {
-			v.add(errs.At(it.pos, "duplicate_name", "allow entry "+strconv.Quote(s)+" is already listed at "+prev.String(),
-				"remove the duplicate entry"))
-			continue
-		}
-		seen[s] = it.pos
-		out = append(out, s)
-	}
-	return out
-}
-
 func (v *validator) validateSessions(fld field) ([]string, []errs.Pos) {
 	items, _ := v.expectStringList(fld)
 	seen := map[string]errs.Pos{}
@@ -639,14 +558,6 @@ func canonical(f *File) []byte {
 	}
 	b.WriteString("}\n")
 
-	// load
-	files := sortedUnique(f.Load)
-	if len(files) > 0 {
-		b.WriteString("\nload {\n  files = ")
-		writeStringList(&b, files)
-		b.WriteString("\n}\n")
-	}
-
 	// slots (sorted by name)
 	slots := slices.Clone(f.Slots)
 	slices.SortFunc(slots, func(a, b Slot) int { return strings.Compare(a.Name, b.Name) })
@@ -667,12 +578,6 @@ func canonical(f *File) []byte {
 			perHour = DefaultPerHour
 		}
 		fmt.Fprintf(&b, "\nrole %s {\n", escapeString(r.Name))
-		allow := sortedUnique(r.Allow)
-		if len(allow) > 0 {
-			b.WriteString("  allow = ")
-			writeStringList(&b, allow)
-			b.WriteByte('\n')
-		}
 		sess := sortedUnique(r.Sessions)
 		if len(sess) > 0 {
 			b.WriteString("  sessions = ")
