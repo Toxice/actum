@@ -19,6 +19,7 @@ var talkRoutes = [][2]string{
 	{"POST", "/api/sessions/claude:a/send"}, {"POST", "/api/sessions/claude:a/ack"}, {"POST", "/api/sessions/claude:a/claim"}, {"GET", "/api/sessions/claude:a/wait"},
 	{"GET", "/api/sessions/claude:a/messages"}, {"POST", "/api/talks/x/allow"}, {"POST", "/api/talks/x/each"},
 	{"POST", "/api/talks/x/refuse"}, {"POST", "/api/talks/x/pause"}, {"POST", "/api/talks/x/go_on"}, {"POST", "/api/talks/x/write"}, {"POST", "/api/talks/x/delivery"}, {"POST", "/api/hold"},
+	{"POST", "/api/talks/x/take_back"}, {"POST", "/api/talks/x/ask"},
 }
 
 func TestTalkRoutesNeedTheKey(t *testing.T) {
@@ -75,6 +76,37 @@ func TestHoldRoute(t *testing.T) {
 	}
 	if e := c.call("POST", "/api/hold", map[string]any{"on": false}, nil); e != nil || hold() != false {
 		t.Fatal(e, hold())
+	}
+}
+
+func TestTakeBackAndAskRoutes(t *testing.T) {
+	t.Parallel()
+	rig, c, _ := servedRig(t)
+	tt := talkTest{Talks: rig.hub.talks, t: t}
+	a, b := tt.claude("a"), tt.claude("b")
+	path := "/api/talks/" + tt.open(a, "b", b)
+	talk := func() map[string]any {
+		t.Helper()
+		var v struct{ Talks []map[string]any }
+		if e := c.call("GET", "/api/state", nil, &v); e != nil {
+			t.Fatal(e)
+		}
+		return v.Talks[0]
+	}
+	if k := talk(); k["allowed"] != true || k["allowed_at"] == nil {
+		t.Fatal(k)
+	}
+	if e := c.call("POST", path+"/ask", map[string]any{"each_time": true}, nil); e != nil || talk()["each_time"] != true {
+		t.Fatal(e, talk())
+	}
+	if e := c.call("POST", path+"/ask", map[string]any{}, nil); code(e) != "validation_error" || talk()["each_time"] != true {
+		t.Fatal(e, talk())
+	}
+	if e := c.call("POST", path+"/take_back", map[string]any{}, nil); e != nil {
+		t.Fatal(e)
+	}
+	if k := talk(); k["allowed"] != false || k["allowed_at"] != nil || k["state"] != "asked" {
+		t.Fatal(k)
 	}
 }
 

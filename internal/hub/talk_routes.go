@@ -59,6 +59,10 @@ type answerForm struct {
 	Seen []string `json:"seen"`
 }
 
+type askForm struct {
+	EachTime *bool `json:"each_time"` // a form without it must not stop the asking
+}
+
 type holdForm struct {
 	On *bool `json:"on"` // a form without it must not release
 }
@@ -156,6 +160,18 @@ func (h *Hub) talkRoutes(keyed func(string, http.HandlerFunc)) {
 				return
 			}
 			e = h.talks.SetAfterTurnOnly(id, f.AfterTurnOnly)
+		} else if op == "take_back" {
+			e = h.talks.TakeBack(id)
+		} else if op == "ask" {
+			var f askForm
+			if !body(w, r, &f) {
+				return
+			}
+			if f.EachTime == nil {
+				respond(w, nil, errs.New("validation_error", "the request does not say on or off", `send {"each_time": true} or {"each_time": false}`))
+				return
+			}
+			e = h.talks.SetEachTime(id, *f.EachTime)
 		} else {
 			var f answerForm // only allow and each need it
 			if r.ContentLength != 0 && !body(w, r, &f) {

@@ -476,6 +476,120 @@ func TestHoldSurvivesARestart(t *testing.T) {
 	}
 }
 
+func TestTakeBackHoldsTheNextMessage(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	first := tt.send(a, "b", "hello")
+	if k := tt.only(); k.Allowed || k.AllowedAt != nil {
+		t.Fatal(k)
+	}
+	allowed := tt.clock.now()
+	tt.answer(first.Talk, "each")
+	tt.clock.pass(time.Hour)
+	tt.answer(first.Talk, "each") // off again: that is not a new yes
+	if k := tt.only(); !k.Allowed || k.EachTime || k.AllowedAt == nil || !k.AllowedAt.Equal(allowed) {
+		t.Fatal(k, k.AllowedAt)
+	}
+	if e := tt.Ack(b, []string{first.Message}); e != nil {
+		t.Fatal(e)
+	}
+	if e := tt.SetEachTime(first.Talk, true); e != nil {
+		t.Fatal(e)
+	}
+	if e := tt.TakeBack(first.Talk); e != nil {
+		t.Fatal(e)
+	}
+	if k := tt.only(); k.Allowed || k.AllowedAt != nil || k.EachTime || k.State != "asked" || k.Messages[0].State != "read" {
+		t.Fatal(k)
+	}
+	for _, from := range [][2]string{{a, "b"}, {b, "a"}} {
+		if r := tt.send(from[0], from[1], "more"); r.State != "held" {
+			t.Fatal(r)
+		}
+	}
+	if e := tt.TakeBack("nothing"); code(e) != "validation_error" {
+		t.Fatal(e)
+	}
+}
+
+func TestTakeBackTakesUnreadMessagesBack(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	talk := tt.open(a, "b", b)
+	given := tt.send(a, "b", "an agent has this one in its hands")
+	if got := tt.Claim(b, 0, false); len(got.Messages) != 1 {
+		t.Fatal(got)
+	}
+	back := tt.send(a, "b", "unread")
+	if e := tt.Write(talk, "from the user"); e != nil {
+		t.Fatal(e)
+	}
+	if e := tt.TakeBack(talk); e != nil {
+		t.Fatal(e)
+	}
+	if got := texts(tt.Take(b)); got != "an agent has this one in its hands;from the user;" {
+		t.Fatal(got)
+	}
+	if e := tt.Ack(b, []string{given.Message}); e != nil {
+		t.Fatal(e)
+	}
+	states := map[string]string{}
+	for _, m := range tt.only().Messages {
+		states[m.ID] = m.State
+	}
+	if states[given.Message] != "read" || states[back.Message] != "held" {
+		t.Fatal(states)
+	}
+}
+
+func TestTakeBackKeepsAPauseAndARefusal(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	talk := tt.open(a, "b", b)
+	tt.answer(talk, "pause")
+	if e := tt.TakeBack(talk); e != nil || tt.only().State != "paused" {
+		t.Fatal(e, tt.only())
+	}
+	tt.answer(talk, "go_on")
+	if k := tt.only(); k.State != "asked" || k.Allowed {
+		t.Fatal(k)
+	}
+	tt.answer(talk, "refuse")
+	if e := tt.TakeBack(talk); e != nil || tt.only().State != "refused" {
+		t.Fatal(e, tt.only())
+	}
+}
+
+func TestAskEachTimeSetsAndDoesNotToggle(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	talk := tt.open(a, "b", b)
+	for range 2 {
+		if e := tt.SetEachTime(talk, true); e != nil || !tt.only().EachTime {
+			t.Fatal(e, tt.only())
+		}
+	}
+	if r := tt.send(a, "b", "waits"); r.State != "held" {
+		t.Fatal(r)
+	}
+	for range 2 {
+		if e := tt.SetEachTime(talk, false); e != nil || tt.only().EachTime {
+			t.Fatal(e, tt.only())
+		}
+	}
+	// what waited for the user still does
+	if got := tt.Take(b); len(got) != 0 {
+		t.Fatal(texts(got))
+	}
+	if r := tt.send(a, "b", "passes"); r.State != "waiting" {
+		t.Fatal(r)
+	}
+}
+
 func TestPauseAfterTwenty(t *testing.T) {
 	t.Parallel()
 	tt := newTalks(t, nil)

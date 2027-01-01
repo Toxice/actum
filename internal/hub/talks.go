@@ -95,15 +95,17 @@ type Message struct {
 
 // Talk is the conversation of two sessions. State: asked, open, refused, paused.
 type Talk struct {
-	ID            string    `json:"id"`
-	A             string    `json:"a"` // names of the two sessions; A wrote first
-	B             string    `json:"b"`
-	State         string    `json:"state"`
-	EachTime      bool      `json:"each_time"`
-	Stopped       bool      `json:"stopped"`                   // paused by the user, not by the count
-	AfterTurnOnly bool      `json:"after_turn_only,omitempty"` // when true, mid-task step hooks skip this talk
-	Hour          int       `json:"hour"`                      // messages in the last hour
-	Messages      []Message `json:"messages"`
+	ID            string     `json:"id"`
+	A             string     `json:"a"` // names of the two sessions; A wrote first
+	B             string     `json:"b"`
+	State         string     `json:"state"`
+	EachTime      bool       `json:"each_time"`
+	Allowed       bool       `json:"allowed"`                   // always there, so that a screen knows that this hub can take it back
+	AllowedAt     *time.Time `json:"allowed_at,omitempty"`      // nil also where an older hub got the yes
+	Stopped       bool       `json:"stopped"`                   // paused by the user, not by the count
+	AfterTurnOnly bool       `json:"after_turn_only,omitempty"` // when true, mid-task step hooks skip this talk
+	Hour          int        `json:"hour"`                      // messages in the last hour
+	Messages      []Message  `json:"messages"`
 }
 
 // ClaimResult is what a single-taker Claim hands to one hook or push at a time.
@@ -130,6 +132,7 @@ type talk struct {
 	State         string    `json:"state"`
 	EachTime      bool      `json:"each_time"`
 	Allowed       bool      `json:"allowed"`
+	AllowedAt     time.Time `json:"allowed_at,omitzero"`       // of the yes; only good while Allowed, zero where an older hub got it
 	Stopped       bool      `json:"stopped"`                   // the user paused it: what waits is not handed out. The automatic pause is not this
 	AfterTurnOnly bool      `json:"after_turn_only,omitempty"` // when true, mid-task step hooks skip this talk
 	Count         int       `json:"count"`                     // since the last Go on or message of the user
@@ -1193,6 +1196,9 @@ func (t *Talks) answerWithLocalPaths(id, how string, seen []string, localPaths m
 					m.State = "waiting"
 				}
 			}
+			if !k.Allowed {
+				k.AllowedAt = now
+			}
 			k.Allowed, k.EachTime = true, k.EachTime != (how == "each")
 			open()
 		case "refuse":
@@ -1267,6 +1273,53 @@ func (t *Talks) OnHold() bool {
 	return t.s.onHold
 }
 
+// TakeBack ends the user's yes to a conversation: its next message waits for them again, and so does what nobody has read.
+func (t *Talks) TakeBack(id string) *errs.Error {
+	return t.change(func(s *talkState, now time.Time) *errs.Error {
+		k, e := s.talk(id)
+		if e != nil {
+			return e
+		}
+		if !k.Allowed {
+			return unchanged
+		}
+		for i := range k.Messages {
+			m := &k.Messages[i]
+			// an agent may have a leased one in its hands already
+			leased := slices.ContainsFunc(m.Left, func(name string) bool {
+				i := s.named(name)
+				return i >= 0 && t.isLeased(s.sessions[i].ID, m.ID, now)
+			})
+			if m.From != "" && m.State == "waiting" && !leased {
+				m.State = "held"
+			}
+		}
+		k.Allowed, k.EachTime, k.Changed = false, s.startsEach(k.A, k.B), now
+		if k.State == "open" { // a pause stays, and ends in asked
+			k.State = "asked"
+		}
+		return nil
+	})
+}
+
+// SetEachTime makes every later message of a conversation wait for the user, or not.
+func (t *Talks) SetEachTime(id string, on bool) *errs.Error {
+	return t.change(func(s *talkState, now time.Time) *errs.Error {
+		k, e := s.talk(id)
+		if e != nil {
+			return e
+		}
+		if k.EachTime == on {
+			return unchanged
+		}
+		k.EachTime = on
+		if k.State != "refused" { // a refusal lasts from the answer
+			k.Changed = now
+		}
+		return nil
+	})
+}
+
 // Snapshot is what the screens show: no Push, and nothing that has expired.
 func (t *Talks) Snapshot() ([]Session, []Talk) {
 	t.mu.Lock()
@@ -1279,7 +1332,10 @@ func (t *Talks) Snapshot() ([]Session, []Talk) {
 	talks := []Talk{}
 	for _, k := range s.talks {
 		hour, _ := lastHour(k.Messages, now)
-		out := Talk{ID: k.ID, A: k.A, B: k.B, State: k.State, EachTime: k.EachTime, Stopped: k.Stopped, AfterTurnOnly: k.AfterTurnOnly, Hour: hour, Messages: []Message{}}
+		out := Talk{ID: k.ID, A: k.A, B: k.B, State: k.State, EachTime: k.EachTime, Allowed: k.Allowed, Stopped: k.Stopped, AfterTurnOnly: k.AfterTurnOnly, Hour: hour, Messages: []Message{}}
+		if k.Allowed && !k.AllowedAt.IsZero() {
+			out.AllowedAt = &k.AllowedAt
+		}
 		for _, m := range k.Messages {
 			out.Messages = append(out.Messages, m.Message)
 		}

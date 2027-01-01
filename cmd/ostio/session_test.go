@@ -349,11 +349,11 @@ func TestNoCommandAllows(t *testing.T) {
 		ast.Inspect(tree, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.SelectorExpr:
-				if x.Sel.Name == "Answer" || x.Sel.Name == "SetAfterTurnOnly" || x.Sel.Name == "SetHold" {
+				if x.Sel.Name == "Answer" || x.Sel.Name == "SetAfterTurnOnly" || x.Sel.Name == "SetHold" || x.Sel.Name == "TakeBack" || x.Sel.Name == "SetEachTime" {
 					t.Error(fset.Position(x.Pos()), "uses", x.Sel.Name)
 				}
 			case *ast.BasicLit:
-				if strings.Contains(x.Value, "api/hold") {
+				if strings.Contains(x.Value, "api/hold") || strings.Contains(x.Value, "take_back") || strings.Contains(x.Value, "each_time") {
 					t.Error(fset.Position(x.Pos()), "uses", x.Value)
 				}
 			case *ast.CallExpr:
