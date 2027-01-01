@@ -89,7 +89,7 @@ func TestLocalFileTransferTier1Tier2Tier3(t *testing.T) {
 		t.Fatalf("Frame missing attachment info:\n%s", framed)
 	}
 
-	// 3. Tier 2 (binary / shell script) MUST be held even in an open local talk.
+	// 3. A script goes through as well: between their own sessions the user answers for what is sent (ADR 0019).
 	scriptFile := filepath.Join(folder, "deploy.sh")
 	if err := os.WriteFile(scriptFile, []byte("#!/bin/sh\necho hi\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -98,8 +98,8 @@ func TestLocalFileTransferTier1Tier2Tier3(t *testing.T) {
 	if e != nil {
 		t.Fatalf("SendWithFiles Tier 2: %v", e)
 	}
-	if rec2.State != "held" {
-		t.Fatalf("expected Tier 2 local send to be held for approval, got %+v", rec2)
+	if rec2.State != "waiting" {
+		t.Fatalf("expected Tier 2 local send to go through, got %+v", rec2)
 	}
 }
 

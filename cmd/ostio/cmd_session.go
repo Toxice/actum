@@ -153,6 +153,7 @@ func cmdShare(args []string, stdout, stderr io.Writer) int {
 		}
 		shareNote = a.ShareNote()
 	}
+	s.Terminal = os.Getenv("OSTIO_TERMINAL") // set by the desktop app in its own terminals
 	c, _, e := reach()
 	if e == nil {
 		e = c.Share(s)
@@ -207,7 +208,7 @@ type talkRow struct {
 }
 
 func printShareOutcome(w io.Writer, name, note string) {
-	fmt.Fprintf(w, "Shared as %q. Your user sees it in Ostio. Nobody can write to it until your user allows the conversation.\n", name)
+	fmt.Fprintf(w, "Shared as %q. Your user sees it in Ostio. Their other sessions can write to it now; another person's session needs their yes first.\n", name)
 	if note != "" {
 		fmt.Fprintln(w, note)
 	}

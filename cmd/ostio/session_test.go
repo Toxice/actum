@@ -139,7 +139,7 @@ func TestSessionCommands(t *testing.T) {
 	}
 
 	ok(claude, "", "[]\n", "people")
-	const shared = ". Your user sees it in Ostio. Nobody can write to it until your user allows the conversation.\n"
+	const shared = ". Your user sees it in Ostio. Their other sessions can write to it now; another person's session needs their yes first.\n"
 	if out := ok(claude, "", "", "share", "api_work"); out != `Shared as "api_work"`+shared+"Messages wake this session automatically once the Ostio plugin is installed: ostio setup\n" {
 		t.Errorf("share: %q", out)
 	}
@@ -155,13 +155,10 @@ func TestSessionCommands(t *testing.T) {
 	if e := c.Mark("claude:c-1", "idle", false); e != nil {
 		t.Fatal(e)
 	}
-	ok(claude, "", "Sent. Waiting for your user to allow this conversation in Ostio.\n", "send", "web_page", "which", "fields?")
+	ok(claude, "", "Sent to web_page.\n", "send", "web_page", "which", "fields?")
 	s, e := c.State()
 	if e != nil || len(s.Talks) != 1 || s.Talks[0].Messages[0].Text != "which fields?" {
 		t.Fatal(s.Talks, e)
-	}
-	if e := c.Answer(s.Talks[0].ID, "allow", []string{s.Talks[0].Messages[0].ID}); e != nil {
-		t.Fatal(e)
 	}
 	pushed := ""
 	for end := time.Now().Add(5 * time.Second); !strings.Contains(pushed, "which fields?"); time.Sleep(20 * time.Millisecond) {
@@ -488,8 +485,11 @@ func TestSendToAFriend(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("API_KEY=sk-123456789\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, errOut, code := session(t, dir, claude, "", "share", "api_work"); code != 0 {
+	if _, errOut, code := session(t, dir, append(claude, "OSTIO_TERMINAL=term-1"), "", "share", "api_work"); code != 0 {
 		t.Fatal(errOut)
+	}
+	if s, e := c.State(); e != nil || s.Sessions[0].Terminal != "term-1" {
+		t.Fatal(s.Sessions, e)
 	}
 	if e := c.Mark("claude:c-1", "idle", false); e != nil {
 		t.Fatal(e)
@@ -566,15 +566,8 @@ func TestShareTmux(t *testing.T) {
 		t.Fatalf("people: exit %d out %q err %q rows %+v", code, out, errOut, tmuxRows)
 	}
 	out, errOut, code = session(t, dir, claude, "", "send", "aider_bot", "check tests")
-	if code != 0 || !strings.Contains(out, "Waiting for your user to allow") {
+	if code != 0 || !strings.Contains(out, "Sent to aider_bot.") {
 		t.Fatalf("send: exit %d out %q err %q", code, out, errOut)
-	}
-	s, e := c.State()
-	if e != nil || len(s.Talks) != 1 {
-		t.Fatal(s.Talks, e)
-	}
-	if e := c.Answer(s.Talks[0].ID, "allow", []string{s.Talks[0].Messages[0].ID}); e != nil {
-		t.Fatal(e)
 	}
 	pushed := ""
 	for end := time.Now().Add(5 * time.Second); !strings.Contains(pushed, "check tests"); time.Sleep(20 * time.Millisecond) {
@@ -745,8 +738,18 @@ func TestTalksScopedToCallerSessionOnly(t *testing.T) {
 		t.Fatal(e)
 	}
 
-	// Talk 2: coord -> worker_b (asked, 1 held_out)
-	r2, e := c.SendMessage("claude:coord", "worker_b", "BODY-HELD-OUT")
+	// Talk 2: coord -> worker_b (the user wants to be asked each time, 1 held_out)
+	r2, e := c.SendMessage("claude:coord", "worker_b", "BODY-READ")
+	if e == nil {
+		e = c.Ack("claude:wb", []string{r2.Message})
+	}
+	if e == nil {
+		e = c.Answer(r2.Talk, "each", []string{r2.Message})
+	}
+	if e != nil {
+		t.Fatal(e)
+	}
+	r2, e = c.SendMessage("claude:coord", "worker_b", "BODY-HELD-OUT")
 	if e != nil || r2.State != "held" {
 		t.Fatalf("expected held: %+v %v", r2, e)
 	}
@@ -784,7 +787,7 @@ func TestTalksScopedToCallerSessionOnly(t *testing.T) {
 	if byPeer["worker_a"] != wantA {
 		t.Fatalf("worker_a talk = %+v, want %+v", byPeer["worker_a"], wantA)
 	}
-	wantB := talkRow{ID: r2.Talk, Peer: "worker_b", State: "asked", AfterTurnOnly: false, HeldOut: 1, WaitingOut: 0, UnreadIn: 0}
+	wantB := talkRow{ID: r2.Talk, Peer: "worker_b", State: "open", AfterTurnOnly: false, HeldOut: 1, WaitingOut: 0, UnreadIn: 0}
 	if byPeer["worker_b"] != wantB {
 		t.Fatalf("worker_b talk = %+v, want %+v", byPeer["worker_b"], wantB)
 	}

@@ -305,8 +305,7 @@ func (h *Hub) SendWithFiles(ctx context.Context, fromID, to, text string, filePa
 			}
 			refs = append(refs, ref)
 		}
-		// Tier 2 binaries/scripts/archives are always held for explicit human approval.
-		return h.talks.sendWithAttachments(fromID, to, text, refs, hasWarning, false)
+		return h.talks.sendWithAttachments(fromID, to, text, refs, false)
 	}
 
 	// Remote transfer: check remembered Tier 1 preference (Tier 2 ALWAYS prompts!).
@@ -463,7 +462,7 @@ func (h *Hub) executeRemoteSend(ctx context.Context, fromID, fromName, to, perso
 		return Receipt{}, errs.New("validation_error", "unsupported transport mode "+choice.Mode, `choose "native", "github", "s3", or "cancel"`)
 	}
 
-	return h.talks.sendWithAttachments(fromID, to, text, refs, false, true)
+	return h.talks.sendWithAttachments(fromID, to, text, refs, true)
 }
 
 func (h *Hub) resolvePeerProject(person string) string {
