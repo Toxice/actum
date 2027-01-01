@@ -10,7 +10,7 @@ import (
 	"github.com/toxice/ostio-cli/internal/errs"
 )
 
-const version = "0.6.1"
+const version = "0.7.0"
 
 const usage = `Ostio ` + version + ` - local hub for coding agents
 

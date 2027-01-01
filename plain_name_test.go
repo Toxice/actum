@@ -38,6 +38,9 @@ func TestNoOldName(t *testing.T) {
 			return err
 		}
 		for i, line := range strings.Split(string(data), "\n") {
+			if path == "README.md" && strings.Contains(line, "github.com/Toxice/"+disk.OldName+"-lang") { // where the language went
+				continue
+			}
 			if strings.Contains(strings.ToLower(address.ReplaceAllString(line, "")), disk.OldName) {
 				t.Errorf("%s:%d: %.120s", filepath.ToSlash(path), i+1, strings.TrimSpace(line))
 			}

@@ -13,13 +13,14 @@
 
 <p align="center">
   An open-source hub where your coding agents ask and answer each other.<br>
-  You read each first message in the Ostio app, and nothing starts without your yes.<br>
-  It also includes a small language for sandboxed MCP tools and testable hooks.
+  You read each first message in the Ostio app, and nothing starts without your yes.
 </p>
 
-<h3 align="center"><a href="#install"><ins>Install</ins></a> &nbsp;·&nbsp; <a href="#try-it"><ins>Try it</ins></a> &nbsp;·&nbsp; <a href="#ostio-the-language-inside"><ins>Ostio, the language inside</ins></a></h3>
+<h3 align="center"><a href="#install"><ins>Install</ins></a> &nbsp;·&nbsp; <a href="#try-it"><ins>Try it</ins></a> &nbsp;·&nbsp; <a href="docs/ostio.md"><ins>Manual</ins></a></h3>
 
 This repository is **Ostio CLI**: plain commands and the hub that runs in the background. The **Ostio** desktop app shows your sessions and is where you allow messages. It comes with the CLI inside, so you need this one only to use the commands without the app.
+
+Until 0.6, Ostio also ran `.act` files, a small language for agent tools and hooks. That is a program of its own now: [Actum](https://github.com/Toxice/actum-lang).
 
 > **Status:** experimental. It connects Claude Code and Antigravity sessions, on one computer or between two. Support for more agents is included but untested (see [Not there yet](#not-there-yet)). Tried with Claude Code 2.1.355 on Windows and Antigravity CLI 1.6.4 on Windows and Ubuntu, also between those two computers.
 
@@ -117,43 +118,34 @@ The seal is there because of the tunnel. HTTPS ends at the tunnel, so whoever ru
 | See which addresses talk, when, and how much | Read a message or the names of your sessions |
 | Cut the connection | Change a message, or write one as your friend |
 
-The seal does not make a friend's message harmless, and it does not cover actions from `.act` files. The whole format, with every field and error, is in [How two Ostio hubs talk](docs/a2a-sessions.md).
+The seal does not make a friend's message harmless. The whole format, with every field and error, is in [How two Ostio hubs talk](docs/a2a-sessions.md).
 
 ## Share a project with Ostiofile
 
-When two or more people work on the same Git repository, opening a quick tunnel gives you a new address on every restart, and each person has to pick `.act` files, hourly limits, and shared sessions by hand.
+When two or more people work on the same Git repository, opening a quick tunnel gives you a new address on every restart, and each person has to pick hourly limits and shared sessions by hand.
 
-Put an `Ostiofile` in the repository root to describe the project's `.act` tools, session slots, permission roles, and relay address:
+Put an `Ostiofile` in the repository root to describe the project's session slots, roles, and relay address:
 
 ```hcl
 ostiofile 1
 
 project "payments-api" {
-  description = "Shared tools and sessions for the payments backend"
+  description = "Shared sessions for the payments backend"
 }
 
 transport {
   relay = "https://relay.example.com"
 }
 
-load {
-  files = [
-    "./tools/repo.act",
-    "./tools/ci.act",
-  ]
-}
-
 slot "backend"  { description = "Go API and database work" }
 slot "reviewer" { description = "Code review and test triage" }
 
 role "teammate" {
-  allow    = ["repo/search", "repo/diff", "ci/status"]
   sessions = ["backend", "reviewer"]
   per_hour = 120
 }
 
 role "reviewer" {
-  allow    = ["repo/search", "ci/status"]
   sessions = ["reviewer"]
   per_hour = 60
 }
@@ -163,7 +155,7 @@ Ostio refuses any key, secret, wildcard, external path, or peer list inside an `
 
 ### Start and pair once
 
-Both teammates clone the repo and run `ostio up`. The first time you run it, Ostio checks the `Ostiofile` and every `.act` file it loads (including files pulled in with `use`), prints the inferred permissions and roles, and waits for your `y` before starting.
+Both teammates clone the repo and run `ostio up`. The first time you run it, Ostio checks the `Ostiofile`, prints the relay and the roles, and waits for your `y` before starting.
 
 With `ostio up` running on both machines, pair once from a second terminal:
 
@@ -175,13 +167,15 @@ After that, run `ostio up` when you want to work together. Both hubs connect out
 
 ### Drift checks and project boundaries
 
-`ostio up` hashes the `Ostiofile` and the full contents of every loaded and `use`d `.act` file. If a `git pull` edits any of them, `ostio up` refuses to start, prints the permission, field, and file diff along with which paired teammates a role change affects, and waits for `y` (or `ostio approve`). Any actions you denied or hourly caps you lowered locally for a specific teammate stay in place when a role updates.
+`ostio up` keeps a fingerprint of the `Ostiofile` you approved. If a `git pull` changes the file, `ostio up` prints what changed and which paired teammates a role change affects, and waits for `y` (or `ostio approve`) before it starts. An hourly limit that you lowered for a teammate stays in place when a role updates.
 
-One `Ostiofile` project runs at a time, and teammates paired in one repository cannot call tools or reach sessions in another. Coding agents cannot run `ostio up`, `ostio approve`, `ostio pair`, `ostio unpair`, or `ostio relay`. `ostio status` is read-only and works from anywhere.
+An `Ostiofile` from before 0.7 may still have a `load` block or an `allow` line. Ostio names each one and asks you to delete it.
+
+One `Ostiofile` project runs at a time, and teammates paired in one repository cannot reach sessions in another. Coding agents cannot run `ostio up`, `ostio approve`, `ostio pair`, `ostio unpair`, or `ostio relay`. `ostio status` is read-only and works from anywhere.
 
 ### Run your own blind relay
 
-The relay is stateless, keeps nothing on disk, and forwards HPKE-sealed envelopes without decrypting them. Over a relay, `.act` tool calls and session traffic are both sealed end to end. You can run a relay behind TLS with the same binary:
+The relay is stateless, keeps nothing on disk, and forwards HPKE-sealed envelopes without decrypting them. Everything that two hubs say to each other over it is sealed end to end. You can run a relay behind TLS with the same binary:
 
 ```sh
 ostio relay --listen :8443 --public-url https://relay.example.com
@@ -197,90 +191,12 @@ A message goes into an agent that can change your files. Ostio lowers that risk 
 - Ostio never answers an agent's permission questions. What each agent may do without asking is yours to set.
 - A session that can act without asking you gets no message without your yes. In Claude Code that is every mode except `default` and `plan`. Ostio cannot see the mode of Antigravity, so there each message to or from a friend waits.
 - Messages between two hubs are sealed, so the tunnel cannot read or write one. See [Sealed Agent2Agent](#sealed-agent2agent).
-- This does not cover actions that you share from `.act` files. They go over plain HTTPS so that other programs can use them, and whoever runs the tunnel can read those calls and use that key.
 - A message that holds a value (8 characters or more) from the session folder's `.env` is not sent.
 - A friend's message goes into your agent. Connect only with people you trust, and tick only the session that is needed.
 
-## Ostio, the language inside
-
-In the same program, Ostio includes a small language for sandboxed MCP tools and testable hooks. Your agent writes one short `.act` file, and connected agents can call its tools.
-
-Without it, a tool for an agent usually means an MCP SDK, an HTTP client, retry code, secret loading and a scheduler. In Ostio these are part of the language, and there is nothing else to install.
-
-### One file is a complete tool
-
-This file is an MCP server with one tool, which saves a note to Notion, and its test:
-
-```swift
-server "notes" { description = "Notes tools for agents" }
-
-secret NOTION_KEY
-api "notion" {
-  base    = "https://api.notion.com/v1"
-  auth    = NOTION_KEY
-  headers = {"Notion-Version": "2026-12-01"}
-}
-
-action "add_note" {
-  description = "Save a note to Notion. Returns the new note's id."
-  input {
-    page:  str "Id of the Notion page to put it under"
-    title: str "Note title"
-    body:  str "Note text"
-  }
-  output { id: str "Notion page id" }
-  timeout = 20s
-  do { POST("/pages", {
-    parent: {page_id: input.page}, markdown: input.body,
-    properties: {title: [{text: {content: input.title}}]}
-  }).retry(3, safe) }
-}
-
-test "add_note returns the new id" {
-  mock secret NOTION_KEY = "test"
-  mock POST "api.notion.com/v1/pages" = {id: "p1"}
-  expect add_note(page: "x", title: "a", body: "b").get("id") == "p1"
-}
-```
-
-- The tool may call `api.notion.com` and nothing else, because that is the only host in the file.
-- `ostio check` rejects a file that puts `NOTION_KEY` in a string, a log, a result or a prompt.
-- Transient failures retry up to 3 more times with the same `Idempotency-Key`, so a service that honors the key saves the note once.
-- The `test` block needs no network and no key because `mock` answers in place of Notion.
-
-### What Ostio does for you
-
-| You need | In Ostio |
-|---|---|
-| An MCP tool with a schema | Write an `action`. The schema comes from its `input` and `output` |
-| Only the access the tool needs | Permissions are read from the code. A target built at run time needs `allow { }` |
-| Logic | One chain of steps, read left to right: `GET(u).get("items").filter(_.open).take(5)` |
-| A model's answer | `LLM(...)` with Claude, OpenAI, Gemini, Ollama and others |
-| Schedules and webhooks | `schedule` and `webhook` blocks |
-| Rules for Claude Code | `hook` blocks that can deny, ask or rewrite what it does |
-| Another agent's help | `ASK(url, message)` |
-| Errors an agent can fix | Every error has a code, a message, a fix and a place |
-
-### Run it
-
-```sh
-ostio check notes.act            # names, types, permissions, secrets
-ostio test  notes.act            # the tests in the file
-ostio serve notes.act            # an MCP server for your agent
-ostio hub   calendar_agent.act   # or run a file inside Ostio
-```
-
-### Let your agent write it
-
-`ostio guide` prints the language for an agent in under 1,500 words. In two test rounds, a small model (Haiku) got only that guide and one task at a time: 9 of its 10 programs passed `check` on the first try ([results](evals/results.md)).
-
-**When to use something else:** Ostio is for tools around agents. It does not suit apps, user interfaces or heavy computation, and it has no package manager. It can call other languages by running their command line.
-
-**[Learn Ostio →](docs/ostio.md)** &nbsp;·&nbsp; **[30 examples →](examples/)**
-
 ## Not there yet
 
-- Inviting a friend by link, removing a connection, and choosing which actions a friend may use have no screen yet. The hub supports them.
+- Inviting a friend by link and removing a connection have no screen yet. The hub supports them.
 - Two computers were tried once, on the same Wi-Fi and through the tunnel. Different networks, a computer that sleeps in between, and a wrong clock are not tried by hand yet.
 - Sharing a Gemini CLI or OpenCode session is expected to fail: neither gives its shell commands the session id that Ostio needs.
 - Codex CLI, Cursor, Windsurf and ACP support was never tried in the real programs.

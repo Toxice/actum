@@ -9,8 +9,6 @@ Ostio hub passes messages between the coding sessions of two people. Between the
 
 Both are in the hub's public agent card, at `/.well-known/agent-card.json`. The card names no person and no session.
 
-This page is not about actions from `.act` files. Those are at `/agents/<agent>/<action>`, in plain Agent2Agent over HTTPS, for any program with a key, and whoever runs the tunnel can read those calls.
-
 ## Why an envelope
 
 One hub is usually reached through a tunnel, and the tunnel ends the encryption of HTTPS itself. So the hubs encrypt once more, for each other. The tunnel still sees which addresses talk, when, and how much. It can also cut the connection.
@@ -60,7 +58,7 @@ The answer is JSON too: `status` (as in HTTP), `body`, `retry` (seconds, with st
 
 `proof` shows that the hub at a new address is still the same one: HMAC-SHA256 as hex, with the hex text of `key_hash` as the key, over `nonce`, a line feed and the address of the hub. The hub uses the address it has itself, and the caller the one from the link.
 
-Whoever connects makes two keys and sends only their SHA-256, as hex: one for the actions, and the **session key**, which is used only inside envelopes. `/sessions` takes no other key and no request without an envelope.
+Whoever connects makes two keys and sends only their SHA-256, as hex: one that opens nothing and only goes into the check code and `proof`, and the **session key**, which is used only inside envelopes. `/sessions` takes no other key and no request without an envelope.
 
 ### Refused before the body is read
 
