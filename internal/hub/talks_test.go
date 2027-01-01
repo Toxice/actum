@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -281,6 +282,82 @@ func TestReadOnce(t *testing.T) {
 	_, talks := tt.Snapshot()
 	if talks[0].Messages[0].State != "read" {
 		t.Fatal(talks[0].Messages[0].State)
+	}
+}
+
+func TestReadAtIsSetOnceAndSurvivesARestart(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	r := tt.send(a, "b", "one")
+	tt.answer(r.Talk, "allow")
+	readAt := func(ts *Talks) *time.Time {
+		_, talks := ts.Snapshot()
+		return talks[0].Messages[0].ReadAt
+	}
+	tt.Take(b)
+	if got := readAt(tt.Talks); got != nil {
+		t.Fatal("read before the Ack", got)
+	}
+	tt.clock.pass(time.Minute)
+	want := tt.clock.now()
+	for range 2 { // the second Ack comes later and changes nothing
+		if e := tt.Ack(b, []string{r.Message}); e != nil {
+			t.Fatal(e)
+		}
+		if got := readAt(tt.Talks); got == nil || !got.Equal(want) {
+			t.Fatal(got, want)
+		}
+		tt.clock.pass(time.Minute)
+	}
+	tt.Close()
+	again, err := OpenTalks(tt.dir, tt.clock.now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.Close()
+	if got := readAt(again); got == nil || !got.Equal(want) {
+		t.Fatal(got, want)
+	}
+
+	// a file of an older hub does not have the field
+	path := filepath.Join(tt.dir, "talks.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := regexp.MustCompile(`,"read_at":"[^"]*"`).ReplaceAll(data, nil)
+	if len(old) == len(data) {
+		t.Fatal("no read_at in the file")
+	}
+	if err := os.WriteFile(path, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	older, err := OpenTalks(tt.dir, tt.clock.now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older.Close()
+	if got := readAt(older); got != nil {
+		t.Fatal(got)
+	}
+}
+
+func TestPushSetsReadAt(t *testing.T) {
+	t.Parallel()
+	pushed := make(chan struct{}, 1)
+	tt := newTalks(t, func(context.Context, Push, string) error { pushed <- struct{}{}; return nil })
+	a := tt.claude("a")
+	if e := tt.Share(Session{ID: "antigravity:b", Agent: "Antigravity", Name: "b", Push: &Push{Address: "127.0.0.1:5555", Token: "t", Conversation: "b"}}); e != nil {
+		t.Fatal(e)
+	}
+	r := tt.send(a, "b", "one")
+	tt.answer(r.Talk, "allow")
+	<-pushed
+	tt.pushes.Wait()
+	_, talks := tt.Snapshot()
+	if m := talks[0].Messages[0]; m.State != "read" || m.ReadAt == nil || !m.ReadAt.Equal(tt.clock.now()) {
+		t.Fatal(m)
 	}
 }
 

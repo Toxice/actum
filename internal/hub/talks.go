@@ -88,6 +88,7 @@ type Message struct {
 	Text        string          `json:"text"`
 	At          time.Time       `json:"at"`
 	State       string          `json:"state"`
+	ReadAt      *time.Time      `json:"read_at,omitempty"`     // when the last receiver had it; nil before that, and for messages read by an older hub
 	Person      bool            `json:"person,omitempty"`      // written by the other user, not by their agent
 	Attachments []files.FileRef `json:"attachments,omitempty"` // compact file pointers (no raw payloads)
 }
@@ -439,7 +440,7 @@ func (t *Talks) pushTo(id string) {
 			x.Status = "idle"
 		}
 		x.Seen = now
-		st.read(x.Name, leasedIDs)
+		st.read(x.Name, leasedIDs, now)
 		return nil
 	})
 	if e != nil { // not saved: without this mark the same text would be pushed again and again
@@ -558,14 +559,14 @@ func fits(to Session, text string) *errs.Error {
 }
 
 // read takes name off the waiting messages among ids.
-func (s *talkState) read(name string, ids []string) {
+func (s *talkState) read(name string, ids []string, now time.Time) {
 	for i := range s.talks {
 		for j := range s.talks[i].Messages {
 			m := &s.talks[i].Messages[j]
 			if m.State == "waiting" && slices.Contains(ids, m.ID) {
 				m.Left = slices.DeleteFunc(m.Left, func(n string) bool { return n == name })
 				if len(m.Left) == 0 {
-					m.State = "read"
+					m.State, m.ReadAt = "read", &now
 				}
 			}
 		}
@@ -1106,12 +1107,12 @@ func (t *Talks) SetAfterTurnOnly(talkID string, only bool) *errs.Error {
 
 // Ack marks messages as read by the session. Ids that do not wait for it are ignored.
 func (t *Talks) Ack(id string, messages []string) *errs.Error {
-	return t.change(func(s *talkState, _ time.Time) *errs.Error {
+	return t.change(func(s *talkState, now time.Time) *errs.Error {
 		i := s.session(id)
 		if i < 0 {
 			return notShared()
 		}
-		s.read(s.sessions[i].Name, messages)
+		s.read(s.sessions[i].Name, messages, now)
 		for _, mid := range messages {
 			delete(t.leases, leaseKey(id, mid))
 		}
