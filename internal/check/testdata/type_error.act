@@ -1,5 +1,0 @@
-action "bad" {
-  description = "Adds wrongly."
-  output = int
-  do { then(1 + "a") }
-}

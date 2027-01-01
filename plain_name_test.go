@@ -15,7 +15,7 @@ import (
 // where data of the old program is taken over, and where people are sent to the language.
 func TestNoOldName(t *testing.T) {
 	address := regexp.MustCompile(`toxice-` + disk.OldName + `-zup8yd`)
-	sends := map[string]bool{"plain_name_test.go": true, "cmd/ostio/cmd_hub.go": true, "cmd/ostio/hub_test.go": true, "internal/ostiofile/validate.go": true}
+	sends := map[string]bool{"plain_name_test.go": true, "cmd/ostio/cmd_hub.go": true, "cmd/ostio/hub_test.go": true, "cmd/ostio/moved.go": true, "cmd/ostio/moved_test.go": true, "cmd/ostio/main.go": true, "internal/ostiofile/validate.go": true}
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err

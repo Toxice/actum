@@ -78,28 +78,3 @@ func OneReading(b []byte) bool {
 	}
 	return value(false, 0)
 }
-
-// content are the fields of a part that hold what it says; a part has one of them.
-var content = []string{"text", "raw", "url", "data", "file"}
-
-// OneContent reports that every part of message holds one kind of content. In 0.3 the part's kind must name it.
-func OneContent(message json.RawMessage, old bool) bool {
-	var m struct {
-		Parts []map[string]json.RawMessage `json:"parts"`
-	}
-	if json.Unmarshal(message, &m) != nil {
-		return true // not a message: the reader refuses it
-	}
-	for _, p := range m.Parts {
-		var has []string
-		for _, name := range content {
-			if v, ok := p[name]; ok && (name == "data" || string(v) != "null") {
-				has = append(has, name)
-			}
-		}
-		if len(has) > 1 || old && p != nil && (len(has) != 1 || str(p["kind"]) != has[0]) {
-			return false
-		}
-	}
-	return true
-}

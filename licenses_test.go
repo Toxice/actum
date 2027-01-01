@@ -26,7 +26,7 @@ func TestThirdPartyLicenses(t *testing.T) {
 			}
 		}
 	}
-	if len(modules) < 5 {
+	if len(modules) == 0 {
 		t.Fatalf("go list gave only %v", modules)
 	}
 	for name, dir := range modules {

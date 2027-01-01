@@ -1,22 +1,18 @@
 package main
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
-	"github.com/toxice/ostio-cli/internal/check"
 	"github.com/toxice/ostio-cli/internal/errs"
-	"github.com/toxice/ostio-cli/internal/interp"
-	"github.com/toxice/ostio-cli/internal/program"
 )
 
 const version = "0.6.1"
 
-const usage = `Ostio ` + version + ` - local hub for coding agents and sandboxed .act tools
+const usage = `Ostio ` + version + ` - local hub for coding agents
 
 Hub & Sessions:
   ostio hub [--port N]                             run the hub until Ctrl+C
@@ -42,18 +38,6 @@ Inside an Agent Session:
   ostio send [--file <path>]... <name> [text]      send a message or files (reads stdin if omitted)
   ostio read                                       print unread messages
 
-Ostio Language (.act files):
-  ostio check <file.act> [--json]                  validate syntax, types, permissions, secrets
-  ostio test <file.act> [--json]                   run inline mock tests
-  ostio run <file.act> <name> [--args '{json}'] [key=value ...] [--json]
-  ostio serve <file.act> [--json] [--http ADDR]    serve as an MCP server
-  ostio deploy <file.act> [--json]                 generate Railway deploy files
-  ostio types <file.act> [--mcp name] [--json]     inspect tool, A2A, or gRPC schemas
-  ostio types --a2a <url> [--json] | [file.act] --grpc <grpcs://host:port> [--auth SECRET] [--refresh]
-  ostio hook <file.act> <name>                     run a hook on a harness event from stdin
-  ostio hooks print <file.act> [--target claude-code|gemini-cli|codex|cursor|antigravity]
-  ostio guide [--full | --agents]                  print the Ostio language reference
-
 General:
   ostio version                                    print version (--version, -v)
   ostio help [command]                             show help (--help, -h)`
@@ -76,6 +60,9 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	rest := args[1:]
+	if code, moved := movedToActum(args[0], os.Stdin, stderr); moved {
+		return code
+	}
 	switch args[0] {
 	case "help", "-h", "--help":
 		if args[0] == "help" && len(rest) == 1 && rest[0] != "help" && rest[0] != "version" && rest[0] != "session-hook" && !strings.HasPrefix(rest[0], "-") {
@@ -83,22 +70,6 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 		}
 		printUsage(stdout)
 		return 0
-	case "check":
-		return cmdCheck(rest, stdout, stderr)
-	case "run":
-		return cmdRun(rest, stdout, stderr)
-	case "test":
-		return cmdTest(rest, stdout, stderr)
-	case "types":
-		return cmdTypes(rest, stdout, stderr)
-	case "serve":
-		return cmdServe(rest, stdout, stderr)
-	case "deploy":
-		return cmdDeploy(rest, stdout, stderr)
-	case "hook":
-		return cmdHook(rest, os.Stdin, stdout, stderr)
-	case "hooks":
-		return cmdHooks(rest, stdout, stderr)
 	case "hub":
 		return cmdHub(rest, stdout, stderr)
 	case "connect":
@@ -139,8 +110,6 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 		return cmdSend(rest, os.Stdin, stdout, stderr)
 	case "read":
 		return cmdRead(rest, stdout, stderr)
-	case "guide":
-		return cmdGuide(rest, stdout, stderr)
 	case "version", "-v", "--version":
 		fmt.Fprintln(stdout, "ostio "+version)
 		return 0
@@ -188,19 +157,6 @@ func usageErr(stderr io.Writer, msg string) int {
 	return 2
 }
 
-// scrubber hides secret values for the commands that have no runtime, as the runtime does.
-func scrubber(secrets []string) func(string) string {
-	return func(s string) string { return interp.Hide(s, secrets) }
-}
-
-// short cuts an already scrubbed message.
-func short(s string) string {
-	if len(s) <= 2048 {
-		return s
-	}
-	return strings.ToValidUTF8(s[:2048], "") + "...[trimmed]"
-}
-
 // asErr turns an error from a helper into an error record.
 func asErr(err error) *errs.Error {
 	if e, ok := err.(*errs.Error); ok {
@@ -224,49 +180,9 @@ func humanErr(e *errs.Error) string {
 	return line
 }
 
-// printErrs writes errors through scrub (nil means no secrets): a JSON array when asJSON, else one line each.
-func printErrs(w io.Writer, list []*errs.Error, scrub func(string) string, asJSON bool) {
-	if scrub == nil {
-		scrub = func(s string) string { return s }
-	}
-	if asJSON {
-		b, _ := json.Marshal(append([]*errs.Error{}, list...))
-		fmt.Fprintln(w, scrub(string(b)))
-		return
-	}
-
+// printErrs writes the errors, one line each.
+func printErrs(w io.Writer, list []*errs.Error) {
 	for _, e := range list {
-		fmt.Fprintln(w, scrub(humanErr(e)))
+		fmt.Fprintln(w, humanErr(e))
 	}
-}
-
-// loadChecked loads and checks a program. It prints warnings to stderr and returns ok=false (after printing)
-// when there are errors.
-func loadChecked(file string, withCheck, asJSON bool, stderr io.Writer) (*program.Program, bool) {
-	p, lerrs := program.Load(file)
-	if len(lerrs) > 0 {
-		printErrs(stderr, lerrs, nil, asJSON)
-		return p, false
-	}
-	if !withCheck {
-		return p, true
-	}
-	list := check.Check(p)
-	if hasErrors(list) {
-		printErrs(stderr, list, nil, asJSON)
-		return p, false
-	}
-	if len(list) > 0 {
-		printErrs(stderr, list, nil, asJSON)
-	}
-	return p, true
-}
-
-func hasErrors(list []*errs.Error) bool {
-	for _, e := range list {
-		if !e.Warning {
-			return true
-		}
-	}
-	return false
 }

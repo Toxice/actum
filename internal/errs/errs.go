@@ -4,11 +4,9 @@ package errs
 import (
 	"fmt"
 	"regexp"
-	"sort"
-	"strings"
 )
 
-// Snake is the one snake_case rule: the checker uses it for names and fail codes, and the runtime for fail codes.
+// Snake is the one snake_case rule for names.
 var Snake = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
 
 // Pos is a source position. Col counts characters, not bytes.
@@ -46,23 +44,4 @@ func At(pos Pos, code, msg, fix string) *Error {
 	e := New(code, msg, fix)
 	e.Where = pos.String()
 	return e
-}
-
-// Scrub returns a copy of e with every secret value in Message and Fix replaced by ***.
-func Scrub(e *Error, secrets []string) *Error {
-	if e == nil {
-		return nil
-	}
-	// longest first, so a secret that contains another is hidden whole
-	ss := append([]string(nil), secrets...)
-	sort.Slice(ss, func(i, j int) bool { return len(ss[i]) > len(ss[j]) })
-	c := *e
-	for _, s := range ss {
-		if s == "" {
-			continue
-		}
-		c.Message = strings.ReplaceAll(c.Message, s, "***")
-		c.Fix = strings.ReplaceAll(c.Fix, s, "***")
-	}
-	return &c
 }

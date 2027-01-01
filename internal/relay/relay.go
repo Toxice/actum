@@ -59,11 +59,6 @@ func (s *Server) Close() { s.close() }
 // LoadAllowKeys reads newline-separated hub public keys from path (# comments and blank lines ignored).
 func LoadAllowKeys(path string) ([]string, *errs.Error) { return loadAllowKeys(path) }
 
-// Sender forwards one HPKE-sealed envelope through a relay to targetHubKey.
-type Sender interface {
-	Send(ctx context.Context, relayURL, targetHubKey, route string, envelope []byte) ([]byte, *errs.Error)
-}
-
 // EnvelopeHandler processes one sealed request delivered to a hub's mailbox and returns the sealed answer bytes.
 type EnvelopeHandler interface {
 	HandleSealed(ctx context.Context, route string, envelope []byte) ([]byte, *errs.Error)
@@ -74,27 +69,9 @@ type Client struct {
 	http *http.Client
 }
 
-// ClientOption configures a Client.
-type ClientOption func(*Client)
-
-// WithHTTPClient injects a custom *http.Client into Client.
-func WithHTTPClient(hc *http.Client) ClientOption {
-	return func(c *Client) {
-		if hc != nil {
-			c.http = hc
-		}
-	}
-}
-
-// NewClient constructs a relay Sender client.
-func NewClient(opts ...ClientOption) *Client {
-	c := &Client{http: &http.Client{Timeout: DefaultSendTimeout + 10*time.Second}}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(c)
-		}
-	}
-	return c
+// NewClient constructs a Client.
+func NewClient() *Client {
+	return &Client{http: &http.Client{Timeout: DefaultSendTimeout + 10*time.Second}}
 }
 
 // Send posts a sealed envelope to <relayURL>/relay/v1/send/<targetHubKey>?route=<route> and returns the sealed answer.

@@ -35,13 +35,6 @@ type mountedProject struct {
 	relayError string
 }
 
-// SetRelaySender injects a custom relay.Sender (for in-memory tests per ADR-0002).
-func (h *Hub) SetRelaySender(s relay.Sender) {
-	h.projMu.Lock()
-	h.relaySender = s
-	h.projMu.Unlock()
-}
-
 func (h *Hub) activeProjectID() string {
 	h.projMu.Lock()
 	defer h.projMu.Unlock()
@@ -255,12 +248,6 @@ func (h *Hub) ensureDoorLocked() *door {
 	return h.doorInst
 }
 
-func (h *Hub) ensureDoor() *door {
-	h.projMu.Lock()
-	defer h.projMu.Unlock()
-	return h.ensureDoorLocked()
-}
-
 // ProjectPeer summarizes one teammate paired in the active Ostiofile project.
 type ProjectPeer struct {
 	Name    string `json:"name"`
@@ -303,9 +290,4 @@ func (h *Hub) ProjectOverview() ProjectOverview {
 		}
 	}
 	return ov
-}
-
-// DoorSealedHandler exposes the door's sealed handler for relay wiring and tests.
-func (h *Hub) DoorSealedHandler() relay.EnvelopeHandler {
-	return h.ensureDoor()
 }

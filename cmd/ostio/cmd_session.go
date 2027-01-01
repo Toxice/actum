@@ -88,7 +88,7 @@ func sessionFailed(e *errs.Error, stderr io.Writer) int {
 			e.Fix = sandboxFix + "; if that does not help, " + askForHub
 		}
 	}
-	printErrs(stderr, []*errs.Error{e}, nil, false)
+	printErrs(stderr, []*errs.Error{e})
 	return 1
 }
 

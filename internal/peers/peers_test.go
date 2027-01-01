@@ -71,18 +71,10 @@ func TestPutAtTheSameTime(t *testing.T) {
 	}
 }
 
-func TestDirAndSplit(t *testing.T) {
+func TestDir(t *testing.T) {
 	want := t.TempDir()
 	t.Setenv("OSTIO_HUB_DIR", want)
 	if got, err := Dir(); err != nil || got != want {
 		t.Fatal(got, err)
-	}
-	if p, a, x, ok := Split("dana/planner/ask_calendar"); !ok || p != "dana" || a != "planner" || x != "ask_calendar" {
-		t.Fatal(p, a, x, ok)
-	}
-	for _, s := range []string{"dana", "dana/x", "a/b/c/d", "Dana/b/c", "dana/../c", "dana//c", "agent.example.com"} {
-		if _, _, _, ok := Split(s); ok {
-			t.Error(s)
-		}
 	}
 }

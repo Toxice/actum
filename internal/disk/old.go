@@ -18,16 +18,6 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// DataDir is where the programs in dir keep their data. A folder of the old name is renamed; where that fails it
-// is used as it is, so that no data seems lost.
-func DataDir(dir string) string {
-	to, old := filepath.Join(dir, ".ostio"), filepath.Join(dir, "."+OldName)
-	if exists(to) || !exists(old) || os.Rename(old, to) == nil || exists(to) {
-		return to
-	}
-	return old
-}
-
 // TakeOverHub moves the old version's hub folder in home to the folder to, when there is none yet.
 func TakeOverHub(home, to string) error {
 	old := filepath.Join(home, "."+OldName, "hub")

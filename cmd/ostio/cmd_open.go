@@ -51,7 +51,7 @@ func openUntil(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return usageErr(stderr, "usage: ostio open [--url https://...]")
 	}
 	fail := func(e *errs.Error) int {
-		printErrs(stderr, []*errs.Error{e}, nil, false)
+		printErrs(stderr, []*errs.Error{e})
 		return 1
 	}
 	// opening is the user's own decision
@@ -72,7 +72,7 @@ func openUntil(ctx context.Context, args []string, stdout, stderr io.Writer) int
 // keepOpen opens the hub and watches it until ctx ends or it is closed elsewhere.
 func keepOpen(ctx context.Context, c opener, own string, stdout, stderr io.Writer) int {
 	fail := func(e *errs.Error) int {
-		printErrs(stderr, []*errs.Error{e}, nil, false)
+		printErrs(stderr, []*errs.Error{e})
 		return 1
 	}
 	closed := func() {

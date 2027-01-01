@@ -18,22 +18,6 @@ func put(t *testing.T, path string) {
 
 func holds(path string) bool { b, err := os.ReadFile(path); return err == nil && string(b) == "kept" }
 
-func TestDataDirTakesOverTheOldOne(t *testing.T) {
-	dir := t.TempDir()
-	if got := DataDir(dir); got != filepath.Join(dir, ".ostio") {
-		t.Fatal("nothing there:", got)
-	}
-	put(t, filepath.Join(dir, "."+OldName, "store.json"))
-	if got := DataDir(dir); !holds(filepath.Join(got, "store.json")) || got != filepath.Join(dir, ".ostio") {
-		t.Fatal("not moved:", got)
-	}
-	// the new one is never written over
-	put(t, filepath.Join(dir, "."+OldName, "later.json"))
-	if got := DataDir(dir); holds(filepath.Join(got, "later.json")) || !holds(filepath.Join(got, "store.json")) {
-		t.Fatal("the new folder was changed")
-	}
-}
-
 func TestTakeOverHub(t *testing.T) {
 	home := t.TempDir()
 	to := filepath.Join(home, ".ostio", "hub")

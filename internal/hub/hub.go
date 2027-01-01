@@ -23,7 +23,6 @@ import (
 	"github.com/toxice/ostio-cli/internal/errs"
 	"github.com/toxice/ostio-cli/internal/files"
 	"github.com/toxice/ostio-cli/internal/peers"
-	"github.com/toxice/ostio-cli/internal/relay"
 	"github.com/toxice/ostio-cli/internal/seal"
 )
 
@@ -66,7 +65,6 @@ type Hub struct {
 	// Active Ostiofile project + blind relay state (single active project at a time).
 	projMu       sync.Mutex
 	proj         *mountedProject
-	relaySender  relay.Sender
 	doorInst     *door
 	meetWakeOnce sync.Once
 	meetWake     chan struct{}

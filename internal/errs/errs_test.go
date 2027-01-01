@@ -2,7 +2,6 @@ package errs
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 )
 
@@ -18,22 +17,6 @@ func TestAt(t *testing.T) {
 		t.Fatalf("got %+v", e)
 	}
 	var _ error = e
-}
-
-func TestScrub(t *testing.T) {
-	e := New("http_error", "token abc123 rejected", "do not send abc123")
-	s := Scrub(e, []string{"abc123", ""})
-	if s.Message != "token *** rejected" || s.Fix != "do not send ***" {
-		t.Fatalf("got %+v", s)
-	}
-	if !strings.Contains(e.Message, "abc123") {
-		t.Fatal("Scrub must not mutate its input")
-	}
-	// the longer secret must win over a secret that is its prefix
-	s = Scrub(New("x", "abcdef", "f"), []string{"abc", "abcdef"})
-	if s.Message != "***" {
-		t.Fatalf("got %q", s.Message)
-	}
 }
 
 func TestErrorJSON(t *testing.T) {

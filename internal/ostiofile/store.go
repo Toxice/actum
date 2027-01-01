@@ -6,8 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
-	"strings"
 	"time"
 
 	"github.com/toxice/ostio-cli/internal/disk"
@@ -127,51 +125,4 @@ func (s *FileStore) readAll() (map[string]json.RawMessage, *errs.Error) {
 		raw = map[string]json.RawMessage{}
 	}
 	return raw, nil
-}
-
-// FindByDir returns the approved project whose canonical Root equals or contains dir (longest matching root wins).
-func (s *FileStore) FindByDir(dir string) (Approval, bool, *errs.Error) {
-	if dir == "" {
-		return Approval{}, false, nil
-	}
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return Approval{}, false, nil
-	}
-	if real, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = real
-	}
-	abs = filepath.Clean(abs)
-
-	raw, e := s.readAll()
-	if e != nil {
-		return Approval{}, false, e
-	}
-	var best Approval
-	bestLen := -1
-	for _, b := range raw {
-		var a Approval
-		if json.Unmarshal(b, &a) != nil || a.Root == "" {
-			continue
-		}
-		if dirInsideRoot(a.Root, abs) && len(a.Root) > bestLen {
-			best = a
-			bestLen = len(a.Root)
-		}
-	}
-	return best, bestLen >= 0, nil
-}
-
-func dirInsideRoot(root, dir string) bool {
-	root = filepath.Clean(root)
-	dir = filepath.Clean(dir)
-	if runtime.GOOS == "windows" {
-		root = strings.ToLower(root)
-		dir = strings.ToLower(dir)
-	}
-	rel, err := filepath.Rel(root, dir)
-	if err != nil || rel == ".." || filepath.IsAbs(rel) {
-		return false
-	}
-	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

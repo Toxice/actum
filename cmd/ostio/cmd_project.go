@@ -20,7 +20,7 @@ import (
 )
 
 func failErr(e *errs.Error, stderr io.Writer) int {
-	printErrs(stderr, []*errs.Error{e}, nil, false)
+	printErrs(stderr, []*errs.Error{e})
 	return 1
 }
 
@@ -149,7 +149,7 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 func ensureApproved(filePath, hubDir string, opt ostiofile.Options, explicit bool, stdin io.Reader, stdout, stderr io.Writer) (*ostiofile.Manifest, bool, int) {
 	m, es := ostiofile.Load(filePath, opt)
 	if len(es) > 0 {
-		printErrs(stderr, es, nil, false)
+		printErrs(stderr, es)
 		return nil, false, 1
 	}
 	store := ostiofile.NewFileStore(hubDir)
@@ -189,7 +189,7 @@ func ensureApproved(filePath, hubDir string, opt ostiofile.Options, explicit boo
 	// Re-load before approving so any file modified while the human read the prompt is refused (stale-digest guard).
 	again, es := ostiofile.Load(filePath, opt)
 	if len(es) > 0 {
-		printErrs(stderr, es, nil, false)
+		printErrs(stderr, es)
 		return nil, false, 1
 	}
 	if e := gate.Approve(again, m.Digest); e != nil {

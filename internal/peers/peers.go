@@ -175,19 +175,3 @@ func FindProject(dir, project, name string) (Reach, *errs.Error) {
 	}
 	return r, nil
 }
-
-// Split reads "name/agent/action": exactly three snake_case parts.
-func Split(target string) (peer, agent, action string, ok bool) {
-	p := strings.Split(target, "/")
-	if len(p) != 3 || slices.ContainsFunc(p, func(s string) bool { return !errs.Snake.MatchString(s) }) {
-		return "", "", "", false
-	}
-	return p[0], p[1], p[2], true
-}
-
-// BadTarget is the error for a target of ASK that is neither a web address nor three parts. The checker and the
-// runtime share it.
-func BadTarget(target string) *errs.Error {
-	return errs.New("validation_error", "cannot use "+strconv.Quote(target)+" as an agent's address",
-		`write "name/agent/action" for an agent the hub is connected to, or a full URL such as "https://agent.example.com"`)
-}

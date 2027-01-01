@@ -31,7 +31,7 @@ func cmdHub(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if e := hub.Run(ctx, hub.Options{Port: *port, Out: stdout}); e != nil {
-		printErrs(stderr, []*errs.Error{e}, nil, false)
+		printErrs(stderr, []*errs.Error{e})
 		return 1
 	}
 	return 0
@@ -54,7 +54,7 @@ func cmdConnect(args []string, stdout, stderr io.Writer) int {
 		return usageErr(stderr, "usage: ostio connect <link> --as <name>")
 	}
 	fail := func(e *errs.Error) int {
-		printErrs(stderr, []*errs.Error{e}, nil, false)
+		printErrs(stderr, []*errs.Error{e})
 		return 1
 	}
 	// whom to connect to is the user's own decision

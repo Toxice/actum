@@ -82,7 +82,7 @@ func (h *Hub) toSealedViaRelay(ctx context.Context, relayURL, route, hubKey stri
 	if err != nil {
 		return reply, false, err
 	}
-	rawAns, re := h.relaySenderClient().Send(ctx, relayURL, hubKey, route, data)
+	rawAns, re := relay.NewClient().Send(ctx, relayURL, hubKey, route, data)
 	if re != nil {
 		reply.Status = re.Status
 		if re.Status == 0 {
@@ -95,14 +95,4 @@ func (h *Hub) toSealedViaRelay(ctx context.Context, relayURL, route, hubKey stri
 		return sealedReply{Status: http.StatusOK}, false, nil
 	}
 	return inside, true, nil
-}
-
-func (h *Hub) relaySenderClient() relay.Sender {
-	h.projMu.Lock()
-	s := h.relaySender
-	h.projMu.Unlock()
-	if s != nil {
-		return s
-	}
-	return relay.NewClient()
 }

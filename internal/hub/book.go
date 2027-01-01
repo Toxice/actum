@@ -495,11 +495,6 @@ func (b *Book) TakeProject(project, name string) (left int, retry time.Duration,
 	return limit - len(t) - 1, 0, true
 }
 
-// GiveBack returns the call that Take counted last, for one that ran nothing.
-func (b *Book) GiveBack(name string) {
-	b.GiveBackProject("", name)
-}
-
 // GiveBackProject returns the call that TakeProject counted last.
 func (b *Book) GiveBackProject(project, name string) {
 	b.mu.Lock()

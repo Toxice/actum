@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-compile ostio into dist/. To use the local-binary Dockerfile of `ostio deploy`, copy dist/ostio-linux next to your .act file.
+# Cross-compile ostio into dist/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p dist
