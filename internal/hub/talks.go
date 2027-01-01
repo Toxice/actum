@@ -79,6 +79,8 @@ type Session struct {
 	Seen   time.Time `json:"seen"`
 	Push   *Push     `json:"-"`                // how the hub writes to it; nil for Claude Code, which waits. Stored, never shown
 	People []string  `json:"people,omitempty"` // the persons who may reach it
+	// Terminal is the id that the desktop app gave the terminal in which the session runs; "" outside it
+	Terminal string `json:"terminal,omitempty"`
 }
 
 // Message is one text in a conversation. State: held, waiting, read, refused, sent (the other hub has it).
@@ -513,9 +515,15 @@ func (s *talkState) waitingFiltered(name string, auto func(person string, x Sess
 	return list
 }
 
+// free: both sessions are this user's, and the user did not limit the conversation. Nobody has to allow its messages.
+func (k *talk) free() bool { return !isFar(k.A) && !isFar(k.B) && k.Allowed && !k.EachTime }
+
 // hold takes back the agents' messages that wait for name: the user has to allow them again.
 func (s *talkState) hold(name string) {
 	for i := range s.talks {
+		if s.talks[i].free() {
+			continue
+		}
 		for j := range s.talks[i].Messages {
 			if m := &s.talks[i].Messages[j]; m.From != "" && m.State == "waiting" && slices.Contains(m.Left, name) {
 				m.State = "held"
@@ -529,7 +537,7 @@ func (s *talkState) hold(name string) {
 func (s *talkState) forgetYes(name string) {
 	s.hold(name)
 	for i := range s.talks {
-		if k := &s.talks[i]; (k.A == name || k.B == name) && k.State != "refused" {
+		if k := &s.talks[i]; (k.A == name || k.B == name) && k.State != "refused" && !k.free() {
 			k.ID, k.Allowed, k.EachTime = token()[:16], false, false
 			if k.State == "open" {
 				k.State = "asked"
@@ -670,7 +678,7 @@ func (t *Talks) Share(s Session) *errs.Error {
 		p := *s.Push
 		s.Push = &p
 	}
-	s.Agent, s.Folder = plain(s.Agent, 100), plain(s.Folder, 500)
+	s.Agent, s.Folder, s.Terminal = plain(s.Agent, 100), plain(s.Folder, 500), plain(s.Terminal, 100)
 	return t.change(func(st *talkState, now time.Time) *errs.Error {
 		took := false
 		s.People = nil // only Tick gives them
@@ -721,10 +729,10 @@ func notShared() *errs.Error {
 	return errs.New("not_shared", "this session is not shared", "share it first: ostio share <name>")
 }
 
-// Unshare forgets the session and its conversations, so that no later session of that name inherits a yes. A refusal
-// is kept.
+// Unshare forgets the session and its conversations. Kept are a refusal, and without its messages a conversation that
+// the user limited: a session that is shared again under the name must not be free of that.
 func (t *Talks) Unshare(id string) *errs.Error {
-	return t.change(func(s *talkState, _ time.Time) *errs.Error {
+	return t.change(func(s *talkState, now time.Time) *errs.Error {
 		i := s.session(id)
 		if i < 0 {
 			return notShared()
@@ -732,7 +740,12 @@ func (t *Talks) Unshare(id string) *errs.Error {
 		name := s.sessions[i].Name
 		s.sessions = slices.Delete(s.sessions, i, i+1)
 		s.forgetFar(name)
-		s.talks = slices.DeleteFunc(s.talks, func(k talk) bool { return (k.A == name || k.B == name) && k.State != "refused" })
+		s.talks = slices.DeleteFunc(s.talks, func(k talk) bool { return (k.A == name || k.B == name) && k.State != "refused" && k.free() })
+		for i := range s.talks {
+			if k := &s.talks[i]; (k.A == name || k.B == name) && k.State != "refused" {
+				k.Messages, k.Changed = nil, now
+			}
+		}
 		return nil
 	})
 }
@@ -810,7 +823,7 @@ func CleanText(text string) string {
 
 // Send puts a message from the session fromID into its conversation with the session named to.
 func (t *Talks) Send(fromID, to, text string) (Receipt, *errs.Error) {
-	return t.sendWithAttachments(fromID, to, text, nil, false, false)
+	return t.sendWithAttachments(fromID, to, text, nil, false)
 }
 
 // validateSendTarget checks that fromID is shared and may send to target `to`.
@@ -852,7 +865,7 @@ func (t *Talks) validateSendTarget(fromID, to string) (from Session, person stri
 	return from, "", false, nil
 }
 
-func (t *Talks) sendWithAttachments(fromID, to, text string, attachments []files.FileRef, forceHeld, senderApproved bool) (Receipt, *errs.Error) {
+func (t *Talks) sendWithAttachments(fromID, to, text string, attachments []files.FileRef, senderApproved bool) (Receipt, *errs.Error) {
 	text, e := cleanText(text)
 	if e != nil {
 		return Receipt{}, e
@@ -898,7 +911,11 @@ func (t *Talks) sendWithAttachments(fromID, to, text string, attachments []files
 		n := s.between(from, to)
 		if n < 0 {
 			n = len(s.talks)
-			s.talks = append(s.talks, talk{ID: token()[:16], A: from, B: to, State: "asked", EachTime: s.startsEach(from, to)})
+			k := talk{ID: token()[:16], A: from, B: to, State: "asked", EachTime: s.startsEach(from, to)}
+			if j >= 0 { // between the user's own sessions nobody has to say yes
+				k.State, k.Allowed = "open", true
+			}
+			s.talks = append(s.talks, k)
 		}
 		k := &s.talks[n]
 		if !k.reopen(now, s.startsEach(k.A, k.B)) {
@@ -916,7 +933,7 @@ func (t *Talks) sendWithAttachments(fromID, to, text string, attachments []files
 			return e
 		}
 		m := letter{Message: Message{ID: token()[:16], From: from, Text: text, At: now, State: "waiting", Attachments: slices.Clone(attachments)}, Left: []string{to}}
-		if forceHeld || (!senderApproved && (!k.Allowed || k.EachTime || dest.Asks)) {
+		if !senderApproved && (!k.Allowed || k.EachTime) {
 			m.State = "held"
 		}
 		k.Messages = append(k.Messages, m)

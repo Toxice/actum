@@ -278,7 +278,7 @@ func TestClaudeBypass(t *testing.T) {
 		if s := session(t, c, "claude:c-1"); !s.Asks || s.Status != "working" {
 			t.Fatalf("%q: %+v", m, s)
 		}
-		next("held")
+		next("waiting") // the user answers for their own sessions, also for one that asks nothing (ADR 0019)
 		mode("default")
 		next("waiting")
 	}
@@ -358,6 +358,13 @@ func TestHookAfterHubRestart(t *testing.T) {
 	first := send(t, c, "claude:c-2", "web", "before")
 	pushed(t, got, "before")
 
+	read := send(t, c, "claude:c-2", "one", "hello")
+	if e := c.Ack("claude:c-1", []string{read.Message}); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.Answer(read.Talk, "each", []string{read.Message}); e != nil {
+		t.Fatal(e)
+	}
 	waited := make(chan ran, 1)
 	go func() { waited <- hook(dir, "claude", "Stop", claudeIn("c-1", "default")) }()
 	time.Sleep(200 * time.Millisecond)
@@ -642,6 +649,13 @@ func TestMidTaskSkipsHeldAfterTurnSubagentAndHungHub(t *testing.T) {
 	}
 
 	// 1. Held (unapproved) message never comes out of step hooks.
+	first := send(t, c, "claude:c-2", "one", "hello")
+	if e := c.Ack("claude:c-1", []string{first.Message}); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.Answer(first.Talk, "each", []string{first.Message}); e != nil {
+		t.Fatal(e)
+	}
 	held, e := c.SendMessage("claude:c-2", "one", "secret held msg")
 	if e != nil || held.State != "held" {
 		t.Fatalf("expected held: %+v %v", held, e)

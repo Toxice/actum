@@ -198,12 +198,8 @@ func TestTwoSessionsTalk(t *testing.T) {
 	hook(claude("c1"), "claude", "UserPromptSubmit", claudeIn)
 	until(t, "the permission mode", func() bool { return !session("api_work").Asks })
 
-	says(claude("c1"), "Waiting for your user to allow", "send", "landing_page", "Which color is the button?")
+	says(claude("c1"), "Sent to landing_page.", "send", "landing_page", "Which color is the button?")
 	woken := wait()
-	if pushed() != "" {
-		t.Fatal("pushed before the yes:", pushed())
-	}
-	answer("api_work", "allow")
 	until(t, "the question to arrive", func() bool { return strings.Contains(pushed(), "Which color is the button?") })
 
 	in := `{"conversationId":"g1"}`
@@ -235,6 +231,8 @@ func TestTwoSessionsTalk(t *testing.T) {
 
 	// a refused conversation lets nothing through, then or later
 	says(claude("c2"), `Shared as "other"`, "share", "other")
+	says(claude("c2"), "Sent to landing_page.", "send", "landing_page", "hello")
+	answer("other", "each")
 	says(claude("c2"), "Waiting for your user to allow", "send", "landing_page", "REFUSED-TEXT")
 	answer("other", "refuse")
 	says(claude("c2"), "talk_refused", "send", "landing_page", "REFUSED-AGAIN")

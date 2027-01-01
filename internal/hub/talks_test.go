@@ -68,6 +68,17 @@ func (tt talkTest) ids(talk string) (out []string) {
 	return out
 }
 
+// asked is a first message in a conversation that waits for the user's yes, as after Take back.
+func (tt talkTest) asked(from, to, text string) Receipt {
+	tt.t.Helper()
+	r := tt.send(from, to, text)
+	if e := tt.TakeBack(r.Talk); e != nil {
+		tt.t.Fatal(e)
+	}
+	r.State = "held"
+	return r
+}
+
 func (tt talkTest) answer(talk, how string) {
 	tt.t.Helper()
 	if e := tt.Answer(talk, how, tt.ids(talk)); e != nil {
@@ -109,14 +120,65 @@ func texts(list []Message) (s string) {
 	return
 }
 
-func TestFirstMessageWaits(t *testing.T) {
+// Between the sessions of one user nobody has to allow anything (ADR 0019), also where the receiver acts without asking.
+func TestOwnSessionsWriteFreely(t *testing.T) {
+	t.Parallel()
+	tt := newTalks(t, nil)
+	a, b := tt.claude("a"), tt.claude("b")
+	tt.Mark(b, "idle", true)
+	r := tt.send(a, "b", "one")
+	if k := tt.only(); r.State != "waiting" || k.State != "open" || !k.Allowed || k.EachTime {
+		t.Fatal(r, k)
+	}
+	if n, _ := tt.waitFor(b, time.Second); n != 1 || texts(tt.Take(b)) != "one;" {
+		t.Fatal(n)
+	}
+	// a receiver that stops asking, and one that takes over the name, change nothing
+	tt.Mark(b, "idle", false)
+	tt.Mark(b, "idle", true)
+	tt.Mark(b, "away", false)
+	if e := tt.Share(Session{ID: "claude:next", Agent: "Claude Code", Name: "b"}); e != nil || texts(tt.Take("claude:next")) != "one;" {
+		t.Fatal(e, tt.only())
+	}
+}
+
+// What the user took back or wants to be asked about stays so, also after the session was closed and shared again.
+func TestClosingASessionKeepsWhatTheUserLimited(t *testing.T) {
+	t.Parallel()
+	for name, limit := range map[string]func(tt talkTest, talk string) *errs.Error{
+		"take back": func(tt talkTest, talk string) *errs.Error { return tt.TakeBack(talk) },
+		"each time": func(tt talkTest, talk string) *errs.Error { return tt.SetEachTime(talk, true) },
+		"nothing":   func(talkTest, string) *errs.Error { return nil },
+	} {
+		tt := newTalks(t, nil)
+		a, b := tt.claude("a"), tt.claude("b")
+		if e := limit(tt, tt.send(a, "b", "secret").Talk); e != nil {
+			t.Fatal(e)
+		}
+		if e := tt.Unshare(b); e != nil {
+			t.Fatal(e)
+		}
+		for _, k := range tt.talks() {
+			if len(k.Messages) != 0 {
+				t.Fatal(name, "kept the messages", k)
+			}
+		}
+		tt.claude("b")
+		want := "held"
+		if name == "nothing" {
+			want = "waiting"
+		}
+		if r := tt.send(a, "b", "again"); r.State != want {
+			t.Fatal(name, r)
+		}
+	}
+}
+
+func TestAskedMessageWaits(t *testing.T) {
 	t.Parallel()
 	tt := newTalks(t, nil)
 	a, b := tt.claude("api_work"), tt.claude("web_page")
-	r := tt.send(a, "web_page", "first")
-	if r.State != "held" {
-		t.Fatal(r.State)
-	}
+	r := tt.asked(a, "web_page", "first")
 	if n, _ := tt.waitFor(b, 50*time.Millisecond); n != 0 {
 		t.Fatal("a held message woke the session")
 	}
@@ -188,7 +250,11 @@ func TestSessionThatStopsAskingHolds(t *testing.T) {
 	tt := newTalks(t, nil)
 	a, b := tt.claude("a"), tt.claude("b")
 	talk := tt.open(a, "b", b)
+	if e := tt.SetEachTime(talk, true); e != nil {
+		t.Fatal(e)
+	}
 	tt.send(a, "b", "x")
+	tt.answer(talk, "allow")
 	tt.Mark(b, "idle", true)
 	if got := tt.Take(b); len(got) != 0 {
 		t.Fatal(got)
@@ -435,7 +501,7 @@ func TestReleaseKeepsWhatNeedsAYes(t *testing.T) {
 	tt := newTalks(t, nil)
 	a, b := tt.claude("a"), tt.claude("b")
 	tt.hold(true)
-	r := tt.send(a, "b", "one")
+	r := tt.asked(a, "b", "one")
 	tt.hold(false)
 	if _, talks := tt.Snapshot(); r.State != "held" || talks[0].State != "asked" || talks[0].Messages[0].State != "held" {
 		t.Fatal(r, talks)
@@ -480,7 +546,7 @@ func TestTakeBackHoldsTheNextMessage(t *testing.T) {
 	t.Parallel()
 	tt := newTalks(t, nil)
 	a, b := tt.claude("a"), tt.claude("b")
-	first := tt.send(a, "b", "hello")
+	first := tt.asked(a, "b", "hello")
 	if k := tt.only(); k.Allowed || k.AllowedAt != nil {
 		t.Fatal(k)
 	}
@@ -645,22 +711,20 @@ func TestSixtyAnHour(t *testing.T) {
 	}
 }
 
-func TestAsksIsAlwaysHeld(t *testing.T) {
+// From another person each message waits while the receiver can act without asking.
+func TestFriendsMessageToOneThatDoesNotAskIsHeld(t *testing.T) {
 	t.Parallel()
 	tt := newTalks(t, nil)
-	a := tt.claude("a")
-	// a Claude Code session asks until its hooks say otherwise
-	if e := tt.Share(Session{ID: "claude:b", Agent: "Claude Code", Name: "b"}); e != nil {
-		t.Fatal(e)
-	}
-	for range 3 {
-		r := tt.send(a, "b", "x")
-		if r.State != "held" {
-			t.Fatal(r.State)
+	a := tt.friend()
+	tt.Mark(a, "idle", true)
+	for i := range 3 {
+		tt.receive(parcel(i, "x"))
+		if k := tt.only(); k.Messages[i].State != "held" {
+			t.Fatal(k)
 		}
-		tt.answer(r.Talk, "allow")
+		tt.answer(tt.only().ID, "allow")
 	}
-	if n := len(tt.Take("claude:b")); n != 3 {
+	if n := len(tt.Take(a)); n != 3 {
 		t.Fatal(n)
 	}
 }
@@ -711,12 +775,6 @@ func TestShareTakenName(t *testing.T) {
 	if e := tt.Share(second); e != nil {
 		t.Fatal(e)
 	}
-	// it may run without permission questions, so what waited is held again
-	if got := tt.Take(second.ID); len(got) != 0 {
-		t.Fatal(got)
-	}
-	_, held := tt.Snapshot()
-	tt.answer(held[0].ID, "allow")
 	if got := texts(tt.Take(second.ID)); got != "for later;" {
 		t.Fatal(got)
 	}
@@ -1070,7 +1128,7 @@ func TestYesReleasesOnlyTheIDsGiven(t *testing.T) {
 	t.Parallel()
 	tt := newTalks(t, nil)
 	a, b := tt.claude("a"), tt.claude("b")
-	first, middle, third := tt.send(a, "b", "first"), tt.send(b, "a", "middle"), tt.send(a, "b", "third")
+	first, middle, third := tt.asked(a, "b", "first"), tt.send(b, "a", "middle"), tt.send(a, "b", "third")
 	if e := tt.Answer(first.Talk, "allow", []string{first.Message, third.Message}); e != nil {
 		t.Fatal(e)
 	}
@@ -1129,7 +1187,7 @@ func TestClaimNeverReturnsHeldOrPaused(t *testing.T) {
 	a, b, c := tt.claude("a"), tt.claude("b"), tt.claude("c")
 
 	// Held (unapproved) message in a -> b
-	tt.send(a, "b", "unapproved")
+	tt.asked(a, "b", "unapproved")
 	if got := tt.Claim(b, 0, true); len(got.Messages) != 0 {
 		t.Fatalf("held message leaked: %+v", got)
 	}

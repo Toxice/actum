@@ -94,17 +94,8 @@ func TestFileSharingLocalSameLaptopEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, errOut, code := runOstioInDir(t, workDir, aliceEnv, "send", "--file", codeFile, "frontend", "please review api.go")
-	if code != 0 || !strings.Contains(out, "Waiting for your user") {
+	if code != 0 || !strings.Contains(out, "Sent to frontend.") {
 		t.Fatalf("Tier 1 first send: code=%d out=%q err=%q", code, out, errOut)
-	}
-
-	// Human approves the first conversation.
-	st, e := c.State()
-	if e != nil || len(st.Talks) != 1 || len(st.Talks[0].Messages) != 1 {
-		t.Fatalf("unexpected state: %+v err=%v", st, e)
-	}
-	if e := c.Answer(st.Talks[0].ID, "allow", []string{st.Talks[0].Messages[0].ID}); e != nil {
-		t.Fatal(e)
 	}
 
 	// Frontend runs `ostio read` and gets the quarantined file path!
@@ -123,14 +114,14 @@ func TestFileSharingLocalSameLaptopEndToEnd(t *testing.T) {
 		t.Fatalf("quarantined file mismatch at %q: err=%v got=%q", quarantinedPath, err, string(gotBytes))
 	}
 
-	// 3. Tier 2 binary/script MUST still be held even though the conversation is now open!
+	// 3. A script goes through as well: between their own sessions the user answers for what is sent (ADR 0019).
 	scriptFile := filepath.Join(workDir, "deploy.sh")
 	if err := os.WriteFile(scriptFile, []byte("#!/bin/sh\necho deploy\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	out2, errOut2, code2 := runOstioInDir(t, workDir, aliceEnv, "send", "--file", scriptFile, "frontend", "check script")
-	if code2 != 0 || !strings.Contains(out2, "Waiting for your user") {
-		t.Fatalf("expected Tier 2 script to be held even in open talk: code=%d out=%q err=%q", code2, out2, errOut2)
+	if code2 != 0 || !strings.Contains(out2, "Sent to frontend.") {
+		t.Fatalf("expected a script to go through: code=%d out=%q err=%q", code2, out2, errOut2)
 	}
 }
 

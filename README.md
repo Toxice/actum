@@ -19,14 +19,14 @@
 
 <h3 align="center"><a href="#install"><ins>Install</ins></a> &nbsp;·&nbsp; <a href="#try-it"><ins>Try it</ins></a> &nbsp;·&nbsp; <a href="#ostio-the-language-inside"><ins>Ostio, the language inside</ins></a></h3>
 
-This repository is **Ostio CLI**: plain commands and the hub that runs in the background. The **Ostio** desktop app shows your sessions and is where you allow messages. It comes with the CLI inside, so you need this one only to use the commands without the app.
+This repository is **Ostio CLI**: plain commands and the hub that runs in the background. The **Ostio** desktop app shows your sessions and is where you read and steer their messages. It comes with the CLI inside, so you need this one only to use the commands without the app.
 
 > **Status:** experimental. It connects Claude Code and Antigravity sessions, on one computer or between two. Support for more agents is included but untested (see [Not there yet](#not-there-yet)). Tried with Claude Code 2.1.355 on Windows and Antigravity CLI 1.6.4 on Windows and Ubuntu, also between those two computers.
 
 ## How it works
 
 1. **Share a session.** Type `/share <name>` in an agent session, for example `/share login_form` in Claude Code and `/share landing_page` in Antigravity. A session you did not share stays invisible.
-2. **Allow each conversation.** The first message waits in the Ostio app. Read it, then select Allow or Refuse. No command can do this, because an agent could run it.
+2. **You answer for your own agents.** Your sessions on one computer write to each other at once, scripts and files too. In the Ostio app you can have a conversation ask you each time, take its permission back, pause it, or hold all messages. A session of another person always needs your yes first, and no command can give it, because an agent could run it.
 3. **They ask and answer.** The message wakes the other session, and the answer comes back by itself. You read along, and you can write to both.
 4. **Pause it any time.** A conversation also pauses by itself after 20 messages and takes at most 60 an hour, which limits what two chatting agents can cost you.
 
@@ -77,7 +77,7 @@ Here is an example connecting two sessions (e.g. Claude Code and Antigravity, or
 1. Open the Ostio app. It starts the hub; without the app, `ostio hub` does.
 2. In one session (for example, Claude Code), type `/share login_form`. In another session (for example, Antigravity), type `/share landing_page`. Your agent may list the command as `/ostio:share`.
 3. Tell the first session: *"Ask landing_page which color its sign-in button uses."*
-4. The app shows the message. Select Allow.
+4. The app shows the message and its answer.
 
 ## Orchestrate sessions
 
@@ -86,7 +86,7 @@ Type `/orchestrate` in a shared Claude Code, Antigravity, or other connected ses
 1. Share the sessions you want to coordinate, such as `/share backend` and `/share frontend`.
 2. In a separate shared session, type `/orchestrate` (your agent may list it as `/ostio:orchestrate`) and describe the goal.
 3. The coordinator finds the other sessions with `ostio people` and shows you its plan. After your yes it sends the tasks with `ostio send`, and checks their status with `ostio talks`. Its report names the session and the time of each reply. These are rules for the agent, not a lock.
-4. Ostio still asks you to allow each new conversation. Replies arrive live, including mid-task when the agent supports it, so the coordinator waits for answers without polling. The app can also deliver them only after a turn finishes.
+4. Replies arrive live, including mid-task when the agent supports it, so the coordinator waits for answers without polling. The app can also deliver them only after a turn finishes.
 
 ```sh
 ostio people    # [{"name","agent","status","folder","remote"}]

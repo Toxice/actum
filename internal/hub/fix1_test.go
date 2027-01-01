@@ -19,7 +19,7 @@ func TestYesCoversOnlyWhatWasSeen(t *testing.T) {
 	for _, how := range []string{"allow", "each"} {
 		tt := newTalks(t, nil)
 		a, b := tt.claude("a"), tt.claude("b")
-		seen := tt.send(a, "b", "harmless")
+		seen := tt.asked(a, "b", "harmless")
 		tt.send(a, "b", "not seen")
 		for _, ids := range [][]string{nil, {""}, {"nothing"}, {seen.Message, "nothing"}} {
 			if e := tt.Answer(seen.Talk, how, ids); code(e) != "validation_error" || e.Fix != "look at the conversation again, then answer" {
@@ -164,10 +164,16 @@ func TestTakenNameAsksAgain(t *testing.T) {
 	a, b, c, d := tt.claude("a"), tt.claude("b"), tt.claude("c"), tt.claude("d")
 	open := tt.open(a, "b", b)
 	paused := tt.open(c, "b", b)
+	for _, id := range []string{open, paused} {
+		if e := tt.SetEachTime(id, true); e != nil {
+			t.Fatal(e)
+		}
+	}
 	tt.answer(paused, "pause")
-	refused := tt.send(d, "b", "no")
+	refused := tt.asked(d, "b", "no")
 	tt.answer(refused.Talk, "refuse")
 	tt.send(a, "b", "for the real b only")
+	tt.answer(open, "allow")
 	state := func(id string) string {
 		t.Helper()
 		_, talks := tt.Snapshot()
@@ -312,7 +318,7 @@ func TestAnOldScreensYesDoesNotReachTheNewSession(t *testing.T) {
 	t.Parallel()
 	tt := newTalks(t, nil)
 	a, b := tt.claude("a"), tt.claude("b")
-	r := tt.send(a, "b", "for the old one")
+	r := tt.asked(a, "b", "for the old one")
 	tt.Mark(b, "away", false)
 	if e := tt.Share(Session{ID: "claude:stranger", Name: "b"}); e != nil {
 		t.Fatal(e)

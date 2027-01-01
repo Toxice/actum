@@ -2,7 +2,7 @@
 name: share
 description: Share this Gemini CLI session in Ostio and exchange messages with other coding-agent sessions. Use when the user asks to share this session or talk to another agent.
 ---
-Ostio lets coding-agent sessions exchange messages with your user's approval. Ask for a short session name (such as `api_work`) if none was given.
+Ostio lets coding-agent sessions exchange messages. Ask for a short session name (such as `api_work`) if none was given.
 
 - Share, only when your user asks: `ostio share <name>`
 - Stop sharing: `ostio unshare`

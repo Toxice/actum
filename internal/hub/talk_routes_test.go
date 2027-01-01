@@ -83,8 +83,11 @@ func TestTakeBackAndAskRoutes(t *testing.T) {
 	t.Parallel()
 	rig, c, _ := servedRig(t)
 	tt := talkTest{Talks: rig.hub.talks, t: t}
-	a, b := tt.claude("a"), tt.claude("b")
-	path := "/api/talks/" + tt.open(a, "b", b)
+	a := tt.claude("a")
+	tt.claude("b")
+	r := tt.asked(a, "b", "hello")
+	tt.answer(r.Talk, "allow")
+	path := "/api/talks/" + r.Talk
 	talk := func() map[string]any {
 		t.Helper()
 		var v struct{ Talks []map[string]any }
@@ -107,6 +110,28 @@ func TestTakeBackAndAskRoutes(t *testing.T) {
 	}
 	if k := talk(); k["allowed"] != false || k["allowed_at"] != nil || k["state"] != "asked" {
 		t.Fatal(k)
+	}
+}
+
+// The app finds its own terminal again by this id, whatever name the agent shared itself under.
+func TestStateNamesTheTerminalOfASession(t *testing.T) {
+	t.Parallel()
+	_, c, _ := servedRig(t)
+	terminal := func() any {
+		t.Helper()
+		var v struct{ Sessions []map[string]any }
+		if e := c.call("GET", "/api/state", nil, &v); e != nil {
+			t.Fatal(e)
+		}
+		return v.Sessions[0]["terminal"]
+	}
+	s := Session{ID: "claude:a", Agent: "Claude Code", Name: "one", Terminal: "term-1\x1b"}
+	if e := c.Share(s); e != nil || terminal() != "term-1" {
+		t.Fatal(e, terminal())
+	}
+	s.Terminal = "" // shared again from somewhere else
+	if e := c.Share(s); e != nil || terminal() != nil {
+		t.Fatal(e, terminal())
 	}
 }
 
@@ -147,8 +172,11 @@ func TestTalkOverTheClient(t *testing.T) {
 	}
 
 	r, e := c.SendMessage(a, "two", "hello")
-	if e != nil || r.State != "held" || r.Talk == "" || r.Message == "" {
+	if e != nil || r.State != "waiting" || r.Talk == "" || r.Message == "" {
 		t.Fatal(r, e)
+	}
+	if e := c.call("POST", "/api/talks/"+r.Talk+"/take_back", nil, nil); e != nil {
+		t.Fatal(e)
 	}
 	if s := state(); len(s.Talks) != 1 || s.Talks[0].State != "asked" || s.Talks[0].Messages[0].State != "held" {
 		t.Fatalf("%+v", s.Talks)
@@ -265,6 +293,9 @@ func TestStateShowsTheLastMessages(t *testing.T) {
 	}
 	r, e := c.hub.talks.Send("claude:one", "two", "first")
 	if e != nil {
+		t.Fatal(e)
+	}
+	if e := c.hub.talks.TakeBack(r.Talk); e != nil {
 		t.Fatal(e)
 	}
 	for i := range 105 {
