@@ -264,7 +264,7 @@ func load(path string, opt Options) (*Manifest, []*errs.Error) {
 			for _, allow := range r.Allow {
 				if !offered[allow] {
 					fix := "expose it in the server's a2a { actions = [...] } block or remove it from role " + strconv.Quote(r.Name)
-					if hint := check.Closest(allow, allOffers); hint != "" {
+					if hint := errs.Closest(allow, allOffers); hint != "" {
 						fix = "did you mean " + strconv.Quote(hint) + "? " + fix
 					}
 					addErr(errs.New("unknown_action",

@@ -137,7 +137,7 @@ func unauthorized(w http.ResponseWriter) {
 }
 
 func tooMany(w http.ResponseWriter, retry time.Duration, message string) {
-	serve.SetRetryAfter(w, retry)
+	setRetryAfter(w, retry)
 	refuse(w, http.StatusTooManyRequests, "too_many_requests", message, "wait and try again")
 }
 
@@ -247,7 +247,7 @@ func (b counted) Send(r *http.Request, m a2a.Message, now bool) (a2a.Task, *serv
 		if retry <= 0 { // removed or paused a moment ago
 			return a2a.Task{}, &serve.RPCError{Code: serve.RPCUnsupported, Message: "this connection may not call this action", Status: http.StatusUnauthorized}
 		}
-		return a2a.Task{}, &serve.RPCError{Code: serve.RPCInternal, Message: fmt.Sprintf("the calls of this hour are used up; try again in %d seconds", serve.Seconds(retry)),
+		return a2a.Task{}, &serve.RPCError{Code: serve.RPCInternal, Message: fmt.Sprintf("the calls of this hour are used up; try again in %d seconds", retrySeconds(retry)),
 			Status: http.StatusTooManyRequests, RetryAfter: retry}
 	}
 	t, bad := b.Backend.Send(r, m, now)

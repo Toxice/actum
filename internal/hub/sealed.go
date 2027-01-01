@@ -22,7 +22,6 @@ import (
 
 	"github.com/toxice/ostio-cli/internal/errs"
 	"github.com/toxice/ostio-cli/internal/seal"
-	"github.com/toxice/ostio-cli/internal/serve"
 )
 
 const (
@@ -100,7 +99,7 @@ func sayError(status int, code string) sealedReply {
 
 func sayBusy(retry time.Duration) sealedReply {
 	r := sayError(http.StatusTooManyRequests, "too_many_requests")
-	r.Retry = serve.Seconds(retry)
+	r.Retry = retrySeconds(retry)
 	return r
 }
 

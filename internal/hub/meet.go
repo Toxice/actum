@@ -15,7 +15,6 @@ import (
 	"github.com/toxice/ostio-cli/internal/errs"
 	"github.com/toxice/ostio-cli/internal/peers"
 	"github.com/toxice/ostio-cli/internal/seal"
-	"github.com/toxice/ostio-cli/internal/serve"
 )
 
 const (
@@ -116,7 +115,7 @@ func (d *door) message(c Connection, id, params json.RawMessage) sealedReply {
 	}
 	busy := func(retry time.Duration) sealedReply {
 		r := rpcRefuse(http.StatusTooManyRequests, id, "too_many_requests")
-		r.Retry = serve.Seconds(retry)
+		r.Retry = retrySeconds(retry)
 		return r
 	}
 	if _, retry, ok := d.book.TakeProject(c.Project, conn); !ok {

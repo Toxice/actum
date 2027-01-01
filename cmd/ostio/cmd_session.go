@@ -17,8 +17,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/toxice/ostio-cli/internal/bridge"
+	"github.com/toxice/ostio-cli/internal/disk"
 	"github.com/toxice/ostio-cli/internal/errs"
-	"github.com/toxice/ostio-cli/internal/host"
 	"github.com/toxice/ostio-cli/internal/hub"
 	"github.com/toxice/ostio-cli/internal/peers"
 )
@@ -466,7 +466,7 @@ func noSecret(text, shared string) *errs.Error {
 		if dir == "" {
 			continue
 		}
-		values, err := host.LoadDotEnv(filepath.Join(dir, ".env"))
+		values, err := disk.LoadDotEnv(filepath.Join(dir, ".env"))
 		if err != nil {
 			return asErr(err)
 		}

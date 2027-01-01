@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/toxice/ostio-cli/internal/check"
 	"github.com/toxice/ostio-cli/internal/errs"
 )
 
@@ -45,7 +44,7 @@ func unknownName(pos errs.Pos, name, kind string, allowed []string) *errs.Error 
 			"keys, secrets, peers and commands never live in Git; remove "+strconv.Quote(name)+" and pair locally with ostio pair")
 	}
 	fix := "allowed " + kind + "s: " + strings.Join(allowed, ", ")
-	if hint := check.Closest(name, allowed); hint != "" {
+	if hint := errs.Closest(name, allowed); hint != "" {
 		fix = "did you mean " + strconv.Quote(hint) + "? " + fix
 	}
 	return errs.At(pos, "unknown_field", "unknown "+kind+" "+strconv.Quote(name), fix)
@@ -231,7 +230,7 @@ func (v *validator) validate(name string, blocks []block) *File {
 			if len(declaredSlots) > 0 {
 				if _, ok := v.slotNames[s]; !ok {
 					fix := "declare slot " + strconv.Quote(s) + " {} or pick one of: " + strings.Join(declaredSlots, ", ")
-					if hint := check.Closest(s, declaredSlots); hint != "" {
+					if hint := errs.Closest(s, declaredSlots); hint != "" {
 						fix = "did you mean " + strconv.Quote(hint) + "? " + fix
 					}
 					v.add(errs.At(pos, "unknown_slot", "unknown slot "+strconv.Quote(s), fix))
